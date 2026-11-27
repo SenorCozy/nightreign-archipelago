@@ -8,7 +8,7 @@ tools you download yourself; we can't bundle them (their licenses don't allow it
 
 The expedition map uses witnessed church flask pickups to choose which possible layout to draw. Two nearby pickups should each leave a visited church marker. The layout can still be uncertain until later encounters identify it.
 
-Everdark permits can arrive while the offline expedition menu still hides those targets. A seed can place required items at those fights even with a base-only victory goal. For a campaign that needs reliable access to every required location, leave Everdark Checks off and use a base-game goal until offline menu access is verified.
+On a normal offline AP launch, the companion prepares the Everdark target list in the Hold. Separate Items shows variants whose permits you own. Follow Base requires access to the base target and its defeat. The offline lab verified permit filtering and departure. A victory and reconnect are still awaiting player verification on this build.
 
 ## Works out of the box
 | Feature | Notes |

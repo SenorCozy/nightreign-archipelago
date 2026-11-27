@@ -1232,6 +1232,30 @@ unsafe extern "system" {
     fn TlsSetValue(index: u32, value: *mut c_void) -> i32;
 }
 
+// Everdark Sovereign schedule (offline trace 2026-11-26, nightreign.exe 9545e873...). The expedition menu builder
+// (rva 0x9e9330) adds NightBossMenuParam rows 0..9 itself, then row 10+b for each byte b of a list the server fills
+// at login (setter rva 0xaff040, called from a network reply handler at 0xaefd00), then row 100. Offline the list is
+// empty, so no Everdark row is offered whatever its unlockEventFlag says. The list lives at manager+0x30 as
+// {allocator*, begin, end, capacity} of u8, followed by two u32 the setter also copies (+0x50 is read for Deep of
+// Night rows >= 100). Each listed row still passes the menu's normal unlock check, so AP's 6000/6001 writes keep
+// deciding which Everdark rows actually appear.
+type EverdarkSetFn = unsafe extern "system" fn(manager: usize, src: *const EverdarkList) -> u64;
+
+#[repr(C)]
+struct EverdarkList {
+    allocator: usize,
+    begin: *const u8,
+    end: *const u8,
+    capacity: *const u8,
+    extra_20: u32,
+    extra_24: u32,
+}
+
+struct EverdarkFns {
+    manager_global: usize, // address of the global pointer to the schedule manager
+    set: EverdarkSetFn,
+}
+
 struct RelicFns {
     cs_gaitem_global: usize, // address of the global pointer to CSGaitem
     create: RelicCreateFn,
@@ -1242,6 +1266,7 @@ struct Game {
     item: Option<ItemFns>,   // optional + build-gated: disables /give_item when missing
     relic: Option<RelicFns>, // optional: a missing pattern only disables /give_relic
     add_sigils: Option<AddMurkFn>, // optional: Sovereign Sigils (PlayerGameData + 0x5C), same signature as AddMurk
+    everdark: Option<EverdarkFns>, // optional: offline Everdark schedule list (/everdark)
     base: usize,
     flag_man_global: usize, // address of the global pointer to CSEventFlagMan
     param_repo_global: usize, // address of the global pointer to SoloParamRepository
@@ -1855,6 +1880,28 @@ fn resolve() -> Result<Game, String> {
             None
         }
     };
+    let everdark = (|| -> Result<EverdarkFns, String> {
+        // Menu builder: mov rcx,[manager]; call get_list (lea rax,[rcx+30h]; ret); mov rdx,rax; lea rcx,[rsp+48h];
+        // call copy; ... the loop then reads each byte as `movsx edx,byte [rbx]; add edx,0Ah` (row 10 + b).
+        let insn = one("EverdarkMenuLoop", "48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B D0 48 8D 4C 24 48 E8 ?? ?? ?? ?? 90 48 8B 5C 24 50 48 8B 7C 24 58 48 3B DF 0F 84")?;
+        let disp = unsafe { *((insn + 3) as *const i32) } as isize;
+        let manager_global = (insn as isize + 7 + disp) as usize;
+        let get = (insn as isize + 12 + unsafe { *((insn + 8) as *const i32) } as isize) as usize;
+        let get_bytes = unsafe { std::slice::from_raw_parts(get as *const u8, 5) };
+        if get_bytes != [0x48, 0x8D, 0x41, 0x30, 0xC3] {
+            return Err(format!("Everdark list getter at rva {:#x} is not `lea rax,[rcx+30h]; ret`", get - base));
+        }
+        let set = one("EverdarkListSet", "48 89 5C 24 10 57 48 83 EC 20 48 8D 79 30 48 8B DA 48 3B FA 74 ?? 4C 8B 42 10 48 8B CF 48 8B 52 08 44 0F B6 4C 24 30 E8 ?? ?? ?? ?? 8B 43 20 89 47 20 8B 43 24")?;
+        log(&format!("Everdark schedule manager global at rva {:#x}", manager_global - base));
+        Ok(EverdarkFns { manager_global, set: unsafe { std::mem::transmute::<usize, EverdarkSetFn>(set) } })
+    })();
+    let everdark = match everdark {
+        Ok(e) => Some(e),
+        Err(e) => {
+            log(&format!("offline Everdark list disabled: {e}"));
+            None
+        }
+    };
     let relic = match relic {
         Ok(r) => Some(r),
         Err(e) => {
@@ -1899,6 +1946,7 @@ fn resolve() -> Result<Game, String> {
         world_chr_man_global,
         add_murk: unsafe { std::mem::transmute::<usize, AddMurkFn>(add_murk) },
         add_sigils,
+        everdark,
         get_flag: unsafe { std::mem::transmute::<usize, GetFlagFn>(get_flag) },
         set_flag: unsafe { std::mem::transmute::<usize, SetFlagFn>(set_flag) },
     })
@@ -2934,6 +2982,62 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                 _ => (503, "no character loaded".into()),
             }
         }
+        "/everdark" => {
+            // Reports the Everdark schedule list. ?set=0,1,2 (indices 0..9 = NightBossMenuParam rows 10..19) replaces
+            // it through the game's own setter, only while the list is empty, so a server-supplied
+            // schedule is never overwritten by accident. Unlock flags still decide what the menu shows.
+            match game.everdark.as_ref() {
+                None => (503, "{\"ok\":false,\"error\":\"offline Everdark list disabled (pattern not found)\"}".into()),
+                Some(ev) => match rd_u64(ev.manager_global) {
+                    Some(m) if m > 0x10000 => {
+                        let read = || -> Option<(usize, Vec<u8>, u32, u32)> {
+                            let alloc = rd_u64(m + 0x30)?;
+                            let (b, e) = (rd_u64(m + 0x38)?, rd_u64(m + 0x40)?);
+                            let n = e.checked_sub(b).filter(|&n| n <= 64)?;
+                            let list = if n == 0 { Vec::new() } else { rd_bytes(b, n)? };
+                            Some((alloc, list, rd_u32(m + 0x50)?, rd_u32(m + 0x54)?))
+                        };
+                        let mut msg = String::new();
+                        if let Some(spec) = query(q, "set") {
+                            let idx: Option<Vec<u8>> = spec
+                                .split(',')
+                                .filter(|s| !s.is_empty())
+                                .map(|s| s.parse::<u8>().ok().filter(|&v| v <= 9))
+                                .collect();
+                            match (allow_write, idx, read()) {
+                                (false, _, _) => msg = ",\"error\":\"writes disabled\"".into(),
+                                (_, None, _) => msg = ",\"error\":\"set takes comma-separated indices 0..9\"".into(),
+                                (_, _, None) => msg = ",\"error\":\"list unreadable\"".into(),
+                                (true, Some(_), Some((_, cur, _, _))) if !cur.is_empty() => {
+                                    msg = ",\"skipped\":\"list already populated\"".into()
+                                }
+                                (true, Some(v), Some((alloc, _, x20, x24))) => {
+                                    let src = EverdarkList {
+                                        allocator: alloc,
+                                        begin: v.as_ptr(),
+                                        end: unsafe { v.as_ptr().add(v.len()) },
+                                        capacity: unsafe { v.as_ptr().add(v.len()) },
+                                        extra_20: x20,
+                                        extra_24: x24,
+                                    };
+                                    unsafe { (ev.set)(m, &src) };
+                                    log(&format!("API everdark set {v:?}"));
+                                }
+                            }
+                        }
+                        match read() {
+                            Some((_, list, x20, x24)) => {
+                                let s: Vec<String> = list.iter().map(|b| b.to_string()).collect();
+                                (200, format!("{{\"ok\":{},\"list\":[{}],\"x50\":{x20},\"x54\":{x24}{msg}}}",
+                                    !msg.contains("error"), s.join(",")))
+                            }
+                            None => (503, "{\"ok\":false,\"error\":\"list unreadable\"}".into()),
+                        }
+                    }
+                    _ => (503, "{\"ok\":false,\"error\":\"schedule manager not created yet\"}".into()),
+                },
+            }
+        }
         "/sigils" => {
             // ?add=N gives Sovereign Sigils (Collector Signboard currency); always reports the current count.
             match rd_u64(game.game_data_man_global).and_then(|g| rd_u64(g + 8)) {
@@ -3023,6 +3127,7 @@ GET /paramsetmany?name=X&w=ROW.OFF.w|b.V;...  many u32 (w) / u8 (b) writes in on
 GET /paramset?name=X&id=N&off=O&u8=V    write one byte instead (u8 fields like CharaInitParam itemNum_01)
 GET /give_murk?n=N               add N Murk (needs allow_write=1 and a loaded character)
 GET /sigils[?add=N]              Sovereign Sigil count; add=N gives N (needs allow_write=1)
+GET /everdark[?set=0,1,..]   Everdark schedule list (index b = NightBossMenuParam row 10+b); set fills it offline
 GET /hero[?set=N]                current Nightfarer 1..10 (PlayerGameData+0xC7); set=N is experimental
 GET /hero?allow=1,4&fallback=4   hero guard: a locked Nightfarer is switched as soon as the save loads
 GET /text?gc=G&sc=S&id=N[&set=T]   read/replace an in-memory message (GoodsName 98/2773); &reset=1 restores
