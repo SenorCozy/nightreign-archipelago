@@ -147,7 +147,21 @@ def build_state(cands: List[int], how: str, field_on: Set[int], flag_checks: Dic
              "pois": [], "bounds": bounds()}
     if not cands:
         return state
+
+    def near(a, b, r: float) -> bool:
+        return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 <= r * r
+
+    church_visited = church_visited or []
     p = cands[0]
+    if len(cands) > 1 and church_visited:
+        # The map needs one representative while the expedition is still ambiguous.
+        # Prefer a layout that can display the flask pickups the player witnessed.
+        def church_matches(candidate):
+            sites = [SLOTS[slot] for slot, tile in PATTERNS[candidate][3]
+                     if slot in SLOTS and MAP_TILE_TYPES.get(tile) == "Church"]
+            return sum(any(near(visit, site, 90.0) for site in sites) for visit in church_visited)
+
+        p = max(cands, key=church_matches)
     state["pattern"] = p if len(cands) == 1 else None
     state["label"] = " / ".join(dict.fromkeys(pattern_label(c) for c in cands))
     state["night_pairs"] = night_pairs(cands)
@@ -175,10 +189,6 @@ def build_state(cands: List[int], how: str, field_on: Set[int], flag_checks: Dic
         return False
 
     church_locs = church_locs or {}
-    church_visited = church_visited or []
-
-    def near(a, b, r: float) -> bool:
-        return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 <= r * r
 
     for poi in all_pois:
         open_checks, done_checks = [], []

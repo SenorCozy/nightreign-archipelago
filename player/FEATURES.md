@@ -4,6 +4,12 @@ Nightreign AP ships no game files. Everything below "Works out of the box" runs 
 (Archipelago + me3 + this mod). A few extras are built **on your machine, from your own game files**, with free
 tools you download yourself; we can't bundle them (their licenses don't allow it, or they're game data).
 
+## Solo alpha test notes
+
+The expedition map uses witnessed church flask pickups to choose which possible layout to draw. Two nearby pickups should each leave a visited church marker. The layout can still be uncertain until later encounters identify it.
+
+Everdark permits can arrive while the offline expedition menu still hides those targets. A seed can place required items at those fights even with a base-only victory goal. For a campaign that needs reliable access to every required location, leave Everdark Checks off and use a base-game goal until offline menu access is verified.
+
 ## Works out of the box
 | Feature | Notes |
 | --- | --- |
