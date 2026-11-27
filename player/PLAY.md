@@ -4,6 +4,8 @@ The game enforces your unlocks. The Expeditions menu only lists expeditions you'
 Selection only lists Nightfarers you've received. Checks send themselves: Nightlord/Everdark defeats,
 Remembrance steps, field/night/Evergaol bosses, churches, map events, and count milestones.
 
+For Everdark targets, connect the Nightreign Client to your room, use `/launch` and open the expedition table in the Hold. The companion prepares the target list automatically using your seed's unlock rules. If the table was already open when a permit arrived, close and reopen it.
+
 ## Install (each Nightreign player, once)
 1. **Archipelago 0.6.8+** installed.
 2. **me3 (ModEngine 3)**: from its official GitHub releases, unpacked to `%LOCALAPPDATA%\Programs\me3\` (or set

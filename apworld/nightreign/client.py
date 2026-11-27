@@ -3112,6 +3112,26 @@ class NightreignContext(CommonContext):
             r = await self.dll(f"/paramset?name={name}&id={row}&off={off}&u32={flag}")
             if not r or '"ok":true' not in r:
                 failed += 1
+        if not failed:
+            # The offline target menu consults a schedule before testing the row locks above.
+            # Recheck on sync so a late manager or a list reset on return to the Hold can recover.
+            rows = (self.slot_data or {}).get("expedition_rows")
+            indices = [str(nl.everdark_row - 10) for nl in NIGHTLORDS
+                       if nl.everdark_row is not None and (rows is None or nl.menu_row in rows)]
+            if indices:
+                schedule = await self.dll("/everdark?set=" + ",".join(indices))
+                try:
+                    reply = json.loads(schedule or "{}")
+                except ValueError:
+                    reply = {}
+                ready = isinstance(reply, dict) and reply.get("ok") is True and bool(reply.get("list"))
+                warned = getattr(self, "everdark_schedule_warned", False)
+                if not ready and not warned:
+                    logger.warning("Nightreign: offline Everdark schedule unavailable. Retrying automatically. "
+                                   "If this persists in the Hold, check that the matching player DLL is installed.")
+                elif ready and warned:
+                    logger.info("Nightreign: offline Everdark schedule ready.")
+                self.everdark_schedule_warned = not ready
         state = tuple(sorted(n for n in have if n))
         now = asyncio.get_running_loop().time()
         if failed:
