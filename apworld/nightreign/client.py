@@ -634,11 +634,15 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             return False
 
         sites = replaced_set_pieces(self.ctx.slot_data)
+        level_unlocks = bool((self.ctx.slot_data or {}).get("level_unlocks"))
         spkg = setpiece_package(seed_id(self.ctx), self.ctx.slot, getattr(self.ctx, "team", 0)) if sites else None
 
         def work() -> None:
             try:
                 ok = localmods.build_talk_menu(INSTALL_DIR / "talkmod", INSTALL_DIR / "build", logger.info,
+                                               opts.get("game", ""), opts.get("esdtool", ""))
+                if level_unlocks:  # Pain: Level Unlocks: the grace "Already at highest level" prompt
+                    localmods.build_grace_gate(INSTALL_DIR / "talkmod", INSTALL_DIR / "build", logger.info,
                                                opts.get("game", ""), opts.get("esdtool", ""))
                 if sites and spkg is not None:  # set_piece_roles: this seed's replaced set pieces
                     from . import setpieces
@@ -1458,12 +1462,104 @@ class NightreignContext(CommonContext):
                 for _ in range(replace_takes):
                     state["flask_op_seq"] = int(state.get("flask_op_seq", 0)) + 1
                     ops.append({"op": state["flask_op_seq"], "session": getattr(self, "shop_session", None)})
+        if sd.get("deep_of_night") or any(key == "kills" for key, _n in counts.values()):
+            # Day of the run from the in-run night-boss flags: 7502 = Day 1 night boss down, 7507 = Day 2's
+            await self.sync_stats(state, c, sd.get("deep_of_night"), 3 if 7507 in on else 2 if 7502 in on else 1)
         save_state(save_name, state)  # change-log cursor, counters, church checks and flask debt: one commit
         if replace:
             await self.apply_flask_replace(save_name)
         new += [loc for loc, (key, n) in counts.items() if loc not in self.checked_locations and c.get(key, 0) >= n]
         if new:
             await self.send_msgs([{"cmd": "LocationChecks", "locations": new}])
+
+    async def sync_stats(self, state: dict, c: dict, dn: Optional[dict], day: int = 1) -> None:
+        """Enemies felled milestones and Deep of Night (staged prototype, Opus Nov 27). Reads the DLL's read-only
+        /stats (seeds/kill-count-research/NOTES.md). Kills: the per-run counter with the count_up rule (add increases,
+        follow resets), plus a lifetime backstop (normal + Depths totals minus the total seen on the first loaded sync)
+        that recovers whole runs played while the companion was closed and never subtracts.
+        Deep of Night: an expedition ended when the total-expeditions counter rises; the session's Depths marker
+        (S+0x3d == 2) says it was a Deep of Night run, and a rise in total wins (or S+0x3c) that it was won. The depth
+        that run used is the one written before it departed. Then the next depth is written with /deepnight."""
+        r = await self.dll("/stats")
+        try:
+            st = json.loads(r) if r else None
+        except ValueError:
+            st = None
+        if not st or not st.get("ok"):
+            return
+        kills = int(st.get("kills", -1))
+        if kills >= 0:
+            previous = int(state.get("kills_value", 0))
+            if kills > previous:
+                c["kills"] = c.get("kills", 0) + kills - previous
+            state["kills_value"] = kills
+        life = [int(st.get(k, -1)) for k in ("life_kills", "life_kills_depths")]
+        if min(life) >= 0 and int(st.get("expeditions", -1)) >= 0:
+            # Only once a save is loaded (the title screen may read zeros, then the save's totals)
+            lv = await self.dll("/level")
+            loaded = bool(lv) and '"ok":true' in lv
+            if loaded:
+                base = state.setdefault("kills_life_base", sum(life))
+                if sum(life) < base:  # a different / restored save: re-baseline, never subtract
+                    state["kills_life_base"] = base = sum(life)
+                c["kills"] = max(c.get("kills", 0), sum(life) - base)
+        if not dn:
+            return
+        exped, wins = int(st.get("expeditions", -1)), int(st.get("wins", -1))
+        mode, won_byte = int(st.get("session_mode", -1)), int(st.get("session_won", -1))
+        rating = int(state.get("don_rating", dn["ratings"][dn["start_depth"] - 1]))
+        if exped >= 0 and wins >= 0:
+            last = state.get("don_expeditions")
+            if last is None or exped < last:
+                state["don_expeditions"], state["don_wins_seen"] = exped, wins
+            elif exped > last:
+                won = wins > int(state.get("don_wins_seen", wins)) or won_byte > 0
+                run_depth = int(state.get("don_run_depth", dn["start_depth"]))
+                if 1 <= int(st.get("session_depth", -1)) <= 5:  # the game's own record of the run's depth (S+0x54)
+                    run_depth = int(st["session_depth"])
+                logger.info(f"Nightreign: expedition ended (won={won}, session mode {mode}, Deep of Night depth "
+                            f"{run_depth if mode == 2 else '-'}).")
+                if mode == 2:
+                    run_day = int(state.pop("don_run_day", 1))
+                    if won:
+                        c["don_wins"] = c.get("don_wins", 0) + 1
+                        c["don_depth_won"] = max(c.get("don_depth_won", 0), run_depth)
+                        rating += 200
+                    else:
+                        loss = {"vanilla": 1.0, "gentle": 0.5}.get(dn.get("loss_penalty"), 0.0)
+                        # vanilla Day 1 / 2 / 3 loss: Depth 2 200/100/0 ... Depth 5 800/700/600 (3-4 interpolated)
+                        base_loss = (0, 0, 200, 400, 600, 800)[run_depth]
+                        rating -= int(loss * (max(0, base_loss - 100 * (run_day - 1)) if base_loss else 0))
+                    logger.info(f"Nightreign: Deep of Night run on Day {run_day}"
+                                + (f"; rating now {max(rating, 0)}." if dn.get("depth_model") == "ap_rating" else "."))
+                    floor = dn["ratings"][1] if dn.get("depth_floor") and c.get("don_depth", 0) >= 2 else 0
+                    rating = max(rating, floor)
+                    state["don_rating"] = rating
+                state["don_expeditions"], state["don_wins_seen"] = exped, wins
+        start, limit = dn["start_depth"], dn["depth_limit"]
+        model = dn.get("depth_model")
+        if model == "progressive_items":
+            depth = start + sum(1 for i in self.items_received if i.item == dn["depth_item"])
+        elif model == "ap_rating":
+            depth = max(start, sum(1 for v in dn["ratings"] if rating >= v))
+        else:
+            depth = start
+        depth = max(1, min(limit, depth))
+        c["don_depth"] = max(c.get("don_depth", 0), depth)
+        if mode != 2:  # not inside (or on the results of) a Deep of Night run: this is the next run's depth
+            state["don_run_depth"] = depth
+        else:  # the furthest day seen in this run (flags may clear before the results are read)
+            state["don_run_day"] = max(int(state.get("don_run_day", 1)), day)
+        if depth != getattr(self, "don_depth_sent", None):
+            res = await self.dll(f"/deepnight?bypass=1&depth={depth}")
+            if res and '"ok":true' in res:
+                self.don_depth_sent = depth
+                logger.info(f"Nightreign: Deep of Night offline at Depth {depth} ({res.strip()}).")
+                self.overlay_queue.append((f"Deep of Night: Depth {depth}", "hint"))
+            elif not getattr(self, "don_warned", False):
+                self.don_warned = True
+                logger.warning("Nightreign: this in-game client can't open Deep of Night offline (no /deepnight "
+                               f"bypass): {res.strip() if res else 'no answer'}")
 
     async def apply_flask_replace(self, save_name: str) -> None:
         """church_flask_reward: replace: the church's flask charge becomes the AP item. One /flask?take=1&op=N per
@@ -3081,6 +3177,62 @@ class NightreignContext(CommonContext):
             if sent:
                 st["texts"] = texts
 
+    async def sync_level_unlocks(self) -> None:
+        """Pain: Level Unlocks (0.0.115; lab-verified Nov 26-27, seeds/level-cap-lab). Cap = 1 + Progressive Level
+        Unlocks received (max 15). The DLL's native max level (/levelcap, PlayerCommonParam+0x6E) stops the Level Up
+        menu at the cap even when confirm is mashed; the optional grace edit (/buildmods) also shows "Already at
+        highest level" while the gate flag is off. Seeds without Level Unlocks keep the gate flag ON and the stock
+        max, so the grace edit never blocks them. "Highest Level Reached: N" is only credited up to the cap."""
+        from .localmods import LEVEL_GATE_FLAG
+        cfg = (self.slot_data or {}).get("level_unlocks")
+        flag = cfg["gate_flag"] if cfg else LEVEL_GATE_FLAG
+        if not cfg:
+            # Only matters when the grace edit is installed (built for an earlier Level Unlocks seed): keep the gate
+            # open. Re-read each pass, since a save reload clears the flag.
+            from .localmods import GRACE_BND
+            if (INSTALL_DIR / "talkmod" / GRACE_BND.lstrip("/")).is_file():
+                r = await self.dll(f"/flag?id={flag}")
+                if r and '"value":1' not in r.replace(" ", ""):
+                    await self.dll(f"/set?id={flag}&v=1")
+            return
+        r = await self.dll("/level")
+        try:
+            info = json.loads(r) if r else None
+        except ValueError:
+            info = None
+        if not info or not info.get("ok"):
+            return
+        level = int(info["level"])
+        if not 1 <= level <= cfg["max_level"]:
+            return  # loading / no character yet
+        unlocks = sum(1 for i in self.items_received if i.item == cfg["item"])
+        cap = min(cfg["max_level"], 1 + unlocks)
+        gate = 1 if level < cap else 0
+        r = await self.dll(f"/flag?id={flag}")  # re-read every pass: a save reload resets it
+        if r and f'"value":{gate}' not in r.replace(" ", ""):
+            if await self.dll(f"/set?id={flag}&v={gate}"):
+                logger.info(f"Nightreign: level {level}, cap {cap}: grace level-up {'open' if gate else 'closed'}.")
+        if cap != getattr(self, "native_cap_sent", None):
+            r = await self.dll(f"/levelcap?set={cap}")
+            if r and '"ok":true' in r:
+                self.native_cap_sent = cap
+                self.overlay_queue.append((f"Level cap: {cap}", "hint"))
+                logger.info(f"Nightreign: level cap {cap} ({unlocks} Progressive Level Unlocks).")
+            elif not getattr(self, "level_cap_warned", False):
+                self.level_cap_warned = True
+                logger.warning("Nightreign: this in-game client can't set the level cap (/levelcap).")
+        state = load_state(context_save(self))
+        best = int(state.get("level_best", 1))
+        credited = min(level, cap)  # never credit a level the slot hasn't unlocked
+        if credited > best:
+            state["level_best"] = best = credited
+            save_state(context_save(self), state)
+        due = [int(loc) for loc, (key, n) in ((self.slot_data or {}).get("count_locations") or {}).items()
+               if key == "level" and n <= best and int(loc) in self.missing_locations
+               and int(loc) not in self.checked_locations]
+        if due:
+            await self.send_msgs([{"cmd": "LocationChecks", "locations": due}])
+
     async def apply_locks(self, have: Set[str]) -> None:
         """Write 6000/6001 into every lockable menu row. Cheap and idempotent; re-run because param edits
         vanish when the game restarts."""
@@ -3245,6 +3397,7 @@ class NightreignContext(CommonContext):
             self.overlay_status = self.overlay_progress = None  # new game session: resend overlay header
             self.ability_sent = None  # and re-apply skill/ult locks (the DLL starts unlocked)
             self.hero_guard_sent = None  # and the hero guard
+            self.native_cap_sent = self.don_depth_sent = None  # Level Unlocks cap / Deep of Night depth (0.0.115)
         self.dll_ok = True
         if self.slot_data and getattr(self, "verify_new_save", False) and not await self.verify_fresh_start(info):
             return
@@ -3255,6 +3408,7 @@ class NightreignContext(CommonContext):
 
         have = self.received_names()
         await self.apply_locks(have)
+        await self.sync_level_unlocks()
         await self.sync_abilities()
         builder = getattr(self, "hero_builder", None)
         if (self.slot_data.get("armory") or (builder and "loadout" in builder.config["parts"])

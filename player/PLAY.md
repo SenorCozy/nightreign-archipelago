@@ -156,6 +156,28 @@ map/equipment/status/system menus pause too, set those lines to `true` in
   `zero`), and the same for `ult`.
 - `ability_locks: per_nightfarer`: each Nightfarer has their own "<Nightfarer>'s Character Skill" / "<Nightfarer>'s Ultimate Art" items, and the lock follows whoever you're playing. `skill_lock_exempt: ["Recluse"]` keeps a Nightfarer's skill always usable.
 - `skip_tutorial`: marks the tutorial cleared on a fresh save. Using a `/maketemplate` save is the reliable way.
+- **Pain: Level Unlocks (0.0.115).** `level_unlocks`: you can only level up as far as your "Progressive Level
+  Unlock" items allow. Every run starts at level 1, and each unlock raises the highest level you may buy by one
+  (2 to 15). The Level Up menu stops at your cap even if you hold confirm. `level_unlock_mercy` (0-14, default 5)
+  unlocks are guaranteed early: placed in your first-expedition checks (`level_unlock_mercy_placement: early`) or
+  given at the start (`start`). `level_checks`: "Highest Level Reached: 2" to 15, only credited up to your cap.
+  Optional: run `/buildmods` (game closed) so the Site of Grace shows "Already at highest level" at your cap;
+  without it the grace opens the Level Up menu, which won't go past the cap.
+- **Enemies Felled milestones (0.0.115).** `enemies_felled_checks` (0-50) and `enemies_felled_step` (kills per
+  milestone, default 100): "Enemies Felled Milestone: N" needs N x step kills in total, counted from the same
+  "Enemies felled" number the results screen shows. Kills in Deep of Night count too.
+- **Deep of Night offline (0.0.115, experimental).** The in-game client lets you depart on The Deep of Night
+  offline (solo) and sets its depth. `deep_of_night: off | mixed | only` (off = the "Deep of Night" item only
+  unlocks the menu row, as before; mixed = Deep of Night has its own checks and the item unlocks them; only =
+  you start with it, the normal expeditions aren't locked yet). `deep_of_night_depth_model`:
+  `progressive_items` ("Progressive Depth" items raise the depth by one each, from `deep_of_night_start_depth`
+  up to `deep_of_night_depth_limit`), `ap_rating` (a vanilla-style rating: +200 per win, losses by depth and the
+  day you fell, `deep_of_night_loss_penalty`, `deep_of_night_depth_floor`), or `fixed`. Checks
+  (`deep_of_night_check_types`): "Deep of Night Depth Won: N", "Deep of Night Depth Reached: N" (rating model)
+  and "Deep of Night Wins: N" (`deep_of_night_win_checks`). The game rolls the target Nightlord itself, including
+  DLC Nightlords and maps if you own the DLC. Known gaps: after a Deep of Night run the results show "An error has
+  occurred. Closing results." on the Deep of Night Progress page (your rewards are already given), and the
+  Journal's Result History is unavailable offline.
 
 ## Known gaps (alpha)
 

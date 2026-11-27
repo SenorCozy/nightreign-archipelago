@@ -16,7 +16,8 @@ from .game_data import (BASE_STARTERS, DEEP_OF_NIGHT_FLAG, EVENT_CHECKS, EVENT_E
                         GREAT_HOLLOW, NIGHTFARERS, NIGHTLORDS, SHIFTING_EARTH)
 from . import herobuilder
 from .hero_budget import TOKEN as HERO_REBUILD_TOKEN
-from .options import OPTION_GROUPS, OPTION_PRESETS, EverdarkUnlocks, Goal, NightreignOptions, RelicMode
+from .options import (OPTION_GROUPS, OPTION_PRESETS, DeepOfNight, DeepOfNightDepthModel, EverdarkUnlocks, Goal,
+                      NightreignOptions, RelicMode)
 from .remembrance_data import REMEMBRANCE_STEPS
 from .remembrance_dlc_data import REMEMBRANCE_DLC
 from .remembrance_gates import NATIVE_HERO_FLAGS, gate_for
@@ -158,6 +159,18 @@ BAZAAR_STOCK_ITEM = "Small Jar Bazaar Stock"
 _item(BAZAAR_STOCK_ITEM)
 _item(herobuilder.GLOBAL_ABILITIES["passive"])
 _item(HERO_REBUILD_TOKEN)
+# Level unlocks (Pain option prototype, Opus Nov 26, staged lab only; re-append after the dev line's last item when
+# promoting). The grace "Level up" branch of t000001000 is patched to also need LEVEL_GATE_FLAG; the client keeps
+# that flag on only while the current level is below 1 + received unlocks. 69980 = last verified-unreferenced decade
+# (pick_flags_data), past the Armory rows, orb cards (69800-69960) and the scarab check (69970).
+LEVEL_UNLOCK_ITEM = "Progressive Level Unlock"
+_item(LEVEL_UNLOCK_ITEM)
+LEVEL_GATE_FLAG = 69980
+MAX_LEVEL = 15
+# Deep of Night options (Opus Nov 27, staged lab only; re-append after the dev line's last item when promoting).
+DEPTH_ITEM = "Progressive Depth"
+_item(DEPTH_ITEM)
+DEPTH_RATINGS = (0, 1000, 2000, 4000, 6000)  # vanilla rating at which Depth 1..5 begins
 HERO_COMPONENTS = set(herobuilder.component_items(herobuilder.FULL_ROSTER, herobuilder.ALL_PARTS))
 assert len(set(ITEM_TABLE.values())) == len(ITEM_TABLE), "item id collision"
 
@@ -316,10 +329,18 @@ COUNT_KINDS = {"field": ("Field Bosses Defeated", 0), "night": ("Night Bosses De
                # 0.0.74: castle split + Night's Condemned (append-only kinds: IDs stay stable)
                "castle_basement": ("Castle Basement Bosses Defeated", 5),
                "castle_rooftop": ("Castle Rooftop Bosses Defeated", 6),
-               "condemned": ("Night's Condemned Defeated", 7)}
+               "condemned": ("Night's Condemned Defeated", 7),
+               # Level checks prototype: highest level ever reached (2..15 used); counter kept by the client.
+               "level": ("Highest Level Reached", 8),
+               # Enemies felled milestones: N = milestone index (slot data carries N x step as the target)
+               "kills": ("Enemies Felled Milestone", 9),
+               # Deep of Night (companion-kept): best depth won at, best depth reached, Deep of Night wins
+               "don_depth_won": ("Deep of Night Depth Won", 10),
+               "don_depth": ("Deep of Night Depth Reached", 11),
+               "don_wins": ("Deep of Night Wins", 12)}
 COUNT_LOCS: Dict[str, tuple] = {}
 for _key, (_label, _k) in COUNT_KINDS.items():
-    for _n in range(1, 51):
+    for _n in range(1, 6 if _key in ("don_depth_won", "don_depth") else 51):
         _name = f"{_label}: {_n}"
         LOCATION_TABLE[_name] = BASE_ID + 0x500000 + _k * 0x100 + _n
         COUNT_LOCS[_name] = (_key, _n)
@@ -570,6 +591,13 @@ class NightreignWorld(World):
             n += sum(1 for nl in self._nightlords() if nl.everdark_flag)
         n += len(self._rem_items())
         n += self._bazaar_stock_count()
+        if self.options.level_unlocks:  # prototype items: keep enough locations for them too
+            n += MAX_LEVEL - 1
+        if self.options.deep_of_night == DeepOfNight.option_mixed:
+            n += 1
+        if self.options.deep_of_night and                 self.options.deep_of_night_depth_model == DeepOfNightDepthModel.option_progressive_items:
+            start, limit = self._depths()
+            n += limit - start
         return n
 
     def _can_reach_expedition(self, state, nl) -> bool:
@@ -579,6 +607,16 @@ class NightreignWorld(World):
 
     # ------------------------------------------------------------ generation steps
     def generate_early(self) -> None:
+        if self.options.deep_of_night:
+            o = self.options
+            if o.deep_of_night_start_depth.value > o.deep_of_night_depth_limit.value:
+                logging.getLogger(__name__).warning(
+                    f"{self.player_name}: Deep of Night start depth {o.deep_of_night_start_depth.value} is above the "
+                    f"depth limit {o.deep_of_night_depth_limit.value}; starting at the limit.")
+            if o.level_unlocks and o.deep_of_night_depth_limit.value >= 4 and o.level_unlock_mercy.value < 5:
+                logging.getLogger(__name__).warning(
+                    f"{self.player_name}: Deep of Night up to Depth {o.deep_of_night_depth_limit.value} with Level "
+                    f"Unlocks and mercy {o.level_unlock_mercy.value} will be very hard.")
         key = self.options.starting_nightfarer.current_key
         playable = [f.name for f in self._farers()]
         legacy_gate = self.options.ability_locks.current_key
@@ -754,6 +792,22 @@ class NightreignWorld(World):
                   "castle_rooftop": self.options.castle_rooftop_checks.value,
                   "condemned": self.options.condemned_count_checks.value}
         for name, (key, n) in COUNT_LOCS.items():
+            if key == "kills":
+                if n <= self.options.enemies_felled_checks.value:
+                    add(name, lambda s: True)
+                continue
+            if key.startswith("don_"):
+                rule = self._deep_night_rule(key, n)
+                if rule:
+                    add(name, rule)
+                continue
+            if key == "level":
+                if self.options.level_checks and 2 <= n <= MAX_LEVEL:
+                    if self.options.level_unlocks:
+                        add(name, lambda s, need=n - 1: s.has(LEVEL_UNLOCK_ITEM, self.player, need))
+                    else:
+                        add(name, lambda s: True)
+                continue
             if n <= counts[key]:
                 add(name, lambda s: True)
                 if key == "condemned":  # Night's Condemned are random invaders: filler only
@@ -834,6 +888,56 @@ class NightreignWorld(World):
         if self.options.check_budget:
             self._trim_to_budget(roundtable)
 
+    def _depths(self) -> tuple:
+        """(start, limit) of the Deep of Night depth range; start is clamped to the limit."""
+        limit = self.options.deep_of_night_depth_limit.value
+        return min(self.options.deep_of_night_start_depth.value, limit), limit
+
+    def _deep_night_rule(self, key: str, n: int):
+        """Logic rule for a Deep of Night location, or None when the location doesn't exist on this slot."""
+        mode = self.options.deep_of_night.value
+        if mode == DeepOfNight.option_off:
+            return None
+        types = self.options.deep_of_night_check_types.value
+        model = self.options.deep_of_night_depth_model.value
+        start, limit = self._depths()
+        need_access = mode == DeepOfNight.option_mixed
+
+        def access(s) -> bool:
+            return not need_access or s.has("Deep of Night", self.player)
+        if key == "don_wins":
+            if "wins" not in types or n > self.options.deep_of_night_win_checks.value:
+                return None
+            return access
+        if key == "don_depth_won":
+            if "depth_wins" not in types or not start <= n <= limit:
+                return None
+            if model == DeepOfNightDepthModel.option_fixed and n != start:
+                return None
+            if model == DeepOfNightDepthModel.option_progressive_items and n > start:
+                return lambda s, k=n - start: access(s) and s.has(DEPTH_ITEM, self.player, k)
+            return access
+        if key == "don_depth":
+            # Only the rating model makes reaching a depth an achievement (progressive: an item; fixed: never).
+            if "reach_depth" not in types or model != DeepOfNightDepthModel.option_ap_rating or not start < n <= limit:
+                return None
+            return access
+        return None
+
+    def _count_target(self, name: str) -> list:
+        key, n = COUNT_LOCS[name]
+        return [key, n * self.options.enemies_felled_step.value if key == "kills" else n]
+
+    def _deep_night_slot(self) -> dict:
+        start, limit = self._depths()
+        return {"mode": self.options.deep_of_night.current_key,
+                "depth_model": self.options.deep_of_night_depth_model.current_key,
+                "start_depth": start, "depth_limit": limit,
+                "depth_floor": bool(self.options.deep_of_night_depth_floor),
+                "loss_penalty": self.options.deep_of_night_loss_penalty.current_key,
+                "depth_item": ITEM_TABLE[DEPTH_ITEM], "access_item": ITEM_TABLE["Deep of Night"],
+                "ratings": list(DEPTH_RATINGS)}
+
     def _trim_to_budget(self, region: Region) -> None:
         """check_budget (B): drop random "any expedition" checks until the slot has check_budget checks. Kept:
         Nightlord / Everdark defeats, expedition checks and AP shop slots. Remembrances are outside the budget (kept, not counted)
@@ -843,7 +947,7 @@ class NightreignWorld(World):
         keep = (set(self._boss_locations()) | set(EXP_POOL_LOCS) | set(SHOP_AP_LOCS)  # shop slots: an exact count you set
                 | set(ORB_AP_LOCS) | set(ALL_SET_PIECES)  # set pieces: picked one by one
                 | set(NIGHT_FLASK_LOCS)  # a seed-fixed reward role
-                | {n for n, (k, _n) in COUNT_LOCS.items() if k.startswith("castle_")}  # castle: exact counts
+                | {n for n, (k, _n) in COUNT_LOCS.items() if k.startswith(("castle_", "don_"))}  # exact counts
                 | (set(self.church_roles) if self.options.church_check_percent.value < 100 else set())
                 | {"Defeat a Scale-Bearing Merchant"})  # user 2026-11-23: a deliberate kill, keep it
         include_rem = bool(self.options.budget_include_remembrances)
@@ -891,6 +995,21 @@ class NightreignWorld(World):
                     progression.append(self.create_item(everdark_item(nl)))
         progression += [self.create_item(n) for n in self._rem_items()]
         progression += [self.create_item(BAZAAR_STOCK_ITEM) for _ in range(self._bazaar_stock_count())]
+        don_mode = self.options.deep_of_night.value
+        if don_mode != DeepOfNight.option_off and                 self.options.deep_of_night_depth_model == DeepOfNightDepthModel.option_progressive_items:
+            start, limit = self._depths()
+            progression += [self.create_item(DEPTH_ITEM) for _ in range(limit - start)]
+        if self.options.level_unlocks:
+            unlocks = [self.create_item(LEVEL_UNLOCK_ITEM) for _ in range(MAX_LEVEL - 1)]
+            mercy = min(self.options.level_unlock_mercy.value, len(unlocks))
+            if self.options.level_unlock_mercy_placement == self.options.level_unlock_mercy_placement.option_start:
+                for item in unlocks[:mercy]:
+                    self.multiworld.push_precollected(item)
+                unlocks = unlocks[mercy:]
+            elif mercy:
+                # Sphere 1 of this slot = the starting expedition (and anything open from the start).
+                self.multiworld.local_early_items[self.player][LEVEL_UNLOCK_ITEM] = mercy
+            progression += unlocks
         useful =[self.create_item(f"Shifting Earth: {se}") for se, _ in SHIFTING_EARTH]
         if self._dlc_map():
             useful.append(self.create_item(f"Shifting Earth: {GREAT_HOLLOW[0]}"))
@@ -933,7 +1052,14 @@ class NightreignWorld(World):
                     useful.append(self.create_item(name))
             useful += [self.create_item(ARMORY_SLOT) for _ in range(self.options.armory_slot_items.value)]
         useful += [self.create_item(SOVEREIGN_SIGIL) for _ in range(self.options.sovereign_sigil_items.value)]
-        useful.append(self.create_item("Deep of Night"))
+        if don_mode == DeepOfNight.option_only:
+            pass  # granted from the start (push_precollected below)
+        elif don_mode == DeepOfNight.option_mixed:
+            progression.append(self.create_item("Deep of Night"))
+        else:
+            useful.append(self.create_item("Deep of Night"))
+        if don_mode == DeepOfNight.option_only:
+            self.multiworld.push_precollected(self.create_item("Deep of Night"))
         useful += [self.create_item(FAVOR_ITEMS[s]) for s, r in getattr(self, "set_piece_roles", {}).items()
                    if r == "replaced" and s in FAVOR_ITEMS]
         if self.options.chalice_unlocks:
@@ -1002,6 +1128,8 @@ class NightreignWorld(World):
             cls = ItemClassification.useful
         elif name == FILLER:
             cls = ItemClassification.filler
+        elif name == "Deep of Night" and self.options.deep_of_night != DeepOfNight.option_off:
+            cls = ItemClassification.progression  # mixed: gates the Deep of Night checks
         elif name in self._set_piece_earths():
             # progression set pieces need their Shifting Earth: in logic, so progression (only those Earths)
             cls = ItemClassification.progression
@@ -1047,11 +1175,15 @@ class NightreignWorld(World):
             "starting_nightfarer": self.starting_farer,
             **({"hero_builder": self.hero_builder_config} if self.hero_builder_config else {}),
             "skip_tutorial": bool(self.options.skip_tutorial),
+            **({"level_unlocks": {"gate_flag": LEVEL_GATE_FLAG, "item": ITEM_TABLE[LEVEL_UNLOCK_ITEM],
+                                  "max_level": MAX_LEVEL}} if self.options.level_unlocks else {}),
+            **({"deep_of_night": self._deep_night_slot()} if self.options.deep_of_night else {}),
             "location_flags": {str(LOCATION_TABLE[l.name]): LOCATION_FLAGS[l.name]
                                for l in self.multiworld.get_locations(self.player) if l.name in LOCATION_FLAGS},
             "location_flag_sets": {str(LOCATION_TABLE[l.name]): FLAG_SET_LOCS[l.name]
                                    for l in self.multiworld.get_locations(self.player) if l.name in FLAG_SET_LOCS},
-            "count_locations": {str(LOCATION_TABLE[l.name]): list(COUNT_LOCS[l.name])
+            # Enemies felled milestones carry their kill target (N x step) so the client's ">= n" test applies as is.
+            "count_locations": {str(LOCATION_TABLE[l.name]): self._count_target(l.name)
                                 for l in self.multiworld.get_locations(self.player) if l.name in COUNT_LOCS},
             # Flags that count toward "Field Bosses Defeated" (night arenas only if the option says so).
             "field_flags": ALL_FIELD_FLAGS + (ALL_NIGHT_FLAGS if self.options.night_bosses_count_as_field else []),

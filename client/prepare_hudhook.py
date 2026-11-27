@@ -29,6 +29,10 @@ def main():
                 archive.extractall(work, filter="data")
             prepared = Path(work) / NAME
             shutil.copyfile(ROOT / "patches" / NAME / "dx12.rs", prepared / "src/hooks/dx12.rs")
+            # Overlay performance (2026-11-27): skip empty frames; keep 3 frames in flight instead of a GPU wait
+            # on every Present. See BUILD.md.
+            for rel in ("renderer/backend/dx12.rs", "renderer/pipeline.rs", "util.rs"):
+                shutil.copyfile(ROOT / "patches" / NAME / rel, prepared / "src" / rel)
             prepared.rename(dest)
     print(dest)
 

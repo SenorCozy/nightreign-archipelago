@@ -35,6 +35,34 @@ unsafe extern "system" {
     fn VirtualQuery(addr: *const c_void, info: *mut MemInfo, len: usize) -> usize;
     fn VirtualAlloc(addr: *mut c_void, size: usize, kind: u32, protect: u32) -> *mut c_void;
     fn WriteProcessMemory(process: *mut c_void, base: *mut c_void, buf: *const c_void, size: usize, written: *mut usize) -> i32;
+    fn VirtualProtect(addr: *mut c_void, size: usize, new_protect: u32, old_protect: *mut u32) -> i32;
+    fn FlushInstructionCache(process: *mut c_void, base: *const c_void, size: usize) -> i32;
+}
+
+/// Overwrite a few bytes of game code (first code patch in this DLL: Deep of Night offline, 2026-11-27).
+/// Only writes when the current bytes equal `expect`; returns false otherwise.
+fn patch_code(addr: usize, expect: &[u8], new: &[u8]) -> bool {
+    if addr < 0x10000 || expect.len() != new.len() {
+        return false;
+    }
+    let cur = unsafe { std::slice::from_raw_parts(addr as *const u8, new.len()) };
+    if cur == new {
+        return true;
+    }
+    if cur != expect {
+        return false;
+    }
+    let mut old = 0u32;
+    unsafe {
+        if VirtualProtect(addr as *mut c_void, new.len(), 0x40, &mut old) == 0 {
+            return false;
+        }
+        std::ptr::copy_nonoverlapping(new.as_ptr(), addr as *mut u8, new.len());
+        let mut tmp = 0u32;
+        VirtualProtect(addr as *mut c_void, new.len(), old, &mut tmp);
+        FlushInstructionCache(GetCurrentProcess(), addr as *const c_void, new.len());
+    }
+    true
 }
 
 /// Fault-tolerant write into our own process (param tables live in writable heap memory).
@@ -225,12 +253,18 @@ fn fmg_scan_all() -> (Vec<((u32, u32), usize)>, usize) {
             break;
         }
         let (base, size) = (info.base, info.size.max(0x1000));
-        let readable = matches!(info.protect & 0xFF, 0x02 | 0x04 | 0x08) && info.protect & 0x100 == 0;
+        // Skip PAGE_GUARD (0x100), PAGE_NOCACHE (0x200) and PAGE_WRITECOMBINE (0x400): GPU-mapped upload memory
+        // is uncached, very slow to read and never holds message tables (perf audit 2026-11-26).
+        let readable = matches!(info.protect & 0xFF, 0x02 | 0x04 | 0x08) && info.protect & 0x700 == 0;
         // the msg tables sit in one big private heap block (1.6 GB live), so no size cap here
         if info.state == 0x1000 && readable && info.kind == 0x20000 && size <= (8usize << 30) {
             let mut off = 0usize;
             while off < size {
                 let len = (size - off).min(MAX_MEMORY_READ);
+                if (scanned + len) >> 28 != scanned >> 28 {
+                    // every 256 MB: give the loading game its memory bandwidth back for a moment
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 scanned += len;
                 if let Some(buf) = rd_bytes(base + off, len) {
                     let u32at = |o: usize| u32::from_le_bytes([buf[o], buf[o + 1], buf[o + 2], buf[o + 3]]);
@@ -768,6 +802,7 @@ const TRACK_NEW: Track = Track { last: None, frame: None, sample: None, pending:
 static TRACK: std::sync::Mutex<Track> = std::sync::Mutex::new(TRACK_NEW);
 
 /// A loaded field/interior can lack a position until the tracker sees its first full-size tile.
+#[derive(Clone, Copy)]
 pub(crate) enum MapPlayer {
     Inactive,
     Unavailable,
@@ -1251,6 +1286,19 @@ struct EverdarkList {
     extra_24: u32,
 }
 
+// Deep of Night offline (static trace 2026-11-27, staging/deep-of-night-offline/NOTES.md). The expedition menu
+// refuses row 100 offline at three sites (select 0x9ec56a, confirm 0x9ed24e / 0x9eeda0: `call IsOnline; test al,al;
+// jnz <ok>` where the online branch and the "row != 100" branch share <ok>), and greys it at a fourth (0x9efd8a).
+// Bypass: jnz -> jmp at the three sites (`0F 85 rel32` -> `90 E9 rel32`, same target) and `75` -> `EB` at the
+// fourth. Depth: the departure builder stores an offline depth from `mov edx, 1` (0xb67dd3); its immediate byte is
+// the depth (keep 1..5: it indexes ChaosMatchingRankControlParam). The global IsOnline is left alone.
+struct DeepNightSites {
+    jumps: [usize; 3],  // address of the 0F 85 in each refusal site
+    row_flag: usize,    // address of the 75 in the greying site
+    depth_imm: usize,   // address of the imm8 of `mov edx, 1`
+    depth_stock: u8,
+}
+
 struct EverdarkFns {
     manager_global: usize, // address of the global pointer to the schedule manager
     set: EverdarkSetFn,
@@ -1267,6 +1315,7 @@ struct Game {
     relic: Option<RelicFns>, // optional: a missing pattern only disables /give_relic
     add_sigils: Option<AddMurkFn>, // optional: Sovereign Sigils (PlayerGameData + 0x5C), same signature as AddMurk
     everdark: Option<EverdarkFns>, // optional: offline Everdark schedule list (/everdark)
+    deepnight: Option<DeepNightSites>, // optional: Deep of Night offline bypass + depth (/deepnight)
     base: usize,
     flag_man_global: usize, // address of the global pointer to CSEventFlagMan
     param_repo_global: usize, // address of the global pointer to SoloParamRepository
@@ -1336,6 +1385,38 @@ fn wave_flag() -> Option<usize> {
     log(&format!("WaveFlag at rva {:#x}", addr - base));
     WAVE_FLAG.store(addr, Ordering::SeqCst);
     Some(addr)
+}
+
+// Level cap (Pain: Level Unlocks). The game's maximum level is PlayerCommonParam row 0 +0x6E (s16, stock 15;
+// Smithbox calls it unknownByte_3/4). Offline trace 2026-11-27 (staging/level-cap-native/NOTES.md): the level-up
+// menu's slider max (0xa3f680), confirm and at-max checks (0xa410d0, 0x826350), the HUD "can level" indicator
+// (0x7cc01c) and talk GetMaxRuneLevel (id 300, 0xfdd14e) all re-read it, so writing the cap there stops the menu
+// itself. Never written below the live level: a level-change clamp (0x670f80) could lower the player's level.
+const PCP_MAX_LEVEL: usize = 0x6E;
+static LEVEL_CAP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0); // 0 = off (stock maximum)
+static LEVEL_CAP_ORIG: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+/// Returns (written max, stock max, live level or -1). None if the row isn't available yet.
+fn apply_level_cap(game: &Game) -> Option<(i32, i32, i32)> {
+    let t = param_tables().into_iter().find(|t| t.name == "PlayerCommonParam")?;
+    let addr = param_row(&t, 0)? + PCP_MAX_LEVEL; // param_row ignores row_size (0 for single-row tables)
+    let cur = rd_u16(addr)? as i16 as i32;
+    if LEVEL_CAP_ORIG.load(Ordering::SeqCst) < 0 {
+        if !(1..=99).contains(&cur) {
+            return None; // not the expected field: refuse rather than write somewhere wrong
+        }
+        LEVEL_CAP_ORIG.store(cur, Ordering::SeqCst);
+    }
+    let orig = LEVEL_CAP_ORIG.load(Ordering::SeqCst);
+    let level = rd_u64(game.game_data_man_global).and_then(|g| rd_u64(g + 8)).filter(|&p| p > 0x10000)
+        .and_then(|pgd| rd_u32(pgd + 0x68)).map(|v| v as i32).filter(|v| (1..=99).contains(v)).unwrap_or(-1);
+    let mut want = match LEVEL_CAP.load(Ordering::SeqCst) { 0 => orig, n => n.clamp(1, orig) };
+    want = want.max(level);
+    if want != cur && wr_u8(addr, want as u8) {
+        wr_u8(addr + 1, 0);
+        log(&format!("level cap: max level {cur} -> {want} (stock {orig}, level {level})"));
+    }
+    Some((want, orig, level))
 }
 
 fn wr_u8(addr: usize, value: u8) -> bool {
@@ -1902,6 +1983,22 @@ fn resolve() -> Result<Game, String> {
             None
         }
     };
+    let deepnight = (|| -> Result<DeepNightSites, String> {
+        let a = one("DoN_OfflineSelect", "E8 ?? ?? ?? ?? 84 C0 0F 85 ?? ?? ?? ?? 48 8D 8B F0 0F 00 00 E8")? + 7;
+        let b = one("DoN_OfflineConfirmB", "E8 ?? ?? ?? ?? 84 C0 0F 85 ?? ?? ?? ?? 48 8B 86 C8 0F 00 00 48 8B 48 60 48 39 48 58 0F 84 ?? ?? ?? ?? 83 79 FC 64")? + 7;
+        let c = one("DoN_OfflineConfirmC", "E8 ?? ?? ?? ?? 84 C0 0F 85 ?? ?? ?? ?? 49 8B 86 C8 0F 00 00 48 8B 48 60 48 39 48 58 0F 84 ?? ?? ?? ?? 83 79 FC 64")? + 7;
+        let row_flag = one("DoN_OfflineRowFlag", "E8 ?? ?? ?? ?? 84 C0 75 0A 83 7D 10 64 75 04 C6 45 23 01")? + 7;
+        let depth_imm = one("DoN_OfflineDepthImm", "41 0F B6 57 6D FF 90 08 01 00 00 49 8B 4F 08 48 8B 01 BA 01 00 00 00 FF 90 B8 00 00 00")? + 19;
+        let depth_stock = unsafe { *(depth_imm as *const u8) };
+        Ok(DeepNightSites { jumps: [a, b, c], row_flag, depth_imm, depth_stock })
+    })();
+    let deepnight = match deepnight {
+        Ok(d) => Some(d),
+        Err(e) => {
+            log(&format!("Deep of Night offline bypass disabled: {e}"));
+            None
+        }
+    };
     let relic = match relic {
         Ok(r) => Some(r),
         Err(e) => {
@@ -1947,6 +2044,7 @@ fn resolve() -> Result<Game, String> {
         add_murk: unsafe { std::mem::transmute::<usize, AddMurkFn>(add_murk) },
         add_sigils,
         everdark,
+        deepnight,
         get_flag: unsafe { std::mem::transmute::<usize, GetFlagFn>(get_flag) },
         set_flag: unsafe { std::mem::transmute::<usize, SetFlagFn>(set_flag) },
     })
@@ -2088,6 +2186,7 @@ fn main_thread() {
     }
 
     let mut first_pass = true;
+    let mut tick: u64 = 0;
     loop {
         let _ = world_now(&game); // keep the last open-world position fresh (POI interiors have no world xz)
         let ranges = SHARED.get().unwrap().lock().unwrap().watch.clone();
@@ -2125,6 +2224,12 @@ fn main_thread() {
             }
         }
         first_pass = false;
+        // Level cap: re-apply about once a second while one is set (param reloads, a new character, a level-up
+        // that raised the floor).
+        tick = tick.wrapping_add(1);
+        if LEVEL_CAP.load(Ordering::Relaxed) != 0 && tick % (1000 / cfg.poll_ms.max(50)).max(1) == 0 {
+            let _ = apply_level_cap(&game);
+        }
         std::thread::sleep(Duration::from_millis(cfg.poll_ms));
     }
 }
@@ -2801,6 +2906,7 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
             if let Some(m) = query(q, "markers") {
                 let mut mm = overlay::MINIMAP.lock().unwrap();
                 mm.markers = overlay::parse_markers(&overlay::pct_decode(&m));
+                overlay::MARKER_GEN.fetch_add(1, Ordering::Relaxed); // invalidates the cached map layout
                 if let Some(b) = query(q, "bounds") {
                     let v: Vec<f32> = overlay::pct_decode(&b).split(',').filter_map(|x| x.parse().ok()).collect();
                     if v.len() == 4 {
@@ -2982,6 +3088,106 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                 _ => (503, "no character loaded".into()),
             }
         }
+        "/deepnight" => {
+            // ?bypass=1|0 patches/restores the offline refusal; ?depth=1..5 sets the offline depth (stock 1).
+            // Both need allow_write. Apply in the Hold before opening the expedition table.
+            match game.deepnight.as_ref() {
+                None => (503, "{\"ok\":false,\"error\":\"Deep of Night bypass disabled (pattern not found)\"}".into()),
+                Some(d) => {
+                    let mut msg = String::new();
+                    let jump_on: [u8; 2] = [0x90, 0xE9];
+                    let jump_off: [u8; 2] = [0x0F, 0x85];
+                    if let Some(v) = num("bypass") {
+                        if !allow_write {
+                            msg = ",\"error\":\"writes disabled\"".into();
+                        } else {
+                            let on = v == 1;
+                            let (from, to) = if on { (jump_off, jump_on) } else { (jump_on, jump_off) };
+                            let mut ok = d.jumps.iter().all(|&a| patch_code(a, &from, &to));
+                            ok &= patch_code(d.row_flag, if on { &[0x75] } else { &[0xEB] }, if on { &[0xEB] } else { &[0x75] });
+                            log(&format!("API deepnight bypass={} ok={ok}", on as u8));
+                            if !ok {
+                                msg = ",\"error\":\"unexpected bytes at a patch site; nothing further written\"".into();
+                            }
+                        }
+                    }
+                    if let Some(n) = num("depth") {
+                        if !allow_write {
+                            msg = ",\"error\":\"writes disabled\"".into();
+                        } else if (1..=5).contains(&n) {
+                            let cur = unsafe { *(d.depth_imm as *const u8) };
+                            let ok = patch_code(d.depth_imm, &[cur], &[n as u8]);
+                            log(&format!("API deepnight depth={n} ok={ok}"));
+                        } else {
+                            msg = ",\"error\":\"depth takes 1..5\"".into();
+                        }
+                    }
+                    let bypass: Vec<bool> = d.jumps.iter()
+                        .map(|&a| unsafe { std::slice::from_raw_parts(a as *const u8, 2) } == jump_on).collect();
+                    let greyed_off = unsafe { *(d.row_flag as *const u8) } == 0xEB;
+                    let depth = unsafe { *(d.depth_imm as *const u8) };
+                    (200, format!(
+                        "{{\"ok\":{},\"bypass\":{},\"sites\":{:?},\"row_unlocked\":{greyed_off},\"depth\":{depth},\"depth_stock\":{}{msg}}}",
+                        !msg.contains("error"), bypass.iter().all(|&b| b), bypass, d.depth_stock))
+                }
+            }
+        }
+        "/levelcap" => {
+            // ?set=N (1..99, 0 = stock) needs allow_write. Reports the written max, stock max and live level.
+            let mut msg = String::new();
+            if let Some(n) = num("set") {
+                if !allow_write {
+                    msg = ",\"error\":\"writes disabled\"".into();
+                } else if n <= 99 {
+                    LEVEL_CAP.store(n as i32, Ordering::SeqCst);
+                    log(&format!("API levelcap set {n}"));
+                } else {
+                    msg = ",\"error\":\"set takes 0..99\"".into();
+                }
+            }
+            match apply_level_cap(game) {
+                Some((max, orig, level)) => (200, format!(
+                    "{{\"ok\":{},\"cap\":{},\"max_level\":{max},\"stock\":{orig},\"level\":{level}{msg}}}",
+                    msg.is_empty(), LEVEL_CAP.load(Ordering::SeqCst))),
+                None => (503, "{\"ok\":false,\"error\":\"PlayerCommonParam row 0 not available\"}".into()),
+            }
+        }
+        "/level" => {
+            // Read-only: in-run level (PlayerGameData+0x68, signed; 1..15 during an expedition, traced 2026-11-24
+            // in HANDOFF "Player level") and held runes (+0x6C, falls when levels or shop items are bought).
+            match rd_u64(game.game_data_man_global).and_then(|g| rd_u64(g + 8)) {
+                Some(pgd) if pgd > 0x10000 => {
+                    let level = rd_u32(pgd + 0x68).map(|v| v as i32 as i64).unwrap_or(-1);
+                    let runes = rd_u32(pgd + 0x6C).map(|v| v as i64).unwrap_or(-1);
+                    (200, format!("{{\"ok\":true,\"level\":{level},\"runes\":{runes}}}"))
+                }
+                _ => (503, "no character loaded".into()),
+            }
+        }
+        "/stats" => {
+            // Read-only expedition statistics (live-verified 2026-11-27, seeds/level-cap-lab/options-lab/TEST.md).
+            // S = [GDM+0x40] is the per-expedition session: +0x40 Enemies felled, +0x44 Great enemies felled (both
+            // match the results screen), +0x3c nonzero = won, +0x3d == 2 = Deep of Night run, +0x54 = the run's depth.
+            // GDM+0x16c total expeditions, +0x170 wins, +0x1b0 / +0x250 lifetime Enemies felled (normal / Depths).
+            match rd_u64(game.game_data_man_global) {
+                Some(g) if g > 0x10000 => {
+                    let n = |a: usize| rd_u32(a).map(|v| v as i64).unwrap_or(-1);
+                    let b = |a: usize| rd_bytes(a, 1).map(|v| v[0] as i64).unwrap_or(-1);
+                    let (mut kills, mut great, mut won, mut mode, mut depth) = (-1i64, -1i64, -1i64, -1i64, -1i64);
+                    if let Some(s) = rd_u64(g + 0x40).filter(|&s| s > 0x10000) {
+                        kills = n(s + 0x40);
+                        great = n(s + 0x44);
+                        won = b(s + 0x3c);
+                        mode = b(s + 0x3d);
+                        depth = b(s + 0x54);
+                    }
+                    (200, format!(
+                        "{{\"ok\":true,\"kills\":{kills},\"great_kills\":{great},\"session_won\":{won},                         \"session_mode\":{mode},\"session_depth\":{depth},\"expeditions\":{},\"wins\":{},                         \"life_kills\":{},\"life_kills_depths\":{}}}",
+                        n(g + 0x16c), n(g + 0x170), n(g + 0x1b0), n(g + 0x250)))
+                }
+                _ => (503, "{\"ok\":false,\"error\":\"GameDataMan not available\"}".into()),
+            }
+        }
         "/everdark" => {
             // Reports the Everdark schedule list. ?set=0,1,2 (indices 0..9 = NightBossMenuParam rows 10..19) replaces
             // it through the game's own setter, only while the list is empty, so a server-supplied
@@ -3127,6 +3333,10 @@ GET /paramsetmany?name=X&w=ROW.OFF.w|b.V;...  many u32 (w) / u8 (b) writes in on
 GET /paramset?name=X&id=N&off=O&u8=V    write one byte instead (u8 fields like CharaInitParam itemNum_01)
 GET /give_murk?n=N               add N Murk (needs allow_write=1 and a loaded character)
 GET /sigils[?add=N]              Sovereign Sigil count; add=N gives N (needs allow_write=1)
+GET /deepnight[?bypass=1|0&depth=1..5]   Deep of Night offline: patch the menu's offline refusal; offline depth
+GET /levelcap[?set=N]            game max level (PlayerCommonParam+0x6E); set=N caps it (0 = stock), never below level
+GET /level                       in-run level (PlayerGameData+0x68) and runes (+0x6C), read-only
+GET /stats                       Enemies felled (this run + lifetime), win / Depths-run markers, read-only
 GET /everdark[?set=0,1,..]   Everdark schedule list (index b = NightBossMenuParam row 10+b); set fills it offline
 GET /hero[?set=N]                current Nightfarer 1..10 (PlayerGameData+0xC7); set=N is experimental
 GET /hero?allow=1,4&fallback=4   hero guard: a locked Nightfarer is switched as soon as the save loads

@@ -137,4 +137,21 @@ Elden Ring Nightreign:
   orb_ap_progression: true
   # Murk each "Murk Cache" (the filler item) gives you, 0-100000 (0 = gives nothing)
   murk_cache_amount: 3000
+  # Pain (0.0.115): you can only level as far as your Progressive Level Unlock items allow (cap 1 + unlocks, max 15)
+  level_unlocks: false
+  level_unlock_mercy: 5                 # unlocks guaranteed early (0-14)
+  level_unlock_mercy_placement: early   # early: in your first-expedition checks | start: given at the start
+  level_checks: false                   # "Highest Level Reached: 2" to 15
+  # "Enemies Felled Milestone: N" needs N x step kills in total (0 = off)
+  enemies_felled_checks: 0
+  enemies_felled_step: 100
+  # EXPERIMENTAL Deep of Night offline: off | mixed | only
+  deep_of_night: off
+  deep_of_night_depth_model: progressive_items   # progressive_items | ap_rating | fixed
+  deep_of_night_start_depth: 1                   # 1-5 or random
+  deep_of_night_depth_limit: 3                   # 1-5
+  deep_of_night_depth_floor: true                # ap_rating: once at Depth 2, never below it
+  deep_of_night_check_types: [depth_wins, wins]  # depth_wins, reach_depth (ap_rating), wins
+  deep_of_night_win_checks: 3
+  deep_of_night_loss_penalty: vanilla            # ap_rating: vanilla | gentle | none
   death_link: false

@@ -969,6 +969,133 @@ class HeroBuilderParts(OptionSet):
     valid_keys = set(default) | {"appearance", "movement", "stats"}
 
 
+class LevelUnlocks(Toggle):
+    """Pain: you can only level up at a Site of Grace as far as your Progressive Level Unlock items allow.
+    Every run starts at level 1; each unlock raises the highest level you may buy by one (2 to 15).
+    At the cap the grace shows "Already at highest level". Runes you can't spend keep for shops."""
+    display_name = "Pain: Level Unlocks"
+
+
+class LevelUnlockMercy(Range):
+    """With Level Unlocks: how many Progressive Level Unlocks are guaranteed early (see Level Unlock Mercy Placement).
+    5 means level 6 is reachable on your first expedition."""
+    display_name = "Pain: Level Unlock Mercy"
+    range_start = 0
+    range_end = 14
+    default = 5
+
+
+class LevelUnlockMercyPlacement(Choice):
+    """early: the mercy unlocks are placed in your own first-sphere checks (the starting expedition).
+    start: you simply start with them."""
+    display_name = "Pain: Mercy Placement"
+    option_early = 0
+    option_start = 1
+    default = 0
+
+
+class LevelChecks(Toggle):
+    """Checks for the highest level you have ever reached: "Highest Level Reached: 2" to 15 (one per level).
+    With Level Unlocks on, level N needs N-1 unlocks."""
+    display_name = "Level Checks"
+
+
+class EnemiesFelledChecks(Range):
+    """Milestone checks for enemies felled in total, across all expeditions (the game's own results-screen
+    "Enemies felled" counter): milestone 1 needs Enemies Felled Step kills, milestone 2 twice that, and so on.
+    0 = off."""
+    display_name = "Enemies Felled Milestones"
+    range_start = 0
+    range_end = 50
+    default = 0
+
+
+class EnemiesFelledStep(Range):
+    """Kills per Enemies Felled milestone. A full expedition is roughly a few hundred kills (to be measured)."""
+    display_name = "Enemies Felled Step"
+    range_start = 10
+    range_end = 1000
+    default = 100
+
+
+class DeepOfNight(Choice):
+    """Deep of Night mode (offline; needs the Deep of Night offline patch in the in-game client).
+    off: Deep of Night is only an unlock item, with no checks of its own.
+    mixed: Deep of Night checks exist alongside normal expedition checks; the "Deep of Night" item unlocks the mode.
+    only: you start with Deep of Night and are meant to play it for everything (experimental: the companion does not
+    lock the normal expedition rows yet)."""
+    display_name = "Deep of Night Mode"
+    option_off = 0
+    option_mixed = 1
+    option_only = 2
+    default = 0
+
+
+class DeepOfNightDepthModel(Choice):
+    """How the depth (1-5) of your Deep of Night runs is decided. The companion writes it before each departure.
+    progressive_items: start at Deep of Night Start Depth; each "Progressive Depth" item raises it by one, up to the
+    depth limit.
+    ap_rating: a vanilla-style rating kept by the companion (+200 per win, losses per Deep of Night Loss Penalty;
+    1000 / 2000 / 4000 / 6000 for Depths 2-5), capped at the depth limit.
+    fixed: always the start depth."""
+    display_name = "Deep of Night Depth Model"
+    option_progressive_items = 0
+    option_ap_rating = 1
+    option_fixed = 2
+    default = 0
+
+
+class DeepOfNightStartDepth(Range):
+    """The depth your first Deep of Night run uses. "random" picks one when the seed is generated. Never above
+    the depth limit."""
+    display_name = "Deep of Night Start Depth"
+    range_start = 1
+    range_end = 5
+    default = 1
+
+
+class DeepOfNightDepthLimit(Range):
+    """The highest depth this seed will put you in. The logic never needs a deeper run."""
+    display_name = "Deep of Night Depth Limit"
+    range_start = 1
+    range_end = 5
+    default = 3
+
+
+class DeepOfNightDepthFloor(DefaultOnToggle):
+    """ap_rating only: as in vanilla, once you reach Depth 2 you can't fall below it."""
+    display_name = "Deep of Night Depth Floor"
+
+
+class DeepOfNightCheckTypes(OptionSet):
+    """Which Deep of Night checks exist.
+    depth_wins: "Deep of Night Depth Won: N" for each depth from the start depth to the limit (a win at a deeper
+    depth also counts for the shallower ones).
+    reach_depth: "Deep of Night Depth Reached: N" (ap_rating only: progressive items make reaching a depth an item).
+    wins: "Deep of Night Wins: 1" up to Deep of Night Win Checks."""
+    display_name = "Deep of Night Check Types"
+    valid_keys = {"depth_wins", "reach_depth", "wins"}
+    default = frozenset({"depth_wins", "wins"})
+
+
+class DeepOfNightWinChecks(Range):
+    """Number of "Deep of Night Wins: N" checks (with the wins check type)."""
+    display_name = "Deep of Night Win Checks"
+    range_start = 0
+    range_end = 20
+    default = 3
+
+
+class DeepOfNightLossPenalty(Choice):
+    """ap_rating only: rating lost on a defeat. vanilla: 0 at Depth 1, then 200 / 400 / 600 / 800 at Depths 2-5 for
+    a Day 1 defeat, 100 less on Day 2 and 200 less on Day 3. gentle: half that. none: losses cost nothing."""
+    display_name = "Deep of Night Loss Penalty"
+    option_vanilla = 0
+    option_gentle = 1
+    option_none = 2
+    default = 0
+
+
 @dataclass
 class NightreignOptions(PerGameCommonOptions):
     goal: Goal
@@ -1054,6 +1181,10 @@ class NightreignOptions(PerGameCommonOptions):
     murk_cache_amount: MurkCacheAmount
     skip_tutorial: SkipTutorial
     death_link: DeathLink
+    level_unlocks: LevelUnlocks
+    level_unlock_mercy: LevelUnlockMercy
+    level_unlock_mercy_placement: LevelUnlockMercyPlacement
+    level_checks: LevelChecks
     expedition_check_scope: ExpeditionCheckScope
     expedition_check_difficulty: ExpeditionCheckDifficulty
     progression_on_hard_bosses: ProgressionOnHardBosses
@@ -1070,6 +1201,16 @@ class NightreignOptions(PerGameCommonOptions):
     event_check_list: EventCheckList
     libra_checks: LibraChecks
     condemned_count_checks: CondemnedCountChecks
+    enemies_felled_checks: EnemiesFelledChecks
+    enemies_felled_step: EnemiesFelledStep
+    deep_of_night: DeepOfNight
+    deep_of_night_depth_model: DeepOfNightDepthModel
+    deep_of_night_start_depth: DeepOfNightStartDepth
+    deep_of_night_depth_limit: DeepOfNightDepthLimit
+    deep_of_night_depth_floor: DeepOfNightDepthFloor
+    deep_of_night_check_types: DeepOfNightCheckTypes
+    deep_of_night_win_checks: DeepOfNightWinChecks
+    deep_of_night_loss_penalty: DeepOfNightLossPenalty
     hero_builder: HeroBuilder
     hero_builder_access: HeroBuilderAccess
     allow_locked_hero_abilities: AllowLockedHeroAbilities
@@ -1091,7 +1232,7 @@ OPTION_GROUPS = [
                             BazaarApItems, BazaarApPrice, BazaarStockListings, ShopHints, OrbApItems, OrbApProgression, OrbApScaleMerchant,
                             ChurchFlaskReward, ChurchCheckPercent, ChurchReplacedPercent, ReplacedChurchStaysEmpty]),
     OptionGroup("Milestones", [FieldBossCountChecks, NightBossCountChecks, EvergaolCountChecks, FlaskCountChecks,
-                               RiseCountChecks, CondemnedCountChecks]),
+                               RiseCountChecks, CondemnedCountChecks, EnemiesFelledChecks, EnemiesFelledStep]),
     OptionGroup("Difficulty and routing", [ExpeditionCheckDifficulty, ProgressionOnHardBosses, BasementCountsAsHard,
                                            FormidableReveal, CastleBasementChecks, CastleRooftopChecks,
                                            SetPieceChecks, SetPieceProgression, SetPieceRoles,
@@ -1112,6 +1253,11 @@ OPTION_GROUPS = [
     OptionGroup("Relics (experimental)", [ChaliceUnlocks, RelicMode, RelicBuilds, RelicBuildMurkCost, RelicBuildPurchaseLimit,
                                           RelicStartingGroups], start_collapsed=True),
     OptionGroup("Rewards", [MurkCacheAmount, SovereignSigilItems, SovereignSigilsPerItem, ShiftingEarthSigils]),
+    OptionGroup("Deep of Night (experimental)", [DeepOfNight, DeepOfNightDepthModel, DeepOfNightStartDepth,
+                                                 DeepOfNightDepthLimit, DeepOfNightDepthFloor, DeepOfNightCheckTypes,
+                                                 DeepOfNightWinChecks, DeepOfNightLossPenalty], start_collapsed=True),
+    OptionGroup("Pain (difficulty)", [LevelUnlocks, LevelUnlockMercy, LevelUnlockMercyPlacement, LevelChecks],
+                start_collapsed=True),
 ]
 
 # Ready-made setups (WebWorld.options_presets). Anything not listed keeps its default.

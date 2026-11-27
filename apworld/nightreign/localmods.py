@@ -245,3 +245,99 @@ def build_talk_menu(out_pkg: Path, work: Path, log: Callable[[str], None], game_
     os.replace(tmp, talk / bnd.name)
     log(f"Built the Archipelago Bazaar menu: {talk / bnd.name}")
     return True
+
+
+# Pain: Level Unlocks (0.0.115). The Site of Grace's "Level up" branch (t000001000_x26 in m00_00_00_00) also needs
+# LEVEL_GATE_FLAG; the companion keeps the flag on while the player may still level (and always on for seeds
+# without Level Unlocks, so this package never blocks an ordinary seed). Lab-verified 2026-11-26/27
+# (seeds/level-cap-lab). The DLL's native cap (/levelcap) is what stops an open Level Up menu; this edit only adds
+# the "Already at highest level" prompt at the grace.
+GRACE_BND = "/script/talk/m00_00_00_00.talkesdbnd.dcx"
+GRACE_ESD = "t000001000"
+LEVEL_GATE_FLAG = 69980
+_GATE_COND = f"GetPlayerStat(PlayerStat.RuneLevel) <= GetMaxRuneLevel() and GetEventFlag({LEVEL_GATE_FLAG})"
+_GATE_X26 = f'''def t000001000_x26():
+    """State 0"""
+    while True:
+        """State 1"""
+        if {_GATE_COND}:
+            """State 2"""
+            SetWorkValue(0, 0)
+            def ExitPause():
+                SetWorkValue(0, 0)
+            assert t000001000_x28() or not ({_GATE_COND})
+        else:
+            """State 3"""
+            assert t000001000_x27() or ({_GATE_COND})
+    """Unused"""
+    """State 4"""
+    return 0
+'''
+
+
+def _functions(text: str) -> dict:
+    import ast
+    return {n.name: n for n in ast.parse(text).body if isinstance(n, ast.FunctionDef)}
+
+
+def build_grace_gate(out_pkg: Path, work: Path, log: Callable[[str], None], game_hint: str = "",
+                     esdtool_hint: str = "") -> bool:
+    """The Level Unlocks grace edit into out_pkg/script/talk. True on success; failures are explained via log()."""
+    import ast
+    game = find_game(game_hint)
+    esdtool = find_esdtool(esdtool_hint)
+    if not game or not esdtool or not ensure_oodle(esdtool, log):
+        log("Level Unlocks: the grace edit needs the game folder and esdtool (see the Bazaar menu messages).")
+        return False
+    base = work / "grace-base"
+    if base.exists():
+        shutil.rmtree(base)
+    extract(game, base, [GRACE_BND, *EXTRACT[1:]], log)
+    shutil.copy2(game / "regulation.bin", base / "regulation.bin")
+    bnd = base / GRACE_BND.lstrip("/")
+    run = lambda args: subprocess.run([str(esdtool), "-nr", "-noannotate", "-basedir", str(base), *args],  # noqa: E731
+                                      cwd=str(esdtool.parent), capture_output=True, text=True)
+    py_dir = work / "grace-py"
+    for d in (py_dir, work / "grace-check"):
+        if d.exists():
+            shutil.rmtree(d)
+        d.mkdir(parents=True)
+    run(["-i", str(bnd), "-f", GRACE_ESD, "-writepy", str(py_dir / "%e.py")])
+    src_py = py_dir / f"{GRACE_ESD}.py"
+    if not src_py.is_file():
+        log("Level Unlocks: esdtool couldn't decompile the Site of Grace script.")
+        return False
+    text = src_py.read_text(encoding="utf-8-sig")
+    funcs = _functions(text)
+    node = funcs.get(GRACE_ESD + "_x26")
+    body = ast.get_source_segment(text, node) if node else ""
+    if not ("GetMaxRuneLevel()" in body and "t000001000_x28()" in body and "t000001000_x27()" in body):
+        log("Level Unlocks: the Site of Grace script isn't the reviewed version (game update?); grace edit skipped.")
+        return False
+    lines = text.splitlines(keepends=True)
+    lines[node.lineno - 1:node.end_lineno] = [_GATE_X26]
+    src_py.write_text("".join(lines), encoding="utf-8", newline="\n")
+    stage = work / "grace-out"
+    if stage.exists():
+        shutil.rmtree(stage)
+    stage.mkdir(parents=True)
+    r = run(["-i", str(bnd), "-i", str(src_py), "-writebnd", str(stage.resolve())])
+    built = stage / bnd.name
+    if r.returncode != 0 or not built.is_file() or built.stat().st_size < 1024:
+        log(f"Level Unlocks: esdtool couldn't build the grace edit: {(r.stderr or r.stdout)[-300:]}")
+        return False
+    run(["-i", str(built), "-f", GRACE_ESD, "-writepy", str(work / "grace-check" / "%e.py")])
+    check = (work / "grace-check" / f"{GRACE_ESD}.py")
+    checked = check.read_text(encoding="utf-8-sig") if check.is_file() else ""
+    got = _functions(checked) if checked else {}
+    seg = ast.get_source_segment(checked, got[GRACE_ESD + "_x26"]) if GRACE_ESD + "_x26" in got else ""
+    if f"GetEventFlag({LEVEL_GATE_FLAG})" not in seg or set(got) != set(funcs):
+        log("Level Unlocks: the built grace edit didn't round-trip; not installed.")
+        return False
+    talk = out_pkg / "script" / "talk"
+    talk.mkdir(parents=True, exist_ok=True)
+    tmp = talk / (bnd.name + ".new")
+    shutil.copy2(built, tmp)
+    os.replace(tmp, talk / bnd.name)
+    log(f"Level Unlocks: built the Site of Grace edit: {talk / bnd.name}")
+    return True

@@ -6,6 +6,8 @@ tools you download yourself; we can't bundle them (their licenses don't allow it
 
 ## Solo alpha test notes
 
+0.0.115 adds Pain: Level Unlocks, Enemies Felled milestones, offline Deep of Night with depth options, and lighter overlay rendering (no GPU wait on every frame). These passed isolated lab tests on 2026-11-27; they still need a full campaign on this build.
+
 The expedition map uses witnessed church flask pickups to choose which possible layout to draw. Two nearby pickups should each leave a visited church marker. The layout can still be uncertain until later encounters identify it.
 
 On a normal offline AP launch, the companion prepares the Everdark target list in the Hold. Separate Items shows variants whose permits you own. Follow Base requires access to the base target and its defeat. The offline lab verified permit filtering and departure. A victory and reconnect are still awaiting player verification on this build.
@@ -25,6 +27,9 @@ On a normal offline AP launch, the companion prepares the Everdark target list i
 | Difficulty / routing (0.0.74): expedition checks on formidable bosses (`expedition_check_difficulty`, `progression_on_hard_bosses`), Day-2 red-boss reveal on the map (`formidable_reveal`), castle basement / rooftop counts, Shifting Earth set-piece checks, event picks + Libra split, Night's Condemned counts | untested live; tiers from the game's map data |
 | Per-church roles (`church_flask_reward: mixed`), Remembrance unlock modes, relic vessels as items (`chalice_unlocks`), rules-on relic builder, in-overlay options window (F5), One player / no tutorial popups by default, Collector Signboard enabled | 0.0.80-0.0.84; churches, reveal, castle, One player verified live 2026-11-23 |
 | Pause hotkey (nrpause, MIT, included) | |
+| Pain: Level Unlocks (`level_unlocks`, mercy, `level_checks`) | 0.0.115; cap held under mashed confirm in the lab 2026-11-27. The grace prompt is optional (`/buildmods`) |
+| Enemies Felled milestones (`enemies_felled_checks`, `enemies_felled_step`) | 0.0.115; counter matched the results screen exactly in the lab 2026-11-27 |
+| Deep of Night offline + options (`deep_of_night`, depth models, depth/win checks) | 0.0.115 (experimental); solo Deep of Night loaded offline at depths 1 and 3, a win was credited, lab 2026-11-27. The DLL patches the menu's offline refusal in memory only |
 
 ## Optional: the Bazaar menu (`/buildmods`)
 The Small Jar Bazaar gets **Archipelago Armory** (pick your loadout in game), **Archipelago Shop** (the
