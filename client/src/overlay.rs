@@ -239,6 +239,30 @@ pub struct MiniMap {
     pub bounds: [f32; 4],
 }
 pub static MINIMAP: Mutex<MiniMap> = Mutex::new(MiniMap { markers: Vec::new(), bounds: [0.0; 4] });
+/// Bumped whenever the companion pushes new markers; part of the cached layout's key.
+pub static MARKER_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+// Render-thread caches (perf audit 2026-11-26): the marker layout is O(n^2) and only changes when the markers,
+// view or size change; the player position costs ~10 memory reads plus two tracker locks, so it is sampled at
+// 10 Hz (the 250 ms poll thread still drives the tracker on its own).
+std::thread_local! {
+    static LAYOUT_CACHE: std::cell::RefCell<(Option<[u64; 9]>, Vec<([f32; 2], u8, u8)>)> =
+        const { std::cell::RefCell::new((None, Vec::new())) };
+    static PLAYER_CACHE: std::cell::Cell<Option<(Instant, crate::MapPlayer)>> = const { std::cell::Cell::new(None) };
+}
+const PLAYER_SAMPLE: Duration = Duration::from_millis(100);
+
+fn sampled_player() -> crate::MapPlayer {
+    let now = Instant::now();
+    PLAYER_CACHE.with(|c| match c.get() {
+        Some((at, p)) if now.duration_since(at) < PLAYER_SAMPLE => p,
+        _ => {
+            let p = crate::minimap_player();
+            c.set(Some((now, p)));
+            p
+        }
+    })
+}
 pub static MINIMAP_ON: AtomicBool = AtomicBool::new(true);
 pub static MINIMAP_SIZE: AtomicU32 = AtomicU32::new(260);
 static MINIMAP_KEY: AtomicI32 = AtomicI32::new(0x76); // VK_F7
@@ -664,7 +688,7 @@ fn draw_minimap(ui: &imgui::Ui, feedback: &mut PositionFeedback) {
     let mcond = if apply_layout { Condition::Always } else { Condition::FirstUseEver };
     let detail = MINIMAP_DETAIL.load(Ordering::Relaxed).min(4);
     let zoom = MINIMAP_ZOOM.load(Ordering::Relaxed).clamp(1, 8) as f32;
-    let reading = crate::minimap_player();
+    let reading = sampled_player();
     let warning = feedback.message(&reading, Instant::now());
     let player = if let crate::MapPlayer::Located(x, z) = reading { Some((x, z)) } else { None };
     // View: the whole map, or (zoomed) a window centred on the player, kept inside the map.
@@ -719,7 +743,18 @@ fn draw_minimap(ui: &imgui::Ui, feedback: &mut PositionFeedback) {
             dl.with_clip_rect_intersect(o, end, || {
                 let inside = |p: [f32; 2]| p[0] >= o[0] && p[0] <= o[0] + size && p[1] >= o[1] && p[1] <= o[1] + size;
                 // The high-priority pins own their positions and paint last at crowded spots.
-                for (p, k, t) in layout_markers(&mm.markers, detail, &to, r).into_iter().rev() {
+                let key = [MARKER_GEN.load(Ordering::Relaxed), detail as u64, r.to_bits() as u64, size.to_bits() as u64,
+                           o[0].to_bits() as u64, o[1].to_bits() as u64, vx0.to_bits() as u64, vz1.to_bits() as u64,
+                           span.to_bits() as u64];
+                let placed = LAYOUT_CACHE.with(|c| {
+                    let mut c = c.borrow_mut();
+                    if c.0 != Some(key) {
+                        c.1 = layout_markers(&mm.markers, detail, &to, r);
+                        c.0 = Some(key);
+                    }
+                    c.1.clone()
+                });
+                for (p, k, t) in placed.into_iter().rev() {
                     if !inside(p) {
                         continue;
                     }

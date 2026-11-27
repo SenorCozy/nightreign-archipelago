@@ -8,4 +8,5 @@
 - Ividyon and WitchyBND contributors, vawser and Smithbox contributors, Paramdex, DSMapStudio, Nordgaren, TKGP and SoulsFormats contributors documented game structures and formats. AinTunez, thefifthmatt and contributors developed DarkScript3 and the Nightreign EMEDF.
 - Akira, Volkov_ilya37, 4shi_M, ff_enjoy, Acarii and DarkMatter contributed to the Hexinton community research used to understand player state and game data.
 - Paraphrazetutorials' Reliquary and the Nightreign Useful Info spreadsheet by Slay, Unlined-Betters, Emerald Wolf and Penumbra informed relic and gameplay research. [Reliquary](https://paraphrazetutorials.github.io/nightreign-data-tools/Reliquary/index.html)
+- The nighter Deep of Night enabler (Nexus Mods, Elden Ring Nightreign mod 379) was studied for comparison when tracing the offline Deep of Night menu. No code from it is used.
 - The project owner supplied the original Archipelago compass artwork and gameplay observations. Claude Code and Astra assisted with implementation and testing. Elden Ring Nightreign belongs to its respective rights holders.
