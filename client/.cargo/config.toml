@@ -1,0 +1,3 @@
+[target.x86_64-pc-windows-msvc]
+# Static CRT so the DLL doesn't depend on a particular VC++ runtime being present.
+rustflags = ["-C", "target-feature=+crt-static"]

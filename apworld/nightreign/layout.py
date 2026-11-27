@@ -1,0 +1,317 @@
+"""Live map-layout detection and POI lists (pure logic; no Archipelago or game imports).
+
+How it works (see DESIGN-NOTES.md, "Map patterns"):
+- At expedition start the game turns ON a few event flags for the rolled layout (pattern), e.g. run1:
+  7535 (Gladius night), 7600, 8010 (buried-treasure group). Exact match of the ON set against each pattern's
+  signature (LotResultMapPatternFlag) leaves 1-4 candidates (14 at worst over all 520).
+- Field-boss encounter flags turn ON at a kill and reset each expedition, so every boss killed this run must be
+  on a tile of the true layout: that narrows the candidates further.
+"""
+from __future__ import annotations
+
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+from .game_data import NIGHTLORDS
+from .map_data import FLAG_TILE, NIGHT_BY_PATTERN, PATTERNS, SIGNATURE_FLAGS, SLOTS, TILE_BOSSES
+from .minimap_data import EARTH_LANDMARKS, MAP_SLOT_POSITIONS, MAP_TILE_TYPES
+from .shifted_data import PATTERN_EARTH
+from .tier_data import CASTLE_BASEMENT_SLOTS, CASTLE_ROOF_SLOTS
+
+NIGHT_TILES = {b for v in NIGHT_BY_PATTERN.values() for b in v if b > 0}
+LEVELS = ["off", "presence", "category", "check", "full"]
+
+
+def poi_type(tile: int) -> str:
+    """Readable POI type for a small-base tile id (family labels; cf. soulsmodding's NR map-name list)."""
+    fam, sub = tile // 100, tile % 100
+    if tile in (4650, 4660, 4670, 4680):
+        return "Evergaol"
+    if tile == 4940:
+        return "Scale-Bearing Merchant"
+    if tile in (4941, 4942, 4943):
+        return "Castle"
+    if tile in (4552, 4553, 4555, 4678):
+        return "Event"
+    simple = {30: "Fort", 32: "Main Encampment", 34: "Ruins", 38: "Great Church", 40: "Sorcerer's Rise",
+              41: "Church", 43: "Small Camp", 44: "Small Camp", 47: "Night Boss", 48: "Night Boss",
+              50: "DLC POI", 51: "DLC POI", 52: "DLC Night Boss", 53: "DLC POI"}
+    if fam == 37 and sub == 90:
+        return "Township"
+    if fam == 45:
+        return "Field Boss" if sub >= 50 else "Small Camp"
+    if fam == 46:
+        if sub <= 6:
+            return "Night Horde"
+        return "Basement Boss" if sub >= 81 else "Field Boss"
+    if fam == 49:
+        return "Night Boss"
+    return simple.get(fam, "POI")
+
+
+def tile_kind(tile: int) -> str:
+    if tile // 100 == 41:
+        return "church"
+    if tile in NIGHT_TILES:
+        return "night boss"
+    names = TILE_BOSSES.get(tile, ())
+    if names and all(n.startswith("Evergaol: ") for n in names):
+        return "Evergaol"
+    return "boss" if names else "poi"
+
+NIGHTLORD_BY_ROW = {nl.menu_row: nl for nl in NIGHTLORDS}
+PATTERN_TILES = {p: {t for _, t in v[3]} for p, v in PATTERNS.items()}
+LAYOUT_TILES = set().union(*PATTERN_TILES.values())
+FIELD_TILES = LAYOUT_TILES - NIGHT_TILES
+TILE_FLAGS: Dict[int, List[int]] = {}
+for _f, _t in FLAG_TILE.items():
+    TILE_FLAGS.setdefault(_t, []).append(_f)
+
+
+def pattern_label(p: int) -> str:
+    tb, pset = PATTERNS[p][0], PATTERNS[p][1]
+    nl = NIGHTLORD_BY_ROW.get(tb)
+    name = f"{nl.expedition} ({nl.boss})" if nl else f"target {tb}"
+    variant = pset % 10  # 0 = normal; 1-5 = Shifting Earth variants (sets X1..X5)
+    return name + ("" if variant == 0 else f", Shifting Earth set {variant}")
+
+
+def detect(on_flags: Set[int], field_on: Iterable[int], night_kills=(), *, include_supersets=False) -> Tuple[List[int], str]:
+    """Return (candidate pattern ids, how) for the current expedition; ([], "") when not in an expedition."""
+    on_sig = {f for f in SIGNATURE_FLAGS if f in on_flags}
+    if not on_sig:
+        return [], ""
+    exact = [p for p, v in PATTERNS.items() if set(v[2]) == on_sig]
+    how = "exact"
+    if not exact or include_supersets:  # other signature flags can still be arriving
+        how = "exact" if exact else "partial"
+        exact = [p for p, v in PATTERNS.items() if on_sig <= set(v[2])]
+    killed_tiles = {FLAG_TILE[f] for f in field_on if f in FLAG_TILE and FLAG_TILE[f] in FIELD_TILES}
+    narrowed = [p for p in exact if killed_tiles <= PATTERN_TILES[p]]
+    if narrowed and len(narrowed) < len(exact):
+        how += f"+kills({len(killed_tiles)})"
+    elif killed_tiles and not narrowed:
+        how += ", kills don't match any candidate"
+    candidates = narrowed or exact
+    for day, tile in night_kills:
+        # Keep both the primary and extra arena listed for this day in the catalog.
+        matches = [p for p in candidates if tile in NIGHT_BY_PATTERN[p][day::2]]
+        if matches and len(matches) < len(candidates):
+            candidates = matches
+            how += f"+night{day + 1}"
+        elif not matches:
+            how += ", night kill doesn't match any candidate"
+    return sorted(candidates), how
+
+
+def night_pairs(cands: Iterable[int]) -> list:
+    pairs = []
+    for p in cands:
+        arenas = NIGHT_BY_PATTERN[p]
+        pair = []
+        for day in range(2):
+            names = [", ".join(TILE_BOSSES.get(t, (f"m{t // 100}_{t % 100:02d}",)))
+                     for t in dict.fromkeys(arenas[day::2]) if t > 0]
+            pair.append(" or ".join(names) or "unknown")
+        if pair not in pairs:
+            pairs.append(pair)
+    return pairs
+
+
+def pois(p: int) -> List[dict]:
+    """POIs of pattern p: slot, world x/z, tile, boss names and their encounter flags."""
+    out = []
+    for slot, tile in PATTERNS[p][3]:
+        x, z = SLOTS.get(slot, (0.0, 0.0))
+        out.append({"slot": slot, "x": x, "z": z, "tile": tile, "type": poi_type(tile),
+                    "map": f"m{tile // 100:02d}_{tile % 100:02d}",
+                    "bosses": list(TILE_BOSSES.get(tile, ())), "flags": TILE_FLAGS.get(tile, [])})
+    return out
+
+
+def bounds() -> Tuple[float, float, float, float]:
+    xs = [v[0] for v in SLOTS.values()]
+    zs = [v[1] for v in SLOTS.values()]
+    return min(xs), max(xs), min(zs), max(zs)
+
+
+def build_state(cands: List[int], how: str, field_on: Set[int], flag_checks: Dict[int, List[int]],
+                checked: Set[int], loc_names: Dict[int, str],
+                kill_pos: Optional[Dict[int, Tuple[float, float]]] = None,
+                church_locs: Optional[Dict[int, Tuple[float, float]]] = None,
+                church_visited: Optional[List[Tuple[float, float]]] = None) -> dict:
+    """JSON-able state for the map page. flag_checks: encounter flag -> AP location ids that flag completes.
+    kill_pos: encounter flag -> player world (x, z) at the kill. Encounter flags belong to the tile, so when a
+    layout uses the same tile in several slots, the kill is shown only at the slot nearest to that position."""
+    kill_pos = kill_pos or {}
+    state = {"in_expedition": bool(cands), "how": how, "candidates": cands, "pattern": None, "label": "",
+             "pois": [], "bounds": bounds()}
+    if not cands:
+        return state
+    p = cands[0]
+    state["pattern"] = p if len(cands) == 1 else None
+    state["label"] = " / ".join(dict.fromkeys(pattern_label(c) for c in cands))
+    state["night_pairs"] = night_pairs(cands)
+    state["night"] = state["night_pairs"][0] if len(state["night_pairs"]) == 1 else ["", ""]
+    others_agree = all(PATTERNS[c][3] == PATTERNS[p][3] for c in cands)
+    state["ambiguous"] = len(cands) > 1 and not others_agree
+    all_pois = pois(p)
+    slots_of_tile: Dict[int, List[dict]] = {}
+    for poi in all_pois:
+        slots_of_tile.setdefault(poi["tile"], []).append(poi)
+
+    def killed_here(poi: dict) -> bool:
+        for f in poi["flags"]:
+            if f not in field_on:
+                continue
+            same = slots_of_tile[poi["tile"]]
+            if len(same) == 1:
+                return True
+            if f not in kill_pos:
+                continue  # A shared flag alone cannot identify which site was cleared.
+            kx, kz = kill_pos[f]
+            nearest = min(same, key=lambda q: (q["x"] - kx) ** 2 + (q["z"] - kz) ** 2)
+            if nearest is poi:
+                return True
+        return False
+
+    church_locs = church_locs or {}
+    church_visited = church_visited or []
+
+    def near(a, b, r: float) -> bool:
+        return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 <= r * r
+
+    for poi in all_pois:
+        open_checks, done_checks = [], []
+        for f in poi["flags"]:
+            for loc in flag_checks.get(f, []):
+                (done_checks if loc in checked else open_checks).append(loc_names.get(loc, str(loc)))
+        poi["killed"] = killed_here(poi)
+        poi["kind"] = tile_kind(poi["tile"])
+        if poi["tile"] // 100 == 41:  # small church: its flask charge is the check
+            if not poi["bosses"]:
+                poi["bosses"] = ["Church (flask)"]
+            here = (poi["x"], poi["z"])
+            for loc, pos in church_locs.items():
+                if near(pos, here, 5.0):
+                    (done_checks if loc in checked else open_checks).append(loc_names.get(loc, str(loc)))
+            poi["killed"] = any(near(v, here, 90.0) for v in church_visited)
+        poi["open_checks"] = sorted(set(open_checks))
+        poi["done_checks"] = sorted(set(done_checks) - set(open_checks))
+        if len(cands) > 1 and not others_agree:
+            poi["certain"] = all((poi["slot"], poi["tile"]) in PATTERNS[c][3] for c in cands)
+        else:
+            poi["certain"] = True
+        state["pois"].append(poi)
+    return state
+
+
+def apply_native_map_points(state: dict, on: Set[int]) -> None:
+    """Finish display coordinates and categories after all gameplay joins using the attach positions."""
+    candidates = state.get("candidates") or []
+    if not candidates:
+        return
+    terrains = {PATTERN_EARTH.get(c, 7600) for c in candidates}
+    for poi in state["pois"]:
+        pos = MAP_SLOT_POSITIONS.get(poi["slot"])
+        if pos:
+            layer, x, z = pos
+            if layer == 0 or terrains == {7600 + layer // 10}:
+                poi["x"], poi["z"] = x, z
+        native_type = MAP_TILE_TYPES.get(poi["tile"])
+        if native_type and poi["type"] not in ("Church (no flask)", "Formidable Field Boss", "Possible formidable field boss"):
+            poi["type"] = native_type
+            if native_type == "Site of Grace" and poi["bosses"] == ["Church (flask)"]:
+                poi["bosses"] = []
+        if poi["slot"] in CASTLE_ROOF_SLOTS and poi["type"] == "Formidable Field Boss":
+            poi["type"] = "Castle rooftop boss"
+        elif poi["slot"] in CASTLE_BASEMENT_SLOTS and poi.get("tier") == "B":
+            poi["type"] = "Castle basement boss"
+        elif poi["type"] == "Township":
+            poi["type"] = "Wandering merchant (township)"
+
+    if len(terrains) == 1:
+        for ident, kind, x, z, hide_flag in EARTH_LANDMARKS.get(terrains.pop(), ()):
+            if hide_flag and hide_flag in on:
+                continue
+            state["pois"].append({"slot": -ident, "type": kind, "x": x, "z": z, "fixed": True,
+                                  "tile": 0, "map": "", "tier": "N", "certain": True, "killed": False,
+                                  "flags": [], "bosses": [], "open_checks": [], "done_checks": []})
+    if state["pois"]:
+        x0, x1, z0, z1 = state["bounds"]
+        xs = [p["x"] for p in state["pois"]]
+        zs = [p["z"] for p in state["pois"]]
+        state["bounds"] = (min(x0, min(xs)), max(x1, max(xs)), min(z0, min(zs)), max(z1, max(zs)))
+
+
+def redact(state: dict, level: str) -> dict:
+    """Trim the map state to the player's chosen information level (see the map_info_level option)."""
+    lv = LEVELS.index(level) if level in LEVELS else 4
+    if lv >= 4 or not state.get("in_expedition"):
+        return {**state, "level": LEVELS[lv]}
+    out = {k: v for k, v in state.items() if k != "pois"}
+    out["level"] = LEVELS[lv]
+    if lv < 3:
+        out["night_pairs"] = []
+    if "pool" in state:  # this run's expedition checks
+        if lv == 0:
+            out["pool"] = []
+        elif lv == 1:
+            out["pool"] = [{"label": "an expedition check", "where": "somewhere on this map", "done": p["done"]}
+                           for p in state["pool"]]
+        elif lv == 2:
+            out["pool"] = [{"label": "an expedition check", "where": "a " + ("night boss" if "night boss" in p["where"]
+                                                                           else "spot marked on the map"),
+                            "done": p["done"]} for p in state["pool"]]
+        else:
+            out["pool"] = [{**p, "label": strip_item(p["label"])} for p in state["pool"]]
+    if lv == 0:
+        out["pois"] = []
+        out["night"] = ["", ""]
+        return out
+    if lv < 3:
+        out["night"] = ["", ""]
+    pois = []
+    for poi in state["pois"]:
+        q = dict(poi)
+        has = bool(poi["open_checks"])
+        if lv == 3:   # exact checks, no items
+            q["open_checks"] = [strip_item(c) for c in poi["open_checks"]]
+            q["done_checks"] = [strip_item(c) for c in poi["done_checks"]]
+        elif lv == 2:  # what kind of spot holds a check
+            q["bosses"] = [poi["type"]] if has else []
+            q["open_checks"] = [f"a check at this {poi['type']}"] if has else []
+            q["done_checks"] = ["collected"] if poi["done_checks"] else []
+        else:          # presence only
+            q["bosses"] = ["?"] if has else []
+            q["open_checks"] = ["something here"] if has else []
+            q["done_checks"] = ["collected"] if poi["done_checks"] else []
+            q["map"] = ""
+        pois.append(q)
+    out["pois"] = pois
+    return out
+
+
+def strip_item(check: str) -> str:
+    """'Defeat a Fire Monk: Master Ball (Bob)' -> 'Defeat a Fire Monk'; 'Church Flask: North: X (you)' -> ..."""
+    if check.endswith(")") and ": " in check:
+        head, _, tail = check.rpartition(": ")
+        if "(" in tail:
+            return head
+    return check
+
+
+def text_summary(state: dict) -> str:
+    if not state.get("in_expedition"):
+        return "Not in an expedition (no layout flags set)."
+    title = f"pattern {state['pattern']}" if state["pattern"] is not None else "unresolved pattern"
+    lines = [f"Layout: {title}: {state['label']} "
+             f"(candidates {state['candidates']}, {state['how']})"]
+    lines.extend(f"  Night 1: {first} / Night 2: {second}" for first, second in state.get("night_pairs", []))
+    for poi in sorted(state["pois"], key=lambda q: (not q["open_checks"], not q["bosses"], q["map"])):
+        if not poi["bosses"]:
+            continue
+        mark = "KILLED " if poi["killed"] else ("CHECK  " if poi["open_checks"] else "       ")
+        unsure = "" if poi["certain"] else " (maybe)"
+        lines.append(f"  {mark}{poi['map']}{unsure}: {', '.join(poi['bosses'])}"
+                     + (f"  -> {', '.join(poi['open_checks'])}" if poi["open_checks"] else ""))
+    return "\n".join(lines)

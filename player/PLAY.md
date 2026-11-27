@@ -1,0 +1,172 @@
+# Playing Nightreign Archipelago (alpha)
+
+The game enforces your unlocks. The Expeditions menu only lists expeditions you've received, and Character
+Selection only lists Nightfarers you've received. Checks send themselves: Nightlord/Everdark defeats,
+Remembrance steps, field/night/Evergaol bosses, churches, map events, and count milestones.
+
+## Install (each Nightreign player, once)
+1. **Archipelago 0.6.8+** installed.
+2. **me3 (ModEngine 3)**: from its official GitHub releases, unpacked to `%LOCALAPPDATA%\Programs\me3\` (or set
+   `NIGHTREIGN_AP_ME3` to `me3.exe`).
+3. Unzip this release anywhere, close Nightreign, and double-click **Install.bat**. It copies:
+   - the in-game client + settings to `%LOCALAPPDATA%\NightreignAP\`
+   - the pause mod to `%LOCALAPPDATA%\NightreignAP\nrpause\`
+   - `nightreign.apworld` to Archipelago's `custom_worlds`
+4. Restart the Archipelago Launcher.
+
+For an Archipelago install in a custom folder, open PowerShell in the extracted release and run
+`powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ArchipelagoDir "D:\My Archipelago"`.
+Choose the folder containing `ArchipelagoLauncher.exe`. If the installer reports it could not find Archipelago,
+the DLL and pause files may already be in place. Rerunning after selecting the correct Launcher folder completes setup.
+If it reports missing me3, install me3 before entering `/launch`.
+
+Uninstall: **Uninstall.bat** (your seed saves are kept and listed; add `-All` to also remove templates/state).
+
+**Safety:** nothing in the game folder is modified, and your vanilla save (`NR0000.sl2`) is never opened. The
+mod only loads when you start the game with `/launch` (me3, offline, no EAC, matchmaking blocked). Start from
+Steam as usual for vanilla and online play.
+
+## Make a game (one person)
+1. In Archipelago Launcher open **Options Creator**, select **Elden Ring Nightreign**, enter a slot name, choose options and export your YAML into **Players**. Alternatively, edit the bundled example YAML.
+2. All YAMLs (any games) go in Archipelago's `Players` folder → Launcher → **Generate**. Custom worlds generate
+   locally; host the result with **Host** or upload it to archipelago.gg.
+
+## Play
+1. Launcher → **Nightreign Client** → connect (address, then slot name at the bottom).
+2. With the game closed and the client connected to your slot, run **`/buildmods`** on a new PC if you want the native Bazaar menu or AP compass artwork. Also run it when the client says this seed needs replacement rewards or AP shop placeholder cleanup. Wait for the build results, then type **`/launch`**. Later launches of the same setup can go straight to **`/launch`**. An ordinary run without those features can skip the build. A cleanup-only warning means purchases still send their checks but can leave an "Archipelago Item" in inventory. A room with zero Bazaar listings and Armory off has the ordinary Bazaar even with the menu built. Nightreign starts through me3 with a save just for this seed (`NR_AP_<seed>_<slot>.sl2`).
+3. Keep the client open. It applies locks/unlocks and sends checks every couple of seconds. Kills made while
+   it's closed are caught up when it reconnects.
+
+Client commands:
+
+| Command | What it does |
+|---|---|
+| `/launch` | start the game for this seed |
+| `/buildmods` | build local Bazaar dialogue, compass art and the connected slot's reward or shop cleanup events before launch |
+| `/maketemplate` | after your first tutorial, game closed: future seeds start from that save, in the Roundtable |
+| `/map` | open the map page http://127.0.0.1:38302/ |
+| `/layout` | print this run's layout and its check spots |
+| `/mapinfo off\|presence\|category\|check\|full` | how much the map page reveals (this session) |
+| `/checks` | checks done/remaining by type, plus milestone counters |
+| `/receipts` | inspect uncertain Murk and Sigil deliveries after a game restart; the solo guide explains recovery |
+| `/relics` | open the relic builder (relic_builder mode) |
+| `/armory` | open the Armory: starting loadouts (armory option) |
+| `/overlay all\|mine\|on\|off` | in-game overlay: whose messages it shows, show/hide |
+| `/game` | in-game client status |
+
+## Map page
+When an expedition starts, the client works out which of the game's 520 map layouts you rolled. The page then
+shows that run's points of interest at their real positions:
+- gold = a spot that still holds a check (with the item and who it's for at `full`)
+- green = done this run
+- a "You" marker, and the Day 1 / Day 2 night bosses
+
+The `map_info_level` option (or `/mapinfo`) goes from "something here" up to "exactly what and for whom".
+
+## Expedition checks (option `expedition_checks`, Nightlord-locked)
+Each expedition can own a set of checks ("Sentient Pest Expedition: Check 03").
+- When you start a run of that expedition, the client places some of them (`expedition_checks_per_run`) on that
+  run's map: a field boss, an Evergaol, a church or a night boss (`expedition_check_spots`).
+- They show in gold on the map page and in the overlay. Clear the spot that run to send the check.
+- Die or finish, and the next run of that Nightlord places the rest on its own map.
+- Because any run of the expedition can reach them, they can hold anything, including other players' important
+  items. Planning your run around them is the point.
+
+## Relic builder (option `relic_mode: relic_builder`, experimental)
+`/relics` (or the "Relic builder" link on the map page) opens http://127.0.0.1:38302/relics:
+- Pick a relic color and up to 3 effects from your **unlocked effect groups**. You start with a few, and the rest
+  arrive as "Relic Effects: <group>" items.
+- Each craft uses one **Relic Build**: found as an item, or bought with Murk on the page if the seed allows it
+  (`relic_build_murk_cost`).
+- The new relic appears in your relic list. Effects that can't share a relic are refused, as in the game.
+- Craft in the Roundtable (outside an expedition) to be safe.
+
+## Armory (option `armory`, experimental)
+Other players can send you **Armory unlocks**: weapons (the Blasphemous Blade, a bow...), talismans, and items
+(Wending Grace, Pickled Turtle Neck, pots, throwing knives, Small Pouch, Stonesword Key...). Nothing drops on you
+mid-run. Instead, `/armory` (or the "Armory" link on the map page) opens http://127.0.0.1:38302/armory, where you
+build each Nightfarer's **starting loadout** from what you've unlocked:
+- extra right/left-hand weapons, talismans, and up to 10 item stacks (a full stack per slot: 2 pots, 1 Wending
+  Grace...)
+- limits, `armory_slot_mode: per_category` (default): e.g. 1 weapon, 1 talisman and 1 item per loadout
+  (`armory_weapon_slots` / `armory_talisman_slots` / `armory_item_slots`); each "Armory Slot" item raises one of
+  them, in turn weapon, talisman, item. `total`: one shared budget (`armory_starting_slots` + "Armory Slot" items)
+- in the Bazaar's Archipelago Armory, taking an entry when that kind is full **swaps** it for the one you had;
+  taking an equipped entry again puts it back
+- with `armory_main_hand: true` an Armory weapon can replace the signature weapon
+- `armory_loadout_reset` (default on): every loadout clears when you come back from an expedition, so you pick
+  again for each run
+
+Save, and your next expedition starts with that loadout. Each Nightfarer keeps their own. Clear it to go back to
+vanilla.
+
+## Tracker (PopTracker)
+`NightreignAP-PopTracker-<version>.zip` is a pack for PopTracker (0.25+). Put the zip in PopTracker's `packs`
+folder, open "Elden Ring Nightreign AP", and connect with the AP button (server and slot). It shows your
+expeditions, Nightfarers, Shifting Earth and other unlocks, plus a board with the checks left per Nightlord,
+Remembrance, and check type. Only the checks your seed has are counted.
+
+## In-game overlay
+A small window in the top-left of the game shows the connection status, your check progress, and recent items
+you received (green) and checks you sent (gold), plus hints. **F8** shows/hides it. In the client,
+`/overlay all` shows every player's messages, and `/overlay mine` goes back to just yours. To turn it off
+completely (no hook installed), set `overlay = 0` in `%LOCALAPPDATA%\NightreignAP\nr_ap_client.ini`.
+**Options window: F5** (or right-click the log or the map) opens an in-game panel with every overlay setting: log opacity, lines, fade, progress line, text size, map on/off, map opacity, map detail and zoom, the legend, plus a "Reset window positions" button. Changes are saved automatically. Use the mouse while a game menu is open (Esc).
+
+A **mini-map** (during expeditions) shows this run's spots at your exact position (pearl ring = you). Each spot type has its own filled icon: castle with battlements, shield fort, broken-column ruins, wayside cross church (red slash = a church whose flask is replaced by an AP item), great church, horned field boss, red-crowned formidable boss, barred Evergaol, tent camp, Sorcerer's Rise, township, night boss star, horde, event / set piece, DLC spot, merchant. Colours: gold (with a halo) = still holds a check, green = cleared this run or every check there already earned, blue = boss, grey = other. **F7** toggles it, **F6** zooms (whole map, then 2x / 4x / 8x following you). Map detail goes 0 (only you) to 4 (every spot + legend); the legend only lists icons that are on the map, and your seed's `map_info_level` decides what can be shown at all (at `presence` spots carry no type). Drag and resize both windows; positions are remembered (`overlay_layout.txt`). The same settings exist as client commands (`/overlay alpha 0.3`, `lines 10`, `fade 20`, `progress on|off`, `mapdetail 0-4`, `mapalpha 0.3`, `mapsize 300`) and ini keys. The header says **AP client offline** when the Archipelago client isn't connected.
+
+**Hotkeys** are set in `nr_ap_client.ini`: `overlay_key = F8`, `overlay_minimap_key = F7`, `overlay_minimap_zoom_key = F6`, `overlay_options_key = F5`. Use a key name (F1-F24, A-Z, 0-9, Insert, Delete, Home, End, PageUp, PageDown, Pause, NumPad0-9) or a code. Updating the in-game client keeps your ini settings and only adds new ones.
+
+## Pausing
+**F9** pauses and unpauses (nrpause by Tom Clark, MIT). Menus don't pause by default. To make the
+map/equipment/status/system menus pause too, set those lines to `true` in
+`%LOCALAPPDATA%\NightreignAP\nrpause\nrpause.ini`. Solo only.
+
+## Experimental options
+- `check_budget` (design may change): a target number of checks. Nightlord-locked expedition checks are spread
+  evenly over the Nightlords your goal needs (`budget_nightlord_checks`), and random "any expedition" checks are
+  trimmed until the total fits. Remembrances only count if `budget_include_remembrances` is on.
+- `merchant_checks: castle_and_shelter | all`: buying a limited item (Wending Grace, Small Pouch, pots...) from the castle merchant or the Spirit Shelter merchant before the final boss is a check (`all` adds the field merchants, filler only).
+- **Churches.** `church_checks` + `church_check_percent` (share of the 13 church sites with a check, picked per seed) and `church_flask_reward`: `keep` (AP item + the flask), `replace` (only the AP item: the client takes the charge back), or `mixed` (the seed picks which churches are replaced: `church_replaced_percent`). `replaced_church_stays_empty`: a replaced church never gives its flask again, even after its check ("dead weight" for the whole multiworld). Replaced churches show a red-slashed cross on the mini-map.
+- **Difficulty and routing.** `expedition_check_difficulty: any | prefer_hard | hard_only` puts this run's expedition checks on formidable (red) and castle bosses; `progression_on_hard_bosses` puts the checks holding progression there; `basement_counts_as_hard`. `formidable_reveal: game_reveal` (default) keeps a check on a red field boss secret until the game reveals that boss (up close, or for all at the start of Day 2), `marked_from_start`, or `unmarked`.
+- **Castle and events.** `castle_basement_checks` / `castle_rooftop_checks` (N bosses defeated in total), `event_check_list` (which random events count), `libra_checks: either | defeat_only | separate`, `condemned_count_checks` (Night's Condemned defeated).
+- **Shifting Earth objectives.** Use Edit beside Shifting Earth Objective Checks to select individual bosses and pickups. A positive Signboard Sigil cost lets the generator place required items there when Allow Required Items at Shifting Earth Objectives is on. `check_and_power` gives the AP check and native reward. `replaced` substitutes the AP check. `mixed` rolls per objective. Fights keep their native rewards. A replaced Crater anvil becomes ordinary smithing after its check. Replaced Mountaintop, Woods and Great Hollow favors can arrive as AP unlocks. The Noklateo chest behind Astel normally grants one revive for the current expedition. Taking the favor is the pickup check. Using the revive consumes it, and an unused native favor expires at the end. For a check-only chest followed by normal rewards on later expeditions, enable Restore Cleared Expedition Rewards and return to the Hold after AP confirms the check.
+- **Night-boss flask rewards.** Night 1 refills flasks. Night 2 refills them and adds capacity. `normal` adds no special check. `check_and_flask` adds one check per night while keeping the rewards. `replaced` adds the checks and keeps refills while suppressing the Night 2 capacity increase. `mixed` rolls per night. An older AP location label calls the Night 1 check "Flask Charge". These checks are separate from church pickups and cumulative boss milestones.
+- **Remembrance fights.** `remembrance_fight_checks`: beating each of the 9 Remembrance bosses that appear in Limveld during their chapter (Tunnel Crystalian, Mimic Troll, Cracked Golem, Night Huntsman, Guardians of the Dew, Fallen Mercenaries, Golden Hippopotamus, Stray Bloodhound Knight, Erdtree Avatar) is its own check.
+- **Remembrances.** `remembrance_unlocks: vanilla | global | per_nightfarer | per_chapter`: Remembrances become items ("Remembrance Unlock", "<Nightfarer> Remembrance Unlock", or one per chapter); the journal has no Begin button until you have it. A chapter you already started is never blocked.
+- **Relic vessels.** `chalice_unlocks: ap_items`: every Urn / Goblet / Chalice / Grail except each Nightfarer's starting Urn is an item ("Chalice: Raider's Goblet"); buying it or its Remembrance no longer unlocks it.
+- **Relic builder rules.** The builder makes standard relics (any colour, chalice slots 1-3) and Deep of Night relics (slots 4-6) with 1, 2 or 3 cursed slots. `relic_mode: relic_builder` = no rules: any unlocked effects in any slot, curses optional. `relic_builder_rules` = only relics the game itself could roll: every slot filled from that slot's own effect list, a curse on each cursed slot, no two effects that exclude each other; effects are put in the game's roll order automatically. Curses never need unlocking. Chalice-wide rules (stacking across relics, slot colours) are the game's own when you equip. The page marks effects that don't stack with themselves with ⊘ (a second relic with the same effect adds nothing).
+- `orb_ap_scale_merchant`: the Scale-Bearing Merchant's talisman orb (also Libra's) offers the AP card too.
+- `orb_ap_items: 0-10`: Archipelago cards in dormant power orbs. The next field-boss orb you open offers a card named "<item> for <player>" in place of one normal choice. Choosing it sends the check; it works like a passive (no slot to pick, nothing in your inventory). Skip it and it comes back on a later orb; once every AP card is taken, orbs are normal again. `orb_ap_progression` (default on) lets them hold progression.
+- `merchant_ap_items: 0-3` / `bazaar_ap_items: 0-3` (experimental): Archipelago items for sale. The castle and Spirit Shelter merchants (for runes) and the Small Jar Bazaar in the Roundtable Hold (for Murk) each sell that many, listed as "<item> for <player>". Buying one sends the check. Prices: `merchant_ap_price`, `bazaar_ap_price`. `wandering_merchant_ap_items: 0-3` (price `wandering_merchant_ap_price`) does the same at the Wandering Merchant, the field merchant who only shows up on some maps (huts on a raft on the map), so his slots only hold filler/useful items. Nothing in the game files changes: the client borrows a hidden shop entry while the game runs.
+- **In-game Archipelago menu (optional, build it once with `/buildmods`; see FEATURES.md for what it needs):** talk to the Small Jar Bazaar in the Roundtable Hold. With the Armory on (or Bazaar AP items in the seed) it offers "Archipelago Armory" (pages for Weapons / Talismans / Items: take an unlocked entry to add it to your current Nightfarer's starting loadout, take it again to remove it), "Archipelago Shop" (the Bazaar AP items, for Murk) and "Change Nightfarer" (the game's Character Selection). Without the Armory or Bazaar AP items it's the normal Bazaar. (From player candidate 0.0.109, /buildmods also builds the compass artwork for AP item tiles and details.) If you load into the Roundtable as a Nightfarer you haven't unlocked, the client switches you to an unlocked one; if the model still shows the old one, use "Change Nightfarer".
+- `pinned_layouts: seeded` (the default `unseeded` keeps fresh random layouts every run): each expedition always rolls the same layout, so you can learn a route. Your slot gets its
+  own random expedition seed (different for every player and multiworld), which also fixes scarabs, merchant stock
+  and the first circle. It needs **thefifthmatt's NightreignRandomizerHelper.dll**, from his "Nightreign Randomizer
+  and Derandomizer" (Nexus Mods 277; download it yourself). Put `NightreignRandomizerHelper.dll` in
+  `%LOCALAPPDATA%\NightreignAP\nrhelper\`. The client loads it on `/launch` and keeps your seed save as
+  `NR_AP_<seed>_<slot>.nrap`, copied from your existing save the first time.
+- `starting_expedition`: start on another expedition; Tricephalos becomes an item.
+- `starting_weapon: same_type | any`: each Nightfarer starts expeditions with a different weapon for this seed
+  (common/uncommon; `same_type` keeps the weapon class).
+- `ability_locks: global`: your Character Skill and Ultimate Art stay on cooldown until you receive the
+  "Character Skill" / "Ultimate Art" items. If a locked one still works, try `/abilitymode skill max` (or
+  `zero`), and the same for `ult`.
+- `ability_locks: per_nightfarer`: each Nightfarer has their own "<Nightfarer>'s Character Skill" / "<Nightfarer>'s Ultimate Art" items, and the lock follows whoever you're playing. `skill_lock_exempt: ["Recluse"]` keeps a Nightfarer's skill always usable.
+- `skip_tutorial`: marks the tutorial cleared on a fresh save. Using a `/maketemplate` save is the reliable way.
+
+## Known gaps (alpha)
+
+The Hero Builder development trial has a Hold editor under F5. Draft the whole recipe, then choose **Apply Build** or **Discard**. A token seed gives the first changed build free and shows the cost of later changes before Apply. Cross-hero actions, body and stat changes use the matched developer checkout and a fresh `/launch hero-trial`. The regular game launch can be used for the initial Hold visit. Passive suppression and cross-hero passive swaps currently support Guardian, Duchess and Ironeye as movement actors. The native portraits, guide text and icons can still follow the movement actor.
+
+If the expedition overlay says it is locating you, move into open terrain until the player marker returns before taking a church flask. If a pickup already triggered the unknown-position message, its named check stays available on a later expedition. For AP shop placeholders, run `/buildmods` with the game closed and then `/launch` to load the cleanup events.
+
+- No co-op yet: each Nightreign player runs their own slot solo (Seamless Co-op support is planned; community mod
+  networking is allowed for it, never FromSoftware's servers).
+- Mods: the default is no mods. Support for More Map Variations / MoreWeapons / Seamless Co-op / More Skins (in any
+  combination) is planned: a vanilla seed with a mod that changes the game data is not supported yet.
+- Scholar/Undertaker Remembrance steps are checks (DLC), but they're filler-only until verified in-game. Some
+  of their steps only happen on DLC Nightlord expeditions.
+- Scale-Bearing deal and Collector Signboard shop checks are planned, not in yet.
+- The Armory and the PopTracker pack are new and not yet tried in a live game.
+- After a Nightreign patch the in-game client may fail to attach until it's updated.

@@ -1,0 +1,10 @@
+{
+    "game": "Elden Ring Nightreign",
+    "minimum_ap_version": "0.6.4",
+    "world_version": "0.0.112",
+    "authors": [
+        "Nightreign AP contributors"
+    ],
+    "compatible_version": 7,
+    "version": 7
+}

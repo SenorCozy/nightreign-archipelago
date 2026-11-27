@@ -1,0 +1,24 @@
+Zero-Clause BSD (0BSD)
+
+Copyright (c) 2026 Nightreign Archipelago contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+---------------------------------------------------------------------------
+Scope notes (not part of the license text):
+- This covers the code and docs written for this project (the in-game client in client/, the apworld in
+  apworld/, the tools in tools/). Help yourself, have fun.
+- Third-party parts keep their own licenses: nrpause by Tom Clark (MIT, its LICENSE.txt ships next to it),
+  me3/ModEngine 3, Archipelago, WitchyBND, DarkScript3, etc. (see CREDITS.md).
+- ELDEN RING NIGHTREIGN and its data belong to FromSoftware / Bandai Namco. The apworld contains generated
+  reference tables (event flag IDs, map layout IDs and positions, enemy names) needed to detect checks; no
+  game files are included.
