@@ -1,0 +1,76 @@
+# Nightreign Archipelago: player installer.
+# Copies the in-game client and the pause mod to %LOCALAPPDATA%\NightreignAP and the apworld to Archipelago's
+# custom_worlds folder. It never touches the game folder or your vanilla save, and downloads nothing.
+# Usage: double-click Install.bat (or: powershell -ExecutionPolicy Bypass -File install.ps1 [-ArchipelagoDir <dir>])
+param([string]$ArchipelagoDir = "")
+$ErrorActionPreference = "Stop"
+$here = $PSScriptRoot
+$dst = Join-Path $env:LOCALAPPDATA "NightreignAP"
+
+Write-Host "Nightreign Archipelago installer" -ForegroundColor Cyan
+if (Get-Process nightreign -ErrorAction SilentlyContinue) {
+    Write-Host "Nightreign is running. Close the game, then run the installer again." -ForegroundColor Yellow
+    exit 1
+}
+
+if ($ArchipelagoDir) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ArchipelagoDir "ArchipelagoLauncher.exe") -PathType Leaf)) {
+        Write-Host "ArchipelagoLauncher.exe was not found in the specified folder: $ArchipelagoDir" -ForegroundColor Yellow
+        exit 1
+    }
+} else {
+    $ArchipelagoDir = @((Join-Path $env:ProgramData "Archipelago"), (Join-Path $env:LOCALAPPDATA "Programs\Archipelago")) |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_ "ArchipelagoLauncher.exe") -PathType Leaf } |
+        Select-Object -First 1
+}
+
+# 1. In-game client (me3 native) + settings. Keep a backup of an existing ini.
+New-Item -ItemType Directory -Force $dst | Out-Null
+Copy-Item -LiteralPath (Join-Path $here "nr_ap_client\nr_ap_client.dll") -Destination $dst -Force
+$ini = Join-Path $dst "nr_ap_client.ini"
+$shippedIni = Join-Path $here "nr_ap_client\nr_ap_client.ini"
+if ((Test-Path -LiteralPath $ini) -and
+    ((Get-FileHash -LiteralPath $ini).Hash -ne (Get-FileHash -LiteralPath $shippedIni).Hash)) {
+    Copy-Item -LiteralPath $ini -Destination "$ini.bak" -Force
+}
+Copy-Item -LiteralPath $shippedIni -Destination $ini -Force
+Write-Host "  In-game client  -> $dst"
+
+# 2. Pause mod (nrpause by Tom Clark, MIT). Keep the player's nrpause.ini if they already tuned it.
+$np = Join-Path $dst "nrpause"
+New-Item -ItemType Directory -Force $np | Out-Null
+Copy-Item -LiteralPath (Join-Path $here "nrpause\nrpause.dll") -Destination $np -Force
+Copy-Item -LiteralPath (Join-Path $here "nrpause\LICENSE.txt") -Destination $np -Force
+if (-not (Test-Path -LiteralPath (Join-Path $np "nrpause.ini"))) {
+    Copy-Item -LiteralPath (Join-Path $here "nrpause\nrpause.ini") -Destination $np -Force
+}
+Write-Host "  Pause mod (F9)  -> $np"
+
+# 3. apworld into Archipelago's custom_worlds.
+if ($ArchipelagoDir) {
+    $cw = Join-Path $ArchipelagoDir "custom_worlds"
+    New-Item -ItemType Directory -Force $cw | Out-Null
+    Copy-Item -LiteralPath (Join-Path $here "nightreign.apworld") -Destination $cw -Force
+    Write-Host "  apworld         -> $cw"
+} else {
+    Write-Host "  Archipelago not found. Install nightreign.apworld yourself: Archipelago Launcher -> 'Install APWorld'," -ForegroundColor Yellow
+    Write-Host "  or rerun with -ArchipelagoDir <your Archipelago folder>." -ForegroundColor Yellow
+    exit 1
+}
+
+# 4. me3 (ModEngine 3) is required but not bundled.
+$me3 = @(@($env:NIGHTREIGN_AP_ME3, (Join-Path $env:LOCALAPPDATA "Programs\me3\bin\me3.exe")) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
+if (-not $me3) { $me3 = (Get-Command me3 -ErrorAction SilentlyContinue).Source }
+if ($me3) {
+    Write-Host "  me3 found       -> $(@($me3)[0])"
+} else {
+    Write-Host "  me3 (ModEngine 3) not found. Get it from its official GitHub releases (garyttierney/me3) and unpack it to" -ForegroundColor Yellow
+    Write-Host "  $(Join-Path $env:LOCALAPPDATA 'Programs\me3'), or set NIGHTREIGN_AP_ME3 to me3.exe." -ForegroundColor Yellow
+}
+
+Write-Host ""
+Write-Host "Done. Restart Archipelago Launcher, open 'Nightreign Client' and connect to your hosted slot." -ForegroundColor Green
+Write-Host "For the Bazaar menu, compass art or seed reward changes, close Nightreign and run /buildmods in the client first."
+if ($me3) { Write-Host "Type /launch to play. See PLAY.md for optional dependencies and shop cleanup." }
+else { Write-Host "Install me3 before using /launch. See PLAY.md for the install path." -ForegroundColor Yellow }
+Write-Host "Your normal Steam game and your vanilla save are untouched; launch from Steam to play vanilla/online."

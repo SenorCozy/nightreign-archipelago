@@ -1,0 +1,6 @@
+# Preserve the exact world member bytes used by the deterministic APWorld packer.
+/apworld/** -text
+/player/** -text
+*.dll binary
+*.apworld binary
+*.zip binary

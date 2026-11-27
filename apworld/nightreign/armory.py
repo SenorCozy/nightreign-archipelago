@@ -1,0 +1,329 @@
+"""Armory (option `armory`): unlock weapons, talismans and items through the multiworld, then pick a starting
+loadout per Nightfarer on the Armory page (http://127.0.0.1:38302/armory). The client writes the loadout into that
+Nightfarer's CharaInitParam starting-kit rows, so the next expedition starts with it.
+
+Used by the world (item names / IDs, no client imports) and by the client (Armory class, called from the map page
+server thread, so state changes are guarded by a lock and persisted in the per-seed state file).
+
+- Unlocked entries = received "Armory: <name>" items.
+- Slots, armory_slot_mode "total": armory_starting_slots + received "Armory Slot" items, shared by every filled
+  loadout slot (a weapon, a talisman, an item stack). "per_category" (user design 2026-11-22: e.g. 1 weapon,
+  1 talisman, 1 item per expedition): a limit per kind (armory_category_slots); received "Armory Slot" items raise
+  them in turn: weapon, talisman, item, weapon, ... Each Nightfarer has their own loadout with the same limits.
+- Taking an entry when its kind is full SWAPS it for the first entry of that kind already in the loadout; taking an
+  equipped entry again puts it back.
+- Item stacks carry the game's per-slot maximum (2 pots, 8 throwing daggers, 1 Wending Grace...).
+"""
+from __future__ import annotations
+
+import threading
+from typing import Callable, Dict, List, Optional, Tuple
+
+from .armory_data import ARMORY_GOODS, ARMORY_TALISMANS, ARMORY_WEAPONS, KIT_FIELDS, VANILLA_KITS
+
+PREFIX = "Armory: "
+SLOT_ITEM = "Armory Slot"
+RARITY_NAMES = ("Common", "Uncommon", "Rare", "Legendary")
+
+# Item IDs come from the game IDs, so regenerating the table after a patch never moves existing IDs.
+# (BASE_ID + these offsets; the sequential items sit far below 0x100000.)
+ID_OFFSET = {"weapon": 0x100000, "goods": 0x110000, "talisman": 0x120000}
+
+# Loadout slots shown on the page: key -> (CharaInitParam field, kind, label)
+SLOTS: List[Tuple[str, str, str, str]] = (
+    [("R1", "equip_Wep_Right_1", "weapon", "Right hand 1 (replaces the signature weapon)"),
+     ("R2", "equip_Wep_Right_2", "weapon", "Right hand 2"),
+     ("R3", "equip_Wep_Right_3", "weapon", "Right hand 3"),
+     ("L1", "equip_Wep_Left_1", "weapon", "Left hand 1"),
+     ("L2", "equip_Wep_Left_2", "weapon", "Left hand 2"),
+     ("L3", "equip_Wep_Left_3", "weapon", "Left hand 3"),
+     ("T1", "equip_Accessory01", "talisman", "Talisman 1"),
+     ("T2", "equip_Accessory02", "talisman", "Talisman 2")]
+    + [(f"I{i}", f"item_{i:02d}", "goods", f"Item {i}") for i in range(1, 11)])
+SLOT_BY_KEY = {s[0]: s for s in SLOTS}
+HAND_FIELDS = tuple(field for _, field, kind, _ in SLOTS if kind == "weapon")
+CATEGORY_ORDER = ("weapon", "talisman", "goods")  # per_category: "Armory Slot" items raise these in turn
+KIND_WORD = {"weapon": "weapon", "talisman": "talisman", "goods": "item"}
+
+
+def _entries() -> Dict[str, Tuple[str, int]]:
+    out: Dict[str, Tuple[str, int]] = {}
+    for kind, table in (("weapon", ARMORY_WEAPONS), ("goods", ARMORY_GOODS), ("talisman", ARMORY_TALISMANS)):
+        for gid, row in sorted(table.items()):
+            name = PREFIX + row[0]
+            if name in out:  # same display name in two categories (or two weapons): keep both, distinguishable
+                name = f"{name} ({kind} {gid})"
+            out[name] = (kind, gid)
+    return out
+
+
+ENTRIES: Dict[str, Tuple[str, int]] = _entries()  # item name -> (kind, game id)
+BY_GAME_ID: Dict[Tuple[str, int], str] = {v: k for k, v in ENTRIES.items()}
+
+
+def item_id(base_id: int, name: str) -> int:
+    kind, gid = ENTRIES[name]
+    return base_id + ID_OFFSET[kind] + (gid // 10000 if kind == "weapon" else gid)
+
+
+def weapon_entries(max_rarity: int = 3) -> List[str]:
+    return [n for n, (k, g) in ENTRIES.items() if k == "weapon" and ARMORY_WEAPONS[g][2] <= max_rarity]
+
+
+def kind_entries(kind: str) -> List[str]:
+    return [n for n, (k, _g) in ENTRIES.items() if k == kind]
+
+
+def stack(gid: int) -> int:
+    return ARMORY_GOODS.get(gid, ("", 1))[1]
+
+
+async def stock_kit_profile(read_words):
+    """Check the same three unmodified regulation words as check_data_profile before using vanilla donor IDs."""
+    for name, row, offset, expected in (("LotResultPlayAreaParam", 0, 0x10, 318509889),
+                                        ("EquipParamWeapon", 24040000, 0xEC, 16455680),
+                                        ("CharaInitParam", 50730, 0x1C, 5037000)):
+        words = await read_words(name, row, (offset,))
+        if words is None:
+            return None  # tables are still loading
+        if words[offset] != expected:
+            return False
+    return True
+
+
+async def read_hands(read_words, rows):
+    """The AP client may have restarted while the game kept its old kit. Read actual signed hand IDs."""
+    found = {}
+    offsets = [KIT_FIELDS[f][0] for f in HAND_FIELDS]
+    for row in sorted(rows):
+        words = await read_words("CharaInitParam", row, offsets)
+        if words is None:
+            return None
+        for field, off in zip(HAND_FIELDS, offsets):
+            word = words[off]
+            found[row, field] = word - (1 << 32) if word >= (1 << 31) else word
+    return found
+
+
+def desired_rows(rows: List[int], loadout: Dict[str, int], main_hand: bool,
+                 seed_weapon: Optional[int], donor_hands: Optional[Dict[str, int]] = None) -> Dict[Tuple[int, str], int]:
+    """Every managed field of the given garb rows -> the value it should hold for this loadout.
+    An allowed Armory pick overrides the donor's hand. With no donor R1 uses the seed weapon,
+    then its original garb value. Consumables and identity always belong to the base hero."""
+    out: Dict[Tuple[int, str], int] = {}
+    for row in rows:
+        van = VANILLA_KITS.get(row)
+        if van is None:
+            continue
+        for key, field, kind, _label in SLOTS:
+            pick = loadout.get(key)
+            if key == "R1" and not main_hand:
+                pick = None
+            if pick:
+                out[(row, field)] = pick
+            elif donor_hands is not None and kind == "weapon":
+                out[(row, field)] = donor_hands[field]
+            elif key == "R1" and seed_weapon:
+                out[(row, field)] = seed_weapon
+            else:
+                out[(row, field)] = van[field]
+            if kind == "goods":
+                num = field.replace("item_", "itemNum_")
+                out[(row, num)] = stack(pick) if pick else van[num]
+    return out
+
+
+class Armory:
+    def __init__(self, received_names: Callable[[], List[str]], slot_data: Callable[[], dict],
+                 load_state: Callable[[], dict], save_state: Callable[[dict], None],
+                 heroes: Callable[[], List[Tuple[int, str]]]):
+        self.received_names = received_names  # every received item name, with repeats
+        self.slot_data = slot_data
+        self.load_state = load_state
+        self.save_state = save_state
+        self.heroes = heroes                  # [(hero row 1..10, name)] the player has unlocked
+        self.lock = threading.Lock()
+        self.version = 0                      # bumped on every saved change (the client re-applies)
+
+    def enabled(self) -> bool:
+        return bool((self.slot_data() or {}).get("armory"))
+
+    def main_hand(self) -> bool:
+        return bool((self.slot_data() or {}).get("armory_main_hand"))
+
+    def unlocked(self) -> Dict[str, List[int]]:
+        names = set(self.received_names())
+        out: Dict[str, List[int]] = {"weapon": [], "goods": [], "talisman": []}
+        for n in names:
+            if n in ENTRIES:
+                kind, gid = ENTRIES[n]
+                out[kind].append(gid)
+        for v in out.values():
+            v.sort()
+        return out
+
+    def per_category(self) -> bool:
+        return (self.slot_data() or {}).get("armory_slot_mode") == "per_category"
+
+    def caps(self) -> Dict[str, int]:
+        """per_category: kind -> how many entries of that kind a loadout may hold."""
+        sd = self.slot_data() or {}
+        base = sd.get("armory_category_slots") or {}
+        out = {k: int(base.get(k, 1)) for k in CATEGORY_ORDER}
+        for i in range(sum(1 for n in self.received_names() if n == SLOT_ITEM)):
+            out[CATEGORY_ORDER[i % 3]] += 1
+        return out
+
+    def slots_total(self) -> int:
+        if self.per_category():
+            return sum(self.caps().values())
+        start = int((self.slot_data() or {}).get("armory_starting_slots", 0))
+        return start + sum(1 for n in self.received_names() if n == SLOT_ITEM)
+
+    def count_text(self, lo: Dict[str, int], kind: str) -> str:
+        """'1/1 weapon' (per_category) or '3/4 Armory slots' (total), for messages and page titles."""
+        if self.per_category():
+            n = sum(1 for k in lo if SLOT_BY_KEY[k][2] == kind)
+            return f"{n}/{self.caps()[kind]} {KIND_WORD[kind]}"
+        return f"{len(lo)}/{self.slots_total()} Armory slots"
+
+    def _full(self, lo: Dict[str, int], kind: str) -> bool:
+        if self.per_category():
+            return sum(1 for k in lo if SLOT_BY_KEY[k][2] == kind) >= self.caps()[kind]
+        return len(lo) >= self.slots_total()
+
+    def loadouts(self, st: Optional[dict] = None) -> Dict[int, Dict[str, int]]:
+        st = self.load_state() if st is None else st
+        raw = st.get("armory_loadout", {})
+        return {int(h): {k: int(v) for k, v in lo.items() if v} for h, lo in raw.items()}
+
+    def snapshot(self) -> dict:
+        unl = self.unlocked()
+        label = {"weapon": lambda g: f"{ARMORY_WEAPONS[g][0]} ({RARITY_NAMES[min(ARMORY_WEAPONS[g][2], 3)]})",
+                 "goods": lambda g: ARMORY_GOODS[g][0] + (f" ×{stack(g)}" if stack(g) > 1 else ""),
+                 "talisman": lambda g: ARMORY_TALISMANS[g][0]}
+        return {
+            "enabled": self.enabled(),
+            "slots": self.slots_total(),
+            "caps": self.caps() if self.per_category() else None,
+            "main_hand": self.main_hand(),
+            "heroes": [[h, n] for h, n in self.heroes()],
+            "slot_defs": [[k, kind, lab] for k, _f, kind, lab in SLOTS if k != "R1" or self.main_hand()],
+            "unlocked": {kind: [[g, label[kind](g)] for g in gids] for kind, gids in unl.items()},
+            "loadouts": {str(h): lo for h, lo in self.loadouts().items()},
+        }
+
+    def validate(self, hero: int, loadout: Dict[str, int]) -> Optional[str]:
+        if not self.enabled():
+            return "The Armory isn't enabled for this seed (armory)."
+        if hero not in {h for h, _n in self.heroes()}:
+            return "That Nightfarer isn't unlocked."
+        unl = self.unlocked()
+        picks = {k: v for k, v in loadout.items() if v}
+        for key, gid in picks.items():
+            if key not in SLOT_BY_KEY:
+                return f"Unknown slot {key}."
+            if key == "R1" and not self.main_hand():
+                return "This seed doesn't allow replacing the signature weapon (armory_main_hand)."
+            kind = SLOT_BY_KEY[key][2]
+            if gid not in unl[kind]:
+                return f"{SLOT_BY_KEY[key][3]}: that {kind} isn't unlocked."
+        if self.per_category():
+            caps = self.caps()
+            for kind in CATEGORY_ORDER:
+                n = sum(1 for k in picks if SLOT_BY_KEY[k][2] == kind)
+                if n > caps[kind]:
+                    return f"{n} {KIND_WORD[kind]} entries picked but only {caps[kind]} allowed."
+        elif len(picks) > self.slots_total():
+            return f"{len(picks)} slots filled but only {self.slots_total()} Armory slots unlocked."
+        return None
+
+    def save(self, hero: int, loadout: Dict[str, int]) -> dict:
+        with self.lock:
+            err = self.validate(hero, loadout)
+            if err:
+                return {"ok": False, "error": err}
+            st = self.load_state()
+            st.setdefault("armory_loadout", {})[str(hero)] = {k: v for k, v in loadout.items() if v}
+            self.save_state(st)
+            self.version += 1
+            return {"ok": True}
+
+    def toggle(self, hero: int, kind: str, gid: int) -> Tuple[bool, str]:
+        """In-game Armory pick (talk menu): take an entry out of this Nightfarer's loadout if it's in, else put it in
+        the first free slot of its kind (weapons: R2, R3, L1-L3, then R1 if armory_main_hand). Returns (changed,
+        message for the player)."""
+        names = {"weapon": ARMORY_WEAPONS, "goods": ARMORY_GOODS, "talisman": ARMORY_TALISMANS}
+        label = names[kind][gid][0] if gid in names.get(kind, {}) else f"{kind} {gid}"
+        who = next((n for h, n in self.heroes() if h == hero), None)
+        if who is None:
+            return False, f"Armory: that Nightfarer isn't unlocked, {label} not equipped."
+        lo = dict(self.effective().get(hero, {}))
+        held = [k for k, v in lo.items() if v == gid and SLOT_BY_KEY[k][2] == kind]
+        if held:
+            for k in held:
+                del lo[k]
+            r = self.save(hero, lo)
+            return bool(r.get("ok")), (f"Armory: {label} put back ({who}: {self.count_text(lo, kind)}). "
+                                       "Applies to your next expedition."
+                                       if r.get("ok") else f"Armory: {r.get('error')}")
+        if gid not in self.unlocked().get(kind, []):
+            return False, f"Armory: {label} isn't unlocked."
+        order = [k for k, _f, kd, _l in SLOTS if kd == kind and k != "R1"]
+        if kind == "weapon" and self.main_hand():
+            order.append("R1")
+        swapped = None
+        free = next((k for k in order if k not in lo), None)
+        if self._full(lo, kind) or free is None:
+            # swap for the first entry of the same kind (user request 2026-11-22: "swap it out"); also when the
+            # Armory budget still has room but every equipment slot of this kind is taken (Astra's review)
+            same = next((k for k in order if k in lo), None)
+            if same is None and self.per_category() and self.caps().get(kind, 0) <= 0:
+                return False, f"Armory: {who} can't take any {KIND_WORD.get(kind, kind)} ({self.count_text(lo, kind)})."
+            if same is None:
+                # Wording (live 2026-11-22): "slots" read as equipment slots; these are the seed's Armory unlocks.
+                return False, (f"Armory: all {self.slots_total()} Armory slots are in use for {who} (unlocks from "
+                               "the multiworld, not equipment slots: each \"Armory Slot\" item adds one). Take an "
+                               "equipped entry again to put it back.")
+            swapped = names[kind].get(lo[same], (f"{kind} {lo[same]}",))[0]
+            free = same
+        lo[free] = gid
+        r = self.save(hero, lo)
+        if not r.get("ok"):
+            return False, f"Armory: {r.get('error')}"
+        if swapped:
+            return True, (f"Armory: {label} swapped in for {swapped} ({who}, {SLOT_BY_KEY[free][3]}). "
+                          "Applies to your next expedition.")
+        return True, (f"Armory: {label} added to {who}'s loadout ({SLOT_BY_KEY[free][3]}; "
+                      f"{self.count_text(lo, kind)}). Applies to your next expedition.")
+
+    def clear_all(self) -> bool:
+        """armory_loadout_reset: forget every Nightfarer's loadout (after an expedition). True if anything cleared."""
+        with self.lock:
+            st = self.load_state()
+            if not st.get("armory_loadout"):
+                return False
+            st["armory_loadout"] = {}
+            self.save_state(st)
+            self.version += 1
+            return True
+
+    def effective(self) -> Dict[int, Dict[str, int]]:
+        """Loadouts trimmed to what is still valid (e.g. a seed reloaded with fewer items): picks that aren't
+        unlocked are dropped, and extra picks past the slot budget are dropped in slot order."""
+        unl, total = self.unlocked(), self.slots_total()
+        caps = self.caps() if self.per_category() else None
+        out = {}
+        for hero, lo in self.loadouts().items():
+            kept = {}
+            for key, _f, kind, _l in SLOTS:
+                gid = lo.get(key)
+                if not (gid and gid in unl[kind] and (key != "R1" or self.main_hand())):
+                    continue
+                if caps is not None:
+                    if sum(1 for k in kept if SLOT_BY_KEY[k][2] == kind) < caps[kind]:
+                        kept[key] = gid
+                elif len(kept) < total:
+                    kept[key] = gid
+            out[hero] = kept
+        return out

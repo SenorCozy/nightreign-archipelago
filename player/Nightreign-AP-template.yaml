@@ -1,0 +1,140 @@
+﻿# Player options for Elden Ring Nightreign (hooked Archipelago world, early alpha).
+# Copy this file, rename it (e.g. YourName.yaml) and set "name".
+name: YourName
+game: Elden Ring Nightreign
+
+Elden Ring Nightreign:
+  # heolstor | all_base_nightlords | all_base_and_heolstor | all_everdark_and_heolstor | boss_count
+  goal: all_base_and_heolstor
+  # For goal: boss_count - how many different Nightlords / Everdark Sovereigns to defeat (1-18)
+  goal_boss_count: 8
+  # follow_base: Everdark opens with its base expedition | separate_items: Everdark expeditions are their own items
+  everdark_unlocks: follow_base
+  # true only if you own Forsaken Hollows (adds Balancers, Dreglord, Scholar, Undertaker)
+  forsaken_hollows: false
+  # With forsaken_hollows: turn pieces of the DLC off even if you own it
+  dlc_nightlords: true
+  dlc_nightfarers: true
+  # DLC-only checks (DLC night bosses like Knight Artorias, POIs only on DLC maps)
+  dlc_map_content: true
+  # random_base (one of the 6 base starters) | random_any (anyone, incl. Duchess/Revenant, DLC two with the DLC)
+  # | wylder | guardian | ironeye | raider | recluse | executor | duchess | revenant | scholar | undertaker
+  starting_nightfarer: random_base
+  # true (default): the other Nightfarers are items; false: all unlocked from the start
+  nightfarer_items: true
+  # EXPERIMENTAL: tricephalos (vanilla) | random_base | random_any | gaping_jaw | sentient_pest | augur | equilibrious_beast | darkdrift_knight | fissure_in_the_fog | balancers | dreglord  (not Tricephalos = Tricephalos becomes an item)
+  starting_expedition: tricephalos
+  # Fresh saves: client marks the tutorial cleared (quit to title + Continue). Experimental.
+  skip_tutorial: true
+  # "Defeat a <boss>" for ~99 field/night boss types (filler only, since not every boss spawns every run)
+  field_boss_checks: true
+  # "Night Boss: <name>" for the ~27 Day 1/Day 2 night bosses (a duo is one check; filler only)
+  night_boss_checks: true
+  # Also count night-boss kills toward "Field Bosses Defeated"
+  night_bosses_count_as_field: false
+  # "Evergaol: <boss>" for the 16 Evergaol bosses (filler only)
+  evergaol_boss_checks: true
+  # "Event: <name>" for random map events you clear (Meteor Strike, Night Horde, Fell Omen Invasion, ...; filler only)
+  event_checks: true
+  # Cumulative count checks across all expeditions (0 = off)
+  field_boss_count_checks: 10
+  night_boss_count_checks: 6
+  evergaol_count_checks: 3
+  rise_count_checks: 3
+  # Each Everdark Sovereign defeat is a check
+  everdark_checks: true
+  # Every Remembrance step is a check (~176). Turning this AND everdark_checks off is too few checks.
+  remembrance_checks: true
+  # One check per small-church site (13), done by taking that church's flask charge (filler only)
+  church_checks: true
+  # keep: a church check gives the AP item AND the flask charge | replace: only the AP item (experimental)
+  church_flask_reward: keep
+  # Count checks for church flask charges taken in total (0 = off)
+  flask_count_checks: 5
+  # Map page detail: off | presence ("something here") | category (boss/church/...) | check (exact check) | full (+ item and who it's for). /mapinfo changes it mid-game
+  map_info_level: full
+  # Nightlord-locked checks: N per expedition, placed on each run's map (bosses/churches/Evergaols/night bosses); 0 = off
+  expedition_checks: 0
+  expedition_checks_per_run: 3
+  # all | bosses | bosses_and_churches
+  expedition_check_spots: all
+  # EXPERIMENTAL: each expedition always rolls the same (seed-chosen) map layout
+  # unseeded (fresh random layouts) | seeded (EXPERIMENTAL: each expedition always rolls the same layout, from a random
+  # expedition seed for your slot). seeded needs
+  # thefifthmatt's NightreignRandomizerHelper.dll (Nexus Mods 277) in %LOCALAPPDATA%/NightreignAP/nrhelper/
+  pinned_layouts: unseeded
+  # EXPERIMENTAL: vanilla | same_type | any - each Nightfarer's starting weapon for this seed (common/uncommon pool)
+  starting_weapon: vanilla
+  # EXPERIMENTAL: off | global - Character Skill / Ultimate Art stay unusable until their items arrive
+  ability_locks: off             # off | global | per_nightfarer (each Nightfarer has own skill/ult items)
+  skill_lock_exempt: []          # Nightfarers whose skill is never locked, e.g. ["Recluse"]
+  skill_unlocks: inherit         # inherit ability_locks | off | global | per_nightfarer
+  ultimate_unlocks: inherit      # same choices, independently of skills
+  passive_unlocks: off           # off | global | per_nightfarer, requires Builder-controlled passives
+  hero_builder: false            # mixed actions and movement require the local development trial
+  hero_builder_access: legacy    # legacy | all_unlocked | nightfarer_unlocks | individual_parts
+  hero_builder_parts: [passive, skill, ultimate, loadout] # add appearance, movement, stats for the full trial
+  allow_locked_hero_abilities: false # allow individually unlocked named abilities before the playable hero
+  hero_rebuild_cost: unlimited   # unlimited | token (first changed build free)
+  hero_rebuild_token_source: ap_items # ap_items | bazaar | both
+  hero_rebuild_token_count: 3    # copies in the AP pool
+  hero_rebuild_bazaar_stock: 1   # one-time local purchases at bazaar_ap_price
+  # EXPERIMENTAL relic builder: vanilla | relic_builder (craft relics from unlocked effect groups on the /relics page)
+  relic_mode: vanilla
+  # relic_builder: Relic Build items in the pool, Murk price per extra build (0 = can't buy), effect groups you start with
+  relic_builds: 6
+  relic_build_murk_cost: 15000
+  # most builds you can buy with Murk over the whole seed (0 = buying off)
+  relic_build_purchase_limit: 3
+  relic_starting_groups: 2
+  # EXPERIMENTAL Armory: "Armory: <weapon/talisman/item>" unlocks; pick each Nightfarer's starting loadout on the
+  # /armory page (extra weapons, talismans, Wending Grace, pots, Small Pouch...). Each filled slot uses one Armory slot.
+  armory: false
+  armory_weapons: 12            # weapon unlocks in the pool (0-150, shields included)
+  armory_weapon_rarity: legendary   # highest rarity allowed: common | uncommon | rare | legendary
+  armory_items: 10              # consumable/key-item unlocks (0-67); each slot holds a full stack
+  armory_talismans: 6           # talisman unlocks (0-61)
+  armory_starting_unlocks: 2    # of those, how many you start with
+  armory_slot_mode: per_category   # per_category: limits per kind below | total: one shared budget
+  armory_weapon_slots: 1        # per_category: weapons per loadout (0-6)
+  armory_talisman_slots: 1      # per_category: talismans per loadout (0-2)
+  armory_item_slots: 1          # per_category: item stacks per loadout (0-10)
+  armory_starting_slots: 2      # total: loadout slots at the start
+  armory_slot_items: 4          # "Armory Slot" items in the pool (+1 slot each; per_category: weapon, talisman, item in turn)
+  armory_main_hand: false       # true: an Armory weapon may replace the signature weapon
+  # clear the Armory loadouts when you return from an expedition (pick again each run)
+  armory_loadout_reset: false
+  # EXPERIMENTAL check budget (design may change): target total checks, 0 = off. Spreads budget_nightlord_checks
+  # (Nightlord-locked expedition checks) evenly over your goal's Nightlords, then trims random "any expedition"
+  # checks (bosses, events, churches, top milestones) to fit. Nightlord/Everdark defeats are always kept.
+  check_budget: 0
+  budget_nightlord_checks: 40           # split evenly over the goal's Nightlords, max 20 each
+  budget_non_goal_nightlord_checks: 0   # expedition checks for each Nightlord the goal doesn't need
+  budget_include_remembrances: false    # true: Remembrances count toward the budget and can be trimmed
+  # "Sovereign Sigil" items in the pool (Collector Signboard currency: conjuring a Shifting Earth costs 1, Great
+  # Hollow 2) and how many Sigils each gives. Max from items = items x per item.
+  sovereign_sigil_items: 0
+  sovereign_sigils_per_item: 1
+  # Sigils given with each Shifting Earth item (makes it usable at the signboard right away), 0-5
+  shifting_earth_sigils: 1
+  # EXPERIMENTAL: buying a limited merchant item is a check: off | castle_and_shelter | all (all = + field merchants)
+  merchant_checks: off
+  # EXPERIMENTAL: Archipelago items for sale, shown in the shop as "<item> for <player>"; buying one is the check.
+  # Castle + Spirit Shelter merchants (runes) and the Small Jar Bazaar in the Roundtable (Murk): 0-3 each
+  merchant_ap_items: 0
+  merchant_ap_price: 3000
+  # the Wandering Merchant (field merchant, only on some maps): AP items for runes, never progression
+  wandering_merchant_ap_items: 0
+  wandering_merchant_ap_price: 3000
+  bazaar_ap_items: 0
+  bazaar_ap_price: 1000
+  # looking at the Bazaar's Archipelago Shop page hints its items to the players they're for
+  shop_hints: true
+  # AP cards in dormant power orbs (experimental): the next field-boss orb offers "<item> for <player>" as a
+  # passive-style card; choosing it sends the check (0-10)
+  orb_ap_items: 0
+  # orb AP cards may hold progression items
+  orb_ap_progression: true
+  # Murk each "Murk Cache" (the filler item) gives you, 0-100000 (0 = gives nothing)
+  murk_cache_amount: 3000
+  death_link: false

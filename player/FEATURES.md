@@ -1,0 +1,42 @@
+# What works out of the box, and what needs extra tools
+
+Nightreign AP ships no game files. Everything below "Works out of the box" runs from the release zip alone
+(Archipelago + me3 + this mod). A few extras are built **on your machine, from your own game files**, with free
+tools you download yourself; we can't bundle them (their licenses don't allow it, or they're game data).
+
+## Works out of the box
+| Feature | Notes |
+| --- | --- |
+| Checks: field / night / evergaol bosses, events, churches, counts, Everdark, remembrances | in-game client DLL |
+| Item locks: expeditions, Nightfarers, Shifting Earth, Deep of Night, skill/ult locks | in-game client DLL |
+| AP items in the castle, Spirit Shelter and Wandering Merchant shops | named "<item> for <player>" |
+| AP cards in dormant power orbs (`orb_ap_items`) | named, no slot, no effect |
+| Church flasks as checks; `church_flask_reward: replace` | replace takes the church's charge back (max and current flasks - 1); your last charge is never emptied |
+| Player position on the expedition map and mini-map | Uses the floating-origin offset when the DLL can establish a world position. The marker clears during uncertain transitions and returns when tracking recovers. In an expedition, prolonged loss of position displays a warning. |
+| Named church identification | Uses the pickup position, including a recent position captured at the start of that flask interaction. If the site cannot be identified, the player keeps the native charge and the named check stays open for a later visit. |
+| Armory loadouts on the web page (`/armory`), per-category limits, loadout reset | applied at expedition start |
+| In-game overlay (log, progress, mini-map), DeathLink, companion map page (`/map`) | the header says "AP client offline" when the client is closed |
+| Difficulty / routing (0.0.74): expedition checks on formidable bosses (`expedition_check_difficulty`, `progression_on_hard_bosses`), Day-2 red-boss reveal on the map (`formidable_reveal`), castle basement / rooftop counts, Shifting Earth set-piece checks, event picks + Libra split, Night's Condemned counts | untested live; tiers from the game's map data |
+| Per-church roles (`church_flask_reward: mixed`), Remembrance unlock modes, relic vessels as items (`chalice_unlocks`), rules-on relic builder, in-overlay options window (F5), One player / no tutorial popups by default, Collector Signboard enabled | 0.0.80-0.0.84; churches, reveal, castle, One player verified live 2026-11-23 |
+| Pause hotkey (nrpause, MIT, included) | |
+
+## Optional: the Bazaar menu (`/buildmods`)
+The Small Jar Bazaar gets **Archipelago Armory** (pick your loadout in game), **Archipelago Shop** (the
+`bazaar_ap_items` slots, for Murk) and **Change Nightfarer**.
+- With no native menu build, use the web page for Armory picks. Buying seeded Bazaar AP listings requires the native menu. A slot with Armory off and zero Bazaar AP listings shows the ordinary Bazaar.
+- Needs: **esdtool** (ESDLang by thefifthmatt, https://github.com/thefifthmatt/ESDLang; no license file, so we
+  don't bundle it). Unzip it to `%LOCALAPPDATA%\Programs\esdtool`. It needs **oo2core_6_win64.dll** next to it;
+  `/buildmods` copies it from your Elden Ring folder if you own Elden Ring, otherwise copy it there yourself.
+- Then, with the game closed: `/buildmods` in the Nightreign client (about a minute), then `/launch`.
+
+## Seed-specific reward changes
+
+Connect to the intended room and slot before using `/buildmods`. A seed that replaces Shifting Earth or night-boss rewards needs its own local event package. The same command builds cleanup for AP shop purchases when there are dedicated listings. A cleanup-only warning leaves purchases functional and can leave a placeholder in your inventory. Read each build result before launching. Use `/launch` directly on subsequent sessions with the completed packages.
+
+## Optional: pinned layouts (`pinned_layouts: seeded`)
+Fixed map layouts per seed use thefifthmatt's Nightreign Randomizer helper (`NightreignRandomizerHelper.dll`,
+Nexus Mods 277). It isn't ours to redistribute: download it yourself and put it in
+`%LOCALAPPDATA%\NightreignAP\nrhelper\`. Without it, layouts are random as in vanilla (the mod still detects them).
+
+## AP compass icons
+Starting with player candidate 0.0.109, `/buildmods` also builds four compass icons from the player's local Nightreign menu archives and the artwork in the APWorld. The game supplies the compression library. The next `/launch` loads the completed icon package. The client logs an error if a build fails. A launch without the icon package can still display the native placeholder.

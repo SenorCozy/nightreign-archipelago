@@ -1,0 +1,23 @@
+[package]
+name = "nr_ap_client"
+version = "0.0.1"
+edition = "2024"
+description = "Nightreign Archipelago client - milestone 0: event flag discovery"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# In-game overlay: Dear ImGui drawn through a DirectX 12 present hook (hudhook by veeenu, MIT; re-exports imgui).
+hudhook = { version = "0.8", default-features = false, features = ["dx12"] }
+# Already a hudhook dependency (no new download): its log events go into nr_ap_client.log (overlay debugging).
+tracing = { version = "=0.1.44", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = 2
+debug = false
+panic = "abort"
+
+# hudhook 0.8.3 vendored with a DX12 command-queue fallback (the game's swap chain hides the queue pointer).
+[patch.crates-io]
+hudhook = { path = "vendor/hudhook-0.8.3" }
