@@ -2470,7 +2470,9 @@ class NightreignContext(CommonContext):
                 else:
                     statuses[part] = "Using the base Nightfarer's native trait"
         if api and "passive" in parts:
-            if trial_matches and "passive" in ticket.applied_parts:
+            if not selected.get("passive"):
+                statuses["passive"] = "Empty; stock passive remains active"
+            elif trial_matches and "passive" in ticket.applied_parts:
                 statuses["passive"] = "Passive action-script trial requested at launch; verify behavior in-game"
             elif in_trial_process or ticket:
                 statuses["passive"] = "Current trial differs or is unconfirmed; relaunch to test this selection"
@@ -2514,7 +2516,7 @@ class NightreignContext(CommonContext):
                 elif donor:
                     statuses[part] = f"{donor} selected; cross-hero action pending, native ability held"
                 else:
-                    statuses[part] = "Empty; native ability held"
+                    statuses[part] = "Empty; stock ability kept but held until a donor is equipped"
             else:
                 allowed = herobuilder.ability_allowed(part, hero_name, gates, have, skill_exempt=exempt)
                 want.append("off" if allowed else modes[mode])
