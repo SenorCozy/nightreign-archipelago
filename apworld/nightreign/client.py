@@ -2403,6 +2403,7 @@ class NightreignContext(CommonContext):
                                            donor_kit if hero == base else None))
         fail = 0
         changed = 0
+        written = []
         for (row, field), value in sorted(want.items()):
             if self.armory_written.get((row, field)) == value:
                 continue
@@ -2412,6 +2413,7 @@ class NightreignContext(CommonContext):
             if r and '"ok":true' in r:
                 self.armory_written[(row, field)] = value
                 changed += 1
+                written.append((row, field))
             else:
                 self.armory_written.pop((row, field), None)  # a lost reply can still have applied the write
                 fail += 1
@@ -2433,6 +2435,19 @@ class NightreignContext(CommonContext):
                         names.append(f"{NIGHTFARERS[hero - 1].name}: {', '.join(picks)}")
                 logger.info("Nightreign: Armory loadouts set" + (f" ({'; '.join(names)})" if names else " (cleared)")
                             + ". They apply from the next expedition.")
+                hint = armory.goods_hint(written, loadouts, {nf.hero_row: nf.name for nf in NIGHTFARERS})
+                if hint and await self.in_hold():
+                    logger.info(f"Nightreign: {hint}")
+                    self.overlay_queue.append((hint, "hint"))
+
+    async def in_hold(self) -> bool:
+        """True while the player is in the Roundtable Hold (m10/m11), like check_loadout_reset."""
+        r = await self.dll("/player")
+        try:
+            area = (json.loads(r).get("map") or "") if r else ""
+        except ValueError:
+            return False
+        return area.startswith(("m10_", "m11_"))
 
     async def sync_abilities(self) -> None:
         """Reconcile the two native holds. Each category has exactly one owner for this seed."""
