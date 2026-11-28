@@ -555,9 +555,11 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             if os.stat(str(bnd)).st_size > 0:
                 packages = f'[[packages]]\nid = "nightreign-ap-menu"\npath = {json.dumps(str(talkmod))}\n\n'
             else:
-                why = "empty file"
+                why = "its file is empty; run /buildmods again with the game closed"
+        except FileNotFoundError:  # the normal case without /buildmods: not an error (fresh PC, 2026-11-28)
+            why = ""
         except OSError as e:  # say exactly why (live 2026-11-22: reported missing although the file existed)
-            why = f"{type(e).__name__}: {e}"
+            why = f"{bnd} couldn't be read ({type(e).__name__}: {e})"
         ctx.talkmod_launched = bool(packages)
         trial_conflicts = [talkmod] if trial and packages else []
         ctx.ap_icon_launched = bool(packages) and player_icons.legacy_installed(talkmod)
@@ -567,8 +569,13 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             ctx.ap_icon_launched = True
             if trial:
                 trial_conflicts.append(icon_package)
-        logger.info("Nightreign: Archipelago menu (Small Jar Bazaar) " + ("included." if ctx.talkmod_launched else
-                    f"not used ({bnd}: {why}); vanilla Bazaar."))
+        if ctx.talkmod_launched:
+            logger.info("Nightreign: Archipelago menu (Small Jar Bazaar) included.")
+        elif not why:
+            logger.info("Nightreign: Bazaar menu not built (optional; run /buildmods with the game closed to enable "
+                        "it). The Small Jar Bazaar stays vanilla.")
+        else:
+            logger.warning(f"Nightreign: Bazaar menu not used: {why}. The Small Jar Bazaar stays vanilla.")
         sites = replaced_set_pieces(ctx.slot_data)
         if sites:
             spkg = setpiece_package(seed_id(ctx), ctx.slot, getattr(ctx, "team", 0))
