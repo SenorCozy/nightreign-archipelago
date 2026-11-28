@@ -416,8 +416,9 @@ def prepare_nrhelper(slot_data: dict, seed_name: str, slot: int, save: str, sdir
         return None
     dll = find_nrhelper()
     if not dll:
-        logger.warning("Nightreign: pinned layouts need thefifthmatt's NightreignRandomizerHelper.dll (Nexus Mods "
-                       f"277). Put it in {INSTALL_DIR / 'nrhelper'} - layouts are NOT pinned this session.")
+        logger.warning("Nightreign: pinned layouts are NOT active this session: they need thefifthmatt's "
+                       "NightreignRandomizerHelper.dll (optional, not included; Nexus Mods, Elden Ring Nightreign mod "
+                       f"277). Put it in {INSTALL_DIR / 'nrhelper'} and /launch again. Everything else works without it.")
         return None
     cfg = dll.with_name(dll.stem + "_config.ini")
     cfg.write_text("; Written by the Nightreign AP client on /launch (pinned layouts for this seed/slot).\n"
@@ -682,6 +683,11 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                     esd = localmods.find_esdtool(opts.get("esdtool", "")) if "crater" in sites else None
                     if game is None:
                         logger.error("Set pieces: Nightreign wasn't found (/buildmods game=<path to ...\\Game>).")
+                    elif "crater" in sites and esd is None:
+                        logger.error("Set pieces: this seed replaces the Crater anvil reward, which needs esdtool "
+                                     "(optional, not included; see 'Optional helpers' in PLAY.md). The seed's reward "
+                                     "changes were not built: install esdtool and run /buildmods again. Without them "
+                                     "the pickups give their normal power.")
                     else:
                         setpieces.build_for_seed(sites, spkg, INSTALL_DIR / "build" / "setpieces", logger.info,
                                                  game, esd, localmods.extract)

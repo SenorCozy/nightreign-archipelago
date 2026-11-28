@@ -200,8 +200,10 @@ def build_talk_menu(out_pkg: Path, work: Path, log: Callable[[str], None], game_
         return False
     esdtool = find_esdtool(esdtool_hint)
     if not esdtool:
-        log("esdtool wasn't found. Download it yourself (https://github.com/thefifthmatt/ESDLang, Releases), unzip "
-            "it to %LOCALAPPDATA%\\Programs\\esdtool, then /buildmods (or /buildmods esdtool=<path to esdtool.exe>).")
+        log("Bazaar menu skipped: it needs esdtool, an optional tool that isn't included (the rest of /buildmods and "
+            "the game work without it). To add the menu, download esdtool (https://github.com/thefifthmatt/ESDLang, "
+            "Releases), unzip it to %LOCALAPPDATA%\\Programs\\esdtool, then /buildmods again (or /buildmods "
+            "esdtool=<path to esdtool.exe>).")
         return False
     if not ensure_oodle(esdtool, log):
         return False
@@ -287,7 +289,8 @@ def build_grace_gate(out_pkg: Path, work: Path, log: Callable[[str], None], game
     game = find_game(game_hint)
     esdtool = find_esdtool(esdtool_hint)
     if not game or not esdtool or not ensure_oodle(esdtool, log):
-        log("Level Unlocks: the grace edit needs the game folder and esdtool (see the Bazaar menu messages).")
+        log("Level Unlocks: the optional grace prompt was skipped; it needs the game folder and esdtool (see the "
+            "Bazaar menu message). The level cap works without it.")
         return False
     base = work / "grace-base"
     if base.exists():
