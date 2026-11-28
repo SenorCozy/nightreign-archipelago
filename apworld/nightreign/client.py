@@ -399,6 +399,98 @@ def game_running() -> bool:
         return False
 
 
+def game_running_strict() -> bool:
+    """For save edits: True unless tasklist ran and showed no nightreign.exe (an unknown state counts as running)."""
+    try:
+        proc = subprocess.run(["tasklist", "/FI", "IMAGENAME eq nightreign.exe"], capture_output=True, text=True,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except Exception:
+        return True
+    return proc.returncode != 0 or "nightreign.exe" in (proc.stdout or "").lower()
+
+
+# Option A (0.0.120, staging/save-format/NOTES.md): the game's copy of the normal character in slot 0 of a seed save
+# made from the template, and of the template itself, is removed with nr_save, so Continue is the only choice.
+# Players can turn it off with clean_seed_saves = 0 in %LOCALAPPDATA%\NightreignAP\companion.ini (or /cleansaves off).
+CLEAN_SAVES_KEY = "clean_seed_saves"
+CLEANED_SEED_MESSAGE = ("Removed the copy of your normal character from this seed's save: it holds only your "
+                        "Archipelago character. At the title screen choose Continue.")
+CLEAN_FALLBACK_MESSAGE = ("Continue still loads your Archipelago character. Load Game also lists a copy of your normal "
+                          "character; don't pick it (nothing is sent for it).")
+
+
+def companion_ini() -> Path:
+    return INSTALL_DIR / "companion.ini"
+
+
+def _truthy(value: str) -> bool:
+    return value.strip().strip('"').lower() not in ("0", "off", "false", "no")
+
+
+def clean_seed_saves_enabled() -> bool:
+    env = os.environ.get("NIGHTREIGN_AP_CLEAN_SEED_SAVES")
+    if env is not None and env.strip():
+        return _truthy(env)
+    try:
+        lines = companion_ini().read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return True
+    for line in lines:
+        key, sep, value = line.split("#", 1)[0].split(";", 1)[0].partition("=")
+        if sep and key.strip().lower() == CLEAN_SAVES_KEY:
+            return _truthy(value)
+    return True
+
+
+def set_clean_seed_saves(on: bool) -> Path:
+    """Write clean_seed_saves into companion.ini, keeping any other lines."""
+    path = companion_ini()
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        lines = ["# Nightreign Archipelago companion settings (read by the AP client, not by the game)"]
+    entry = f"{CLEAN_SAVES_KEY} = {1 if on else 0}"
+    out, done = [], False
+    for line in lines:
+        if line.split("=", 1)[0].strip().lower() == CLEAN_SAVES_KEY:
+            if not done:
+                out.append(entry)
+                done = True
+            continue
+        out.append(line)
+    if not done:
+        out.append(entry)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(out) + "\n", encoding="utf-8")
+    return path
+
+
+def clean_copied_character(path: Path, what: str):
+    """Remove slot 0 (the game's copy of the normal character) from an AP save or the template, game closed only.
+    Returns the nr_save.CleanResult, or None when clean_seed_saves is off. Never raises: any problem leaves the
+    file as it was and the caller keeps today's behaviour."""
+    if not clean_seed_saves_enabled():
+        logger.info(f"Nightreign: {CLEAN_SAVES_KEY} is off, so the copy of your normal character stays in {what}.")
+        return None
+    roots = [d for d in (save_dir(), TEMPLATE.parent) if d]  # the game's save folder and the AP template folder
+    try:
+        from . import nr_save
+        result = nr_save.clean_vanilla_slot(path, roots, game_running_strict)
+    except Exception as e:  # e.g. no AES backend in this Python
+        from types import SimpleNamespace
+        result = SimpleNamespace(ok=False, status="refused", detail=f"{type(e).__name__}: {e}", backups=[], keep=None)
+    if result.status == "cleaned":
+        logger.info(f"Nightreign: removed the copy of your normal character from {what} ({path.name}); Continue "
+                    f"loads slot {result.keep}. Backup of the untouched file: "
+                    + ", ".join(Path(b).name for b in result.backups) + ".")
+    elif result.status == "already_clean":
+        logger.info(f"Nightreign: {what} holds no copy of your normal character.")
+    else:
+        logger.warning(f"Nightreign: {what} was left as it was ({result.status}: {result.detail}). "
+                       f"Set {CLEAN_SAVES_KEY} = 0 in {companion_ini()} if this keeps happening.")
+    return result
+
+
 def load_state(name: str) -> dict:
     """Per-seed journal. A missing file is a fresh state; a damaged one falls back to the last good copy (.bak)
     instead of silently resetting every journal (Astra's review 2026-11-23)."""
@@ -595,16 +687,24 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             journal["template_start"] = use_template
             save_state(save, journal)
             ctx.verify_new_save = True
+        cleaned = None
         if use_template:
             shutil.copy2(TEMPLATE, sdir / f"{save}.sl2")
             bak = TEMPLATE.with_name(TEMPLATE.name + ".bak")
             if bak.is_file():
                 shutil.copy2(bak, sdir / f"{save}.sl2.bak")
+            # Option A: the new seed save only, before me3 starts (the game is closed: checked above and again here).
+            cleaned = clean_copied_character(sdir / f"{save}.sl2", "this seed's save")
         if getattr(ctx, "verify_new_save", False):
             # Still unverified: a new save, or one whose New Game hasn't happened yet (e.g. Continue last time).
             queue = getattr(ctx, "overlay_queue", None)
             if load_state(save).get("template_start"):
-                logger.info(f"Nightreign: {TEMPLATE_START_MESSAGE}")
+                if cleaned is not None and cleaned.ok:
+                    logger.info(f"Nightreign: {CLEANED_SEED_MESSAGE}")
+                elif cleaned is not None:
+                    logger.info(f"Nightreign: {TEMPLATE_START_MESSAGE} {CLEAN_FALLBACK_MESSAGE}")
+                else:
+                    logger.info(f"Nightreign: {TEMPLATE_START_MESSAGE}")
                 if queue is not None:
                     queue.append((TEMPLATE_START_MESSAGE, "hint"))
             else:
@@ -615,7 +715,8 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                 once = ("Seeds with pinned layouts (the layout helper) don't use a template, so each one needs New "
                         "Game." if helper else
                         "You only need New Game once: when the new character reaches the Roundtable Hold, the client "
-                        "saves it as your Archipelago template and later seeds start from it.")
+                        "saves it as your Archipelago template and later seeds start from it: for every new seed "
+                        "after this one, just press Continue.")
                 logger.info(f"Nightreign: {NEW_SEED_MESSAGE} The game copies your normal character into the new "
                             "save's first slot, and Continue would load that copy (your own NR0000.sl2 is read, "
                             "never changed). Nothing is sent until a character with no Nightlord clears loads. "
@@ -735,6 +836,19 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         if src.with_name(src.name + ".bak").is_file():
             shutil.copy2(src.with_name(src.name + ".bak"), TEMPLATE.with_name(TEMPLATE.name + ".bak"))
         logger.info(f"Template saved ({TEMPLATE}). New seeds will start from it.")
+        return True
+
+    def _cmd_cleansaves(self, mode: str = "") -> bool:
+        """/cleansaves on|off: remove the game's copy of your normal character from new seed saves (default on)."""
+        if mode.lower() in ("on", "off"):
+            path = set_clean_seed_saves(mode.lower() == "on")
+            logger.info(f"{CLEAN_SAVES_KEY} = {1 if mode.lower() == 'on' else 0} (saved in {path}).")
+        elif mode:
+            logger.info("Use /cleansaves on or /cleansaves off.")
+            return False
+        logger.info(f"{CLEAN_SAVES_KEY} is {'on' if clean_seed_saves_enabled() else 'off'}: new seed saves made from "
+                    "your template " + ("have the copy of your normal character removed (game closed, with a "
+                                        ".pre-clean backup)." if clean_seed_saves_enabled() else "keep it."))
         return True
 
     def _cmd_buildmods(self, *args: str) -> bool:
@@ -4012,6 +4126,7 @@ class NightreignContext(CommonContext):
                 self.template_error = str(e)
             return
         st.update(stage="done", copied=[str(p) for p in copied], at=time.strftime("%Y-%m-%d %H:%M:%S"))
+        st["clean_pending"] = True
         save_state(save + ".template", st)
         self.auto_template_stage = "done"
         logger.info(f"Nightreign: {TEMPLATE_SAVED_MESSAGE} Copied {src} to {TEMPLATE}"
@@ -4020,6 +4135,28 @@ class NightreignContext(CommonContext):
         queue = getattr(self, "overlay_queue", None)
         if queue is not None and not game_closed:
             queue.append((TEMPLATE_SAVED_MESSAGE, "hint"))
+        # Option A for the template: only with the game closed (the live seed save is never edited while it runs).
+        self.template_clean_pending = True
+        if game_closed:
+            self.clean_new_template()
+        else:
+            logger.info("Nightreign: the copy of your normal character is removed from the template once the game "
+                        "has closed.")
+
+    def clean_new_template(self) -> None:
+        """Clear slot 0 of the template this session created, once the game has exited (once per template)."""
+        self.template_clean_pending = False
+        save = context_save(self)
+        st = load_state(save + ".template")
+        if not st.get("clean_pending"):
+            return
+        result = clean_copied_character(TEMPLATE, "your Archipelago template")
+        if result is not None and result.status == "refused" and "running" in result.detail:
+            self.template_clean_pending = True  # still closing: try again on a later poll
+            return
+        st.pop("clean_pending", None)
+        st["template_clean"] = "off" if result is None else result.status
+        save_state(save + ".template", st)
 
     async def sync_once(self) -> None:
         status = await self.dll("/status")
@@ -4030,6 +4167,9 @@ class NightreignContext(CommonContext):
             if (self.slot_data and getattr(self, "auto_template_stage", None) == "hold"
                     and not await asyncio.to_thread(game_running)):
                 await self.sync_auto_template(game_closed=True)  # the game has exited: its save is complete
+            elif (self.slot_data and getattr(self, "template_clean_pending", False)
+                    and not await asyncio.to_thread(game_running_strict)):
+                await asyncio.to_thread(self.clean_new_template)  # template copied in the Hold: clean it now
             if self.dll_ok is not False:
                 logger.info(f"Nightreign: waiting for the in-game client at {DLL_URL} ...")
             self.dll_ok = False
