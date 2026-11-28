@@ -58,10 +58,9 @@ Elden Ring Nightreign:
   expedition_checks_per_run: 3
   # all | bosses | bosses_and_churches
   expedition_check_spots: all
-  # EXPERIMENTAL: each expedition always rolls the same (seed-chosen) map layout
-  # unseeded (fresh random layouts) | seeded (EXPERIMENTAL: each expedition always rolls the same layout, from a random
-  # expedition seed for your slot). seeded needs
-  # thefifthmatt's NightreignRandomizerHelper.dll (Nexus Mods 277) in %LOCALAPPDATA%/NightreignAP/nrhelper/
+  # Map layouts: unseeded (default: fresh random layouts, needs nothing) | seeded (EXPERIMENTAL: each expedition
+  # always rolls the same layout for your slot). seeded needs thefifthmatt's NightreignRandomizerHelper.dll, an
+  # optional helper that isn't included (Nexus Mods, Elden Ring Nightreign mod 277), in %LOCALAPPDATA%/NightreignAP/nrhelper/
   pinned_layouts: unseeded
   # EXPERIMENTAL: vanilla | same_type | any - each Nightfarer's starting weapon for this seed (common/uncommon pool)
   starting_weapon: vanilla
@@ -79,8 +78,9 @@ Elden Ring Nightreign:
   hero_rebuild_token_source: ap_items # ap_items | bazaar | both
   hero_rebuild_token_count: 3    # copies in the AP pool
   hero_rebuild_bazaar_stock: 1   # one-time local purchases at bazaar_ap_price
-  # EXPERIMENTAL relic builder: vanilla | relic_builder (craft relics from unlocked effect groups on the /relics page)
-  # | relic_builder_rules (only relics the game could roll) | relic_builder_super_free (0.0.117, EXPERIMENTAL: every effect open)
+  # EXPERIMENTAL relics: vanilla (Vanilla relics) | relic_builder (Free builder: craft relics from unlocked effect groups
+  # on the /relics page) | relic_builder_rules (Builder with game rules: only relics the game could roll)
+  # | relic_builder_super_free (Super Free builder, EXPERIMENTAL: every effect open from the start)
   relic_mode: vanilla
   # relic_builder: Relic Build items in the pool, Murk price per extra build (0 = can't buy), effect groups you start with
   relic_builds: 6
@@ -103,7 +103,7 @@ Elden Ring Nightreign:
   armory_starting_slots: 2      # total: loadout slots at the start
   armory_slot_items: 4          # "Armory Slot" items in the pool (+1 slot each; per_category: weapon, talisman, item in turn)
   armory_main_hand: false       # true: an Armory weapon may replace the signature weapon
-  # clear the Armory loadouts when you return from an expedition (pick again each run)
+  # clear the Armory loadouts when you come back from an expedition (pick again each run; title + Continue keeps them)
   armory_loadout_reset: false
   # EXPERIMENTAL check budget (design may change): target total checks, 0 = off. Spreads budget_nightlord_checks
   # (Nightlord-locked expedition checks) evenly over your goal's Nightlords, then trims random "any expedition"
@@ -127,9 +127,10 @@ Elden Ring Nightreign:
   # the Wandering Merchant (field merchant, only on some maps): AP items for runes, never progression
   wandering_merchant_ap_items: 0
   wandering_merchant_ap_price: 3000
+  # Bazaar AP items can only be bought through the in-game menu (/buildmods, needs the optional esdtool)
   bazaar_ap_items: 0
   bazaar_ap_price: 1000
-  # looking at the Bazaar's Archipelago Shop page hints its items to the players they're for
+  # looking at the Bazaar's Archipelago Shop page (in-game menu) hints its items to the players they're for
   shop_hints: true
   # AP cards in dormant power orbs (experimental): the next field-boss orb offers "<item> for <player>" as a
   # passive-style card; choosing it sends the check (0-10)

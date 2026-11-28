@@ -16,6 +16,10 @@ class HeroRebuildTokenSource(Choice):
     """AP items puts rebuild tokens in the multiworld. Bazaar guarantees a finite supply at the Small Jar
     Bazaar for bazaar_ap_price Murk each. Both enables both sources. Requires token rebuild costs."""
     display_name = "Hero Rebuild Token Source"
+
+    @classmethod
+    def get_option_name(cls, value):  # readable name only; YAML keeps ap_items / bazaar / both
+        return {0: "Archipelago items", 1: "Small Jar Bazaar", 2: "Both"}.get(value) or super().get_option_name(value)
     option_ap_items = 0
     option_bazaar = 1
     option_both = 2

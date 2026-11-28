@@ -4,7 +4,20 @@ from Options import Choice, DeathLink, DefaultOnToggle, OptionGroup, OptionSet, 
 from .hero_budget_options import HeroRebuildBazaarStock, HeroRebuildCost, HeroRebuildTokenCount, HeroRebuildTokenSource
 
 
-class Goal(Choice):
+class _Named:
+    """Readable choice names for the Options Creator, the options page and the spoiler log. YAML files keep
+    using the option_ keys (heolstor, relic_builder, ...), so existing YAMLs are unaffected."""
+    choice_names: dict = {}
+
+    @classmethod
+    def get_option_name(cls, value):
+        key = cls.name_lookup.get(value) if isinstance(value, int) else None
+        if key in cls.choice_names:
+            return cls.choice_names[key]
+        return super().get_option_name(value)
+
+
+class Goal(_Named, Choice):
     """What you need to do to finish.
     heolstor: defeat Heolstor (Night Aspect).
     all_base_nightlords: defeat the seven base Nightlords.
@@ -12,6 +25,13 @@ class Goal(Choice):
     all_everdark_and_heolstor: every Everdark Sovereign, then Heolstor (requires Everdark checks).
     boss_count: defeat goal_boss_count different Nightlords / Everdark Sovereigns (any mix)."""
     display_name = "Goal"
+    choice_names = {
+        "heolstor": "Heolstor only",
+        "all_base_nightlords": "All base Nightlords",
+        "all_base_and_heolstor": "All base Nightlords, then Heolstor",
+        "all_everdark_and_heolstor": "All Everdark Sovereigns, then Heolstor",
+        "boss_count": "Defeat a number of bosses",
+    }
     option_heolstor = 0
     option_all_base_nightlords = 1
     option_all_base_and_heolstor = 2
@@ -29,11 +49,12 @@ class GoalBossCount(Range):
     default = 8
 
 
-class EverdarkUnlocks(Choice):
+class EverdarkUnlocks(_Named, Choice):
     """How Everdark Sovereign expeditions open.
     follow_base: open once you own the base expedition (then vanilla: beat the base Nightlord).
     separate_items: each Everdark expedition is its own item and may arrive before the base one."""
     display_name = "Everdark Unlocks"
+    choice_names = {"follow_base": "Open with the base expedition", "separate_items": "Separate items"}
     option_follow_base = 0
     option_separate_items = 1
     default = 0
@@ -65,15 +86,16 @@ class DLCMapContent(DefaultOnToggle):
 class NightfarerItems(DefaultOnToggle):
     """On (default): Nightfarers other than your starting one are items you receive from the multiworld. Off: every
     Nightfarer is unlocked from the start (they aren't in the item pool)."""
-    display_name = "Nightfarers As Items"
+    display_name = "Nightfarers Are Items"
 
 
-class StartingNightfarer(Choice):
+class StartingNightfarer(_Named, Choice):
     """Which Nightfarer you start with.
     random_base: one of the six base starters (Wylder, Guardian, Ironeye, Raider, Recluse, Executor).
     random_any: any Nightfarer you can play (includes Duchess, Revenant, and Scholar/Undertaker with the DLC).
     Scholar/Undertaker need forsaken_hollows; otherwise random_base is used."""
     display_name = "Starting Nightfarer"
+    choice_names = {"random_base": "Random base starter", "random_any": "Random (any Nightfarer)"}
     option_wylder = 0
     option_guardian = 1
     option_ironeye = 2
@@ -89,12 +111,18 @@ class StartingNightfarer(Choice):
     default = 10
 
 
-class StartingExpedition(Choice):
+class StartingExpedition(_Named, Choice):
     """EXPERIMENTAL. Which expedition is open from the start.
     tricephalos: vanilla. random_base: one of the base expeditions (not Night Aspect).
     random_any: also the DLC ones if enabled. Or name one (balancers/dreglord need the DLC options).
     When it isn't Tricephalos, Tricephalos becomes an item (the client hides it until you receive it)."""
     display_name = "Starting Expedition"
+    choice_names = {
+        "tricephalos": "Tricephalos (vanilla)",
+        "random_base": "Random base expedition",
+        "random_any": "Random (any expedition)",
+        "fissure_in_the_fog": "Fissure in the Fog",
+    }
     option_tricephalos = 0
     option_random_base = 1
     option_random_any = 2
@@ -110,7 +138,7 @@ class StartingExpedition(Choice):
 
 
 class SkipTutorial(DefaultOnToggle):
-    """On a fresh save, the client marks the tutorial as cleared (then quit to title and Continue).
+    """On a fresh save, the client marks the tutorial as cleared (then quit to the title and Continue).
     Experimental. Seeds started from a /maketemplate save skip it anyway."""
     display_name = "Skip Tutorial"
 
@@ -121,18 +149,19 @@ class EverdarkChecks(DefaultOnToggle):
     display_name = "Everdark Checks"
 
 
-class ChaliceUnlocks(Choice):
+class ChaliceUnlocks(_Named, Choice):
     """Relic vessels (each Nightfarer's Urns / Goblets / Chalice and the shared Grails) as AP items.
     vanilla: as in the game (bought at the Bazaar / Collector Signboard, or from Remembrances).
     ap_items: every vessel except each Nightfarer's starting Urn is an item ("Chalice: Wylder's Goblet"); buying it or
     finishing its Remembrance no longer unlocks it, only the item does. EXPERIMENTAL (not live-tested)."""
     display_name = "Chalice Unlocks"
+    choice_names = {"vanilla": "Vanilla", "ap_items": "Archipelago items"}
     option_vanilla = 0
     option_ap_items = 1
     default = 0
 
 
-class RemembranceUnlocks(Choice):
+class RemembranceUnlocks(_Named, Choice):
     """With remembrance_checks: how Remembrances (the Roundtable journal's chapters) are unlocked.
     vanilla: as in the game.
     global: one "Remembrance Unlock" item unlocks every Nightfarer's Remembrance (then they progress normally).
@@ -141,6 +170,12 @@ class RemembranceUnlocks(Choice):
     Locked chapters have no Begin / Resume button in the journal; a chapter you had already started is never blocked.
     EXPERIMENTAL."""
     display_name = "Remembrance Unlocks"
+    choice_names = {
+        "vanilla": "Vanilla",
+        "global": "One item for all",
+        "per_nightfarer": "One item per Nightfarer",
+        "per_chapter": "One item per chapter",
+    }
     option_vanilla = 0
     option_global = 1
     option_per_nightfarer = 2
@@ -248,7 +283,7 @@ class FlaskCountChecks(Range):
     default = 5
 
 
-class MapInfoLevel(Choice):
+class MapInfoLevel(_Named, Choice):
     """How much the map page (and /layout) tells you about this run's checks. Change it mid-game with /mapinfo.
     off: no map page markers.
     presence: "something is here": check spots are marked, nothing else.
@@ -256,6 +291,13 @@ class MapInfoLevel(Choice):
     check: the exact check ("Defeat a Fire Monk", "Church Flask: Inner South") and the night bosses.
     full: the check plus the item it holds and who it's for ("Master Ball for Bob")."""
     display_name = "Map Info Level"
+    choice_names = {
+        "off": "Off",
+        "presence": "Presence only",
+        "category": "Kind of spot",
+        "check": "Exact check",
+        "full": "Check, item and recipient",
+    }
     option_off = 0
     option_presence = 1
     option_category = 2
@@ -284,26 +326,33 @@ class ExpeditionChecksPerRun(Range):
     default = 3
 
 
-class ExpeditionCheckSpots(Choice):
+class ExpeditionCheckSpots(_Named, Choice):
     """Where expedition checks can be placed.
     all: field bosses, Evergaols, churches and the Day 1/2 night bosses. bosses: field bosses and Evergaols only.
     bosses_and_churches: plus churches (no night bosses)."""
     display_name = "Expedition Check Spots"
+    choice_names = {
+        "all": "Bosses, Evergaols, churches and night bosses",
+        "bosses": "Field bosses and Evergaols",
+        "bosses_and_churches": "Field bosses, Evergaols and churches",
+    }
     option_all = 0
     option_bosses = 1
     option_bosses_and_churches = 2
     default = 0
 
 
-class PinnedLayouts(Choice):
-    """Layout method. unseeded (default): vanilla, every expedition rolls a fresh random layout.
+class PinnedLayouts(_Named, Choice):
+    """Whether map layouts repeat.
+    unseeded (default): vanilla, every expedition rolls a fresh random layout. Needs nothing extra.
     seeded (EXPERIMENTAL): each expedition always rolls the same map layout for this seed, so you can learn and plan a
-    route. Generation rolls a random expedition seed for your slot (different for every player and every
-    multiworld), and the client feeds it to thefifthmatt's NightreignRandomizerHelper.dll (part of his
-    "Nightreign Randomizer and Derandomizer", Nexus Mods 277: download it yourself and put
-    NightreignRandomizerHelper.dll in %LOCALAPPDATA%/NightreignAP/nrhelper/). The seed also fixes scarab
-    locations, merchant stock and the first circle. Live-verified 2026-11-21 (same layout on repeated runs)."""
-    display_name = "Pinned Layouts"
+    route. Your slot gets its own expedition seed (different for every player and multiworld), which also fixes
+    scarab locations, merchant stock and the first circle. Needs thefifthmatt's NightreignRandomizerHelper.dll, an
+    optional helper that isn't included: get it from his "Nightreign Randomizer and Derandomizer" (Nexus Mods,
+    Elden Ring Nightreign mod 277) and put it in %LOCALAPPDATA%/NightreignAP/nrhelper/. Without it the client says
+    so at /launch and layouts stay random. Live-verified 2026-11-21 (same layout on repeated runs)."""
+    display_name = "Pinned Map Layouts"
+    choice_names = {"unseeded": "Random every run (vanilla)", "seeded": "Same layout per expedition (needs helper DLL)"}
     option_unseeded = 0
     option_seeded = 1
     alias_false = 0
@@ -311,24 +360,26 @@ class PinnedLayouts(Choice):
     default = 0
 
 
-class StartingWeapon(Choice):
+class StartingWeapon(_Named, Choice):
     """EXPERIMENTAL. Each Nightfarer's starting weapon for this seed.
     vanilla: their own weapon. same_type: a random common/uncommon weapon of the same type (Guardian keeps a halberd,
     Recluse a staff...). any: a random common/uncommon weapon of any type (no shields). Chosen once per seed."""
     display_name = "Starting Weapon"
+    choice_names = {"vanilla": "Vanilla", "same_type": "Random, same weapon type", "any": "Random, any weapon type"}
     option_vanilla = 0
     option_same_type = 1
     option_any = 2
     default = 0
 
 
-class AbilityLocks(Choice):
+class AbilityLocks(_Named, Choice):
     """EXPERIMENTAL. off: skills and ultimates work as normal.
     global: your Character Skill and Ultimate Art stay on cooldown (unusable) until you receive the "Character Skill"
     / "Ultimate Art" items; each unlocks it for every Nightfarer.
     per_nightfarer: each Nightfarer has their own "<Nightfarer>'s Character Skill" / "<Nightfarer>'s Ultimate Art"
     items; the lock follows whoever you're playing."""
     display_name = "Ability Locks"
+    choice_names = {"off": "Off", "global": "Shared items", "per_nightfarer": "Per Nightfarer"}
     option_off = 0
     option_global = 1
     option_per_nightfarer = 2
@@ -338,17 +389,23 @@ class AbilityLocks(Choice):
 class SkillLockExempt(OptionSet):
     """ability_locks: Nightfarers whose Character Skill is never locked (e.g. ["Recluse"], whose skill isn't a simple
     cooldown). Their skill item is left out of the pool in per_nightfarer mode."""
-    display_name = "Skill Lock Exempt"
+    display_name = "Skill Lock Exemptions"
     valid_keys = {"Wylder", "Guardian", "Ironeye", "Duchess", "Raider", "Revenant", "Recluse", "Executor", "Scholar",
                   "Undertaker"}
     default = frozenset()
 
 
-class SkillUnlocks(Choice):
+class SkillUnlocks(_Named, Choice):
     """Character skill access. Inherit preserves ability_locks, including the original independent-component
     behavior on legacy Builder seeds. Off, global and per_nightfarer explicitly control this category.
     For a borrowed skill, its donor determines the required unlock."""
     display_name = "Character Skill Unlocks"
+    choice_names = {
+        "inherit": "Follow Ability Locks",
+        "off": "Off",
+        "global": "Shared item",
+        "per_nightfarer": "Per Nightfarer",
+    }
     option_inherit = 0
     option_off = 1
     option_global = 2
@@ -362,30 +419,38 @@ class UltimateUnlocks(SkillUnlocks):
     display_name = "Ultimate Art Unlocks"
 
 
-class PassiveUnlocks(Choice):
+class PassiveUnlocks(_Named, Choice):
     """Passive access for Builder-controlled passives. Global uses one Passive Ability item.
     Per_nightfarer uses that passive donor's item. Currently requires Hero Builder with passive enabled."""
     display_name = "Passive Ability Unlocks"
+    choice_names = {"off": "Off", "global": "Shared item", "per_nightfarer": "Per Nightfarer"}
     option_off = 0
     option_global = 1
     option_per_nightfarer = 2
     default = 0
 
 
-class RelicMode(Choice):
-    """EXPERIMENTAL. vanilla: relics work as normal.
-    relic_builder: build custom relics on the companion page (http://127.0.0.1:38302/relics, or /relics in the client).
-    "Relic Effects: <group>" items unlock effect groups (Attack Power, Restoration, your Nightfarer, ...) and each
-    "Relic Build" item (or a Murk purchase, see relic_build_murk_cost) lets you craft one 3-effect relic.
-    relic_builder_rules: the same, but every relic must be one the game could roll: only effects the builder's relic
-    shells can carry, all three slots filled on standard relics, 1-3 effects on Deep relics with a curse on each
-    curse-bearing Deep effect, no two effects that exclude each other (Astra's rule catalog). The picker filters each
-    slot as you choose. Effect groups the game never rolls aren't placed as items in this mode.
-    relic_builder_super_free (EXPERIMENTAL, not yet tested in game): all catalogued relic effects are available from
-    the start (no "Relic Effects" items), including story and Deep effects on ordinary relics. Duplicate effects and
-    optional curses are allowed. Builds still cost one Relic Build.
-    Vanilla relic rewards stay as they are."""
+class RelicMode(_Named, Choice):
+    """EXPERIMENTAL. How relics work. Vanilla relic rewards stay as they are in every mode.
+    vanilla (Vanilla relics): relics work as normal.
+    relic_builder (Free builder): build custom relics on the companion page (http://127.0.0.1:38302/relics, or
+    /relics in the client). "Relic Effects: <group>" items unlock effect groups (Attack Power, Restoration, your
+    Nightfarer, ...), and each "Relic Build" item (or a Murk purchase, see Relic Build Murk Cost) crafts one relic
+    with 1-3 effects. Any unlocked effects in any slot; curses are optional on curse-bearing Deep effects.
+    relic_builder_rules (Builder with game rules): the same, but every relic must be one the game could roll: all
+    three slots filled on standard relics, 1-3 effects on Deep relics with a curse on each curse-bearing Deep effect,
+    no two effects that exclude each other. The page only offers effects that keep the relic legal. Effect groups
+    the game never rolls aren't placed as items.
+    relic_builder_super_free (Super Free builder, not yet tested in game): every catalogued effect is open from the
+    start (no "Relic Effects" items), including story and Deep effects on ordinary relics. Duplicates and optional
+    curses are allowed. Each craft still uses one Relic Build."""
     display_name = "Relic Mode"
+    choice_names = {
+        "vanilla": "Vanilla relics",
+        "relic_builder": "Free builder",
+        "relic_builder_rules": "Builder with game rules",
+        "relic_builder_super_free": "Super Free builder (experimental)",
+    }
     option_vanilla = 0
     option_relic_builder = 1
     option_relic_builder_rules = 2
@@ -420,7 +485,7 @@ class RelicBuildPurchaseLimit(Range):
 
 class RelicStartingGroups(Range):
     """relic_builder: how many random effect groups you start with unlocked (the rest are items)."""
-    display_name = "Relic Starting Groups"
+    display_name = "Relic Starting Effect Groups"
     range_start = 0
     range_end = 27
     default = 2
@@ -442,9 +507,10 @@ class ArmoryWeapons(Range):
     default = 12
 
 
-class ArmoryWeaponRarity(Choice):
+class ArmoryWeaponRarity(_Named, Choice):
     """armory: the highest weapon rarity that can be an unlock. legendary allows e.g. the Blasphemous Blade."""
     display_name = "Armory Weapon Rarity"
+    choice_names = {"common": "Common", "uncommon": "Uncommon", "rare": "Rare", "legendary": "Legendary"}
     option_common = 0
     option_uncommon = 1
     option_rare = 2
@@ -494,13 +560,14 @@ class ArmorySlotItems(Range):
     default = 4
 
 
-class ArmorySlotMode(Choice):
+class ArmorySlotMode(_Named, Choice):
     """armory: how loadout limits work.
     per_category: a separate limit for weapons, talismans and items (armory_weapon_slots / armory_talisman_slots /
     armory_item_slots, e.g. 1 / 1 / 1 per expedition); each "Armory Slot" item raises one of them, in turn weapon,
     talisman, item. Taking an entry when that kind is full swaps it for the one you had.
     total: one shared budget (armory_starting_slots + "Armory Slot" items) for any mix."""
     display_name = "Armory Slot Mode"
+    choice_names = {"per_category": "Per category", "total": "One shared total"}
     option_per_category = 0
     option_total = 1
     default = 0
@@ -537,8 +604,9 @@ class ArmoryMainHand(Toggle):
 
 
 class ArmoryLoadoutReset(DefaultOnToggle):
-    """armory: clear every Nightfarer's Armory loadout when you return to the Roundtable Hold after an expedition, so
-    you pick again for each run (default since 0.0.67: "pick per expedition"). Off: loadouts persist until changed."""
+    """armory: clear every Nightfarer's Armory loadout when you come back to the Roundtable Hold from an expedition,
+    so you pick again for each run. Quitting to the title and Continuing doesn't clear it. Off: loadouts persist
+    until changed."""
     display_name = "Armory Loadout Reset"
 
 
@@ -613,12 +681,13 @@ class SovereignSigilsPerItem(Range):
     default = 1
 
 
-class MerchantChecks(Choice):
+class MerchantChecks(_Named, Choice):
     """The first purchase of each qualifying item at each merchant awards its own check.
     Castle and Shelter includes the Castle Merchant and Spirit Shelter Merchant. All also includes field merchants
     on maps where they appear. Field-merchant purchase checks only award filler. Purchases have been verified
     in game at all three, including Throwing Dagger at the field merchant. Individual stock can vary."""
     display_name = "Merchant Checks"
+    choice_names = {"off": "Off", "castle_and_shelter": "Castle and Spirit Shelter merchants", "all": "All merchants"}
     option_off = 0
     option_castle_and_shelter = 1
     option_all = 2
@@ -663,7 +732,9 @@ class WanderingMerchantApPrice(Range):
 
 class BazaarApItems(Range):
     """EXPERIMENTAL. Archipelago items sold for Murk at the Small Jar Bazaar in the Roundtable Hold (0-3). Shown and
-    checked like merchant_ap_items. The Bazaar is always reachable, so these can hold progression."""
+    checked like merchant_ap_items. The Bazaar is always reachable, so these can hold progression.
+    Buying them needs the in-game Archipelago menu: run /buildmods once with the game closed. That needs esdtool, an
+    optional tool that isn't included (see "Optional helpers" in PLAY.md). Leave this at 0 if you won't build it."""
     display_name = "Small Jar Bazaar AP Items"
     range_start = 0
     range_end = 3
@@ -690,7 +761,7 @@ class BazaarStockListings(Range):
     default = 0
 
 
-class ChurchFlaskReward(Choice):
+class ChurchFlaskReward(_Named, Choice):
     """church_checks: what a church gives when its flask charge holds a check.
     keep: the AP item AND the flask charge (vanilla reward kept).
     replace: every church check is "replaced": only the AP item; the client takes the charge back.
@@ -698,6 +769,7 @@ class ChurchFlaskReward(Choice):
     the AP item and keep their flask. The map and mini-map show which churches are replaced, so you can route.
     Churches without a check (church_check_percent) always give a normal flask."""
     display_name = "Church Flask Reward"
+    choice_names = {"keep": "AP item and flask charge", "replace": "AP item only", "mixed": "Mixed (per church)"}
     option_keep = 0
     option_replace = 1
     option_mixed = 2
@@ -732,7 +804,7 @@ class OrbApItems(Range):
     offers one AP card in place of a normal choice. The card shows the item and its recipient. Pick it to send
     the check, or pick a normal reward to leave the AP card available for a later orb. Once all AP cards have
     been claimed, orbs offer their normal choices."""
-    display_name = "Orb AP Cards"
+    display_name = "Dormant Power AP Cards"
     range_start = 0
     range_end = 10
     default = 0
@@ -741,13 +813,13 @@ class OrbApItems(Range):
 class OrbApScaleMerchant(Toggle):
     """With orb_ap_items: the Scale-Bearing Merchant's talisman orb (which Libra's Curse of the Demon invasion also
     drops) offers the live AP card too, in place of its second talisman. EXPERIMENTAL (not live-tested)."""
-    display_name = "Orb AP Cards In The Scale-Bearing Merchant's Orb"
+    display_name = "AP Cards in the Scale-Bearing Merchant's Orb"
 
 
 class OrbApProgression(DefaultOnToggle):
     """Orb AP cards may hold progression items. Every expedition has field bosses, so they're always reachable.
     Off: filler/useful only."""
-    display_name = "Orb AP Cards Can Hold Progression"
+    display_name = "AP Cards Can Hold Progression"
 
 
 class ScarabCheck(Toggle):
@@ -759,8 +831,9 @@ class ScarabCheck(Toggle):
 
 
 class ShopHints(DefaultOnToggle):
-    """When you look at the Archipelago Shop page at the Small Jar Bazaar, the AP items for sale there become hints
-    (the players they're for see where their item is). Off: no hints from shops."""
+    """When you look at the Archipelago Shop page at the Small Jar Bazaar (in-game menu, built with /buildmods), the
+    AP items for sale there become hints (the players they're for see where their item is). Off: no hints from
+    shops."""
     display_name = "Shop Hints"
 
 
@@ -773,19 +846,20 @@ class MurkCacheAmount(Range):
     default = 3000
 
 
-class ExpeditionCheckScope(Choice):
+class ExpeditionCheckScope(_Named, Choice):
     """Per Nightlord gives each expedition its own checks. Global lets any expedition draw from one bag.
     Without a check budget, global keeps the same total (expedition_checks per included Nightlord).
     With a budget, budget_nightlord_checks sets the size of the global bag. Pinned Layouts independently controls
     whether the same Nightlord uses a repeatable layout."""
     display_name = "Expedition Check Scope"
+    choice_names = {"per_nightlord": "Per Nightlord", "global": "Shared by all expeditions"}
     option_per_nightlord = 0
     option_global = 1
     default = 0
 
 
 # ---------------------------------------------------------------- difficulty / routing layer (0.0.74)
-class ExpeditionCheckDifficulty(Choice):
+class ExpeditionCheckDifficulty(_Named, Choice):
     """Which spots this run's expedition checks are placed on (needs expedition_checks).
     any: random eligible spots (as before).
     prefer_hard: formidable (red-outlined) field bosses and castle bosses first, then the rest.
@@ -793,6 +867,7 @@ class ExpeditionCheckDifficulty(Choice):
     checks may be placed per run (the rest wait for the next run).
     Tiers come from the game's own map data (Astra 2026-11-23); boss spots with no known tier count as ordinary."""
     display_name = "Expedition Check Difficulty"
+    choice_names = {"any": "Any spot", "prefer_hard": "Prefer hard bosses", "hard_only": "Hard bosses only"}
     option_any = 0
     option_prefer_hard = 1
     option_hard_only = 2
@@ -812,7 +887,7 @@ class BasementCountsAsHard(DefaultOnToggle):
     display_name = "Castle Basement Counts As Hard"
 
 
-class FormidableReveal(Choice):
+class FormidableReveal(_Named, Choice):
     """How the map page and in-game mini-map show formidable (red) field bosses.
     game_reveal: like the game. On Day 1 a check on a formidable field boss is only announced as "a formidable
     boss" (no position); when the game reveals the red bosses at the start of Day 2, their spots appear with a red
@@ -821,6 +896,11 @@ class FormidableReveal(Choice):
     unmarked: formidable bosses look like any other field boss (no red rim, checks shown normally).
     The castle rooftop boss is always shown (the castle is on the map from the start)."""
     display_name = "Formidable Boss Reveal"
+    choice_names = {
+        "game_reveal": "When the game reveals them",
+        "marked_from_start": "From the start",
+        "unmarked": "Never marked",
+    }
     option_game_reveal = 0
     option_marked_from_start = 1
     option_unmarked = 2
@@ -861,14 +941,20 @@ class SetPieceChecks(OptionSet):
     default = frozenset()
 
 
-class SetPieceRoles(Choice):
+class SetPieceRoles(_Named, Choice):
     """Choose what happens when you collect a selected Shifting Earth reward. Check and Power sends the AP check and
     gives the native reward. Replaced sends the check alone. Replacing the Mountaintop, Rotted Woods or Great Hollow
     favor puts its unlock in the pool. A replaced Crater anvil becomes an ordinary smithing table after its check.
     A replaced Noklateo chest gives no revive. Mixed rolls each reward using the replacement percentage.
-    Guardian fights keep their normal rewards. For replacements, connect and run /buildmods before /launch.
+    Guardian fights keep their normal rewards. For replacements, connect and run /buildmods before /launch
+    (a replaced Crater anvil also needs esdtool, see "Optional helpers" in PLAY.md).
     Replacement behavior is experimental."""
     display_name = "Shifting Earth Objective Rewards"
+    choice_names = {
+        "check_and_power": "Check and native reward",
+        "replaced": "Check only (replaced)",
+        "mixed": "Mixed (per objective)",
+    }
     option_check_and_power = 0
     option_replaced = 1
     option_mixed = 2
@@ -883,12 +969,18 @@ class RestoreClearedRewards(Toggle):
     display_name = "Restore Cleared Expedition Rewards"
 
 
-class NightBossFlaskRole(Choice):
+class NightBossFlaskRole(_Named, Choice):
     """Night 1 refills your flasks. Night 2 refills them and adds flask capacity. Normal keeps these rewards
     and adds no special checks. Check and Flask adds a one-time check for each night and keeps the native rewards.
     Replaced adds the same checks, preserves refills and suppresses the extra capacity on Night 2. Mixed rolls
     replacement separately for each night. Replacements need /buildmods before /launch. Experimental."""
     display_name = "Night Boss Flask Role"
+    choice_names = {
+        "normal": "Normal (no checks)",
+        "check_and_flask": "Check and native reward",
+        "replaced": "Check, no Night 2 capacity",
+        "mixed": "Mixed (per night)",
+    }
     option_normal = 0
     option_check_and_flask = 1
     option_replaced = 2
@@ -924,12 +1016,17 @@ class EventCheckList(OptionSet):
     default = frozenset(EVENT_NAMES)
 
 
-class LibraChecks(Choice):
+class LibraChecks(_Named, Choice):
     """Curse of the Demon (Libra's invasion), with event_checks.
     either: one check, for defeating Libra OR paying him off (as before).
     defeat_only: only defeating Libra counts.
     separate: two checks, one for defeating him and one for paying him off (needs two encounters)."""
     display_name = "Libra Event Checks"
+    choice_names = {
+        "either": "Defeat or pay off (one check)",
+        "defeat_only": "Defeat only",
+        "separate": "Defeat and pay off (two checks)",
+    }
     option_either = 0
     option_defeat_only = 1
     option_separate = 2
@@ -951,15 +1048,21 @@ class HeroBuilder(Toggle):
     Controlled ability slots begin empty. Hero Builder Donor Access determines how parts are earned.
     Scholar and Undertaker require both DLC options. Enabling Hero Builder overrides Starting Nightfarer.
     Mixed action and movement trials require the compatible development client."""
-    display_name = "Hero Builder (experimental)"
+    display_name = "Hero Builder"
 
 
-class HeroBuilderAccess(Choice):
+class HeroBuilderAccess(_Named, Choice):
     """Donor access while Hero Builder is enabled. Legacy preserves the original independent component receipts.
     Individual_parts requires both the playable Nightfarer and each component. Nightfarer_unlocks grants that
     Nightfarer's components together. All_unlocked grants every eligible component immediately. Configured ability
     locks also apply. The development movement trial still requires its movement Nightfarer to be playable."""
     display_name = "Hero Builder Donor Access"
+    choice_names = {
+        "legacy": "Legacy",
+        "individual_parts": "Individual parts",
+        "nightfarer_unlocks": "With the Nightfarer",
+        "all_unlocked": "All unlocked",
+    }
     option_legacy = 0
     option_individual_parts = 1
     option_nightfarer_unlocks = 2
@@ -985,8 +1088,9 @@ class HeroBuilderParts(OptionSet):
 
 class LevelUnlocks(Toggle):
     """Pain: you can only level up at a Site of Grace as far as your Progressive Level Unlock items allow.
-    Every run starts at level 1; each unlock raises the highest level you may buy by one (2 to 15).
-    At the cap the grace shows "Already at highest level". Runes you can't spend keep for shops."""
+    Every run starts at level 1; each unlock raises the highest level you may buy by one (2 to 15). The Level Up
+    menu stops at your cap. Optional: after /buildmods (needs esdtool) the grace shows "Already at highest level"
+    at the cap. Runes you can't spend keep for shops."""
     display_name = "Pain: Level Unlocks"
 
 
@@ -999,10 +1103,11 @@ class LevelUnlockMercy(Range):
     default = 5
 
 
-class LevelUnlockMercyPlacement(Choice):
+class LevelUnlockMercyPlacement(_Named, Choice):
     """early: the mercy unlocks are placed in your own first-sphere checks (the starting expedition).
     start: you simply start with them."""
     display_name = "Pain: Mercy Placement"
+    choice_names = {"early": "In your first checks", "start": "Start with them"}
     option_early = 0
     option_start = 1
     default = 0
@@ -1032,21 +1137,26 @@ class EnemiesFelledStep(Range):
     default = 100
 
 
-class DeepOfNight(Choice):
-    """Deep of Night mode (offline; needs the Deep of Night offline patch in the in-game client).
+class DeepOfNight(_Named, Choice):
+    """Deep of Night mode. The in-game client opens Deep of Night for offline solo play.
     off: Deep of Night is only an unlock item, with no checks of its own.
     mixed: Deep of Night checks exist alongside normal expedition checks; the "Deep of Night" item unlocks the mode.
     only: EXPERIMENTAL (not yet tested in game). You start with Deep of Night and play it for everything. The normal
     expedition rows stay locked and no expedition items are generated; Nightlord-specific checks become the Deep of
     Night Nightlord checklist and the goal is Deep of Night Goal."""
     display_name = "Deep of Night Mode"
+    choice_names = {
+        "off": "Off (unlock item only)",
+        "mixed": "Alongside expeditions",
+        "only": "Deep of Night only (experimental)",
+    }
     option_off = 0
     option_mixed = 1
     option_only = 2
     default = 0
 
 
-class DeepOfNightDepthModel(Choice):
+class DeepOfNightDepthModel(_Named, Choice):
     """How the depth (1-5) of your Deep of Night runs is decided. The companion writes it before each departure.
     progressive_items: start at Deep of Night Start Depth; each "Progressive Depth" item raises it by one, up to the
     depth limit.
@@ -1054,6 +1164,7 @@ class DeepOfNightDepthModel(Choice):
     1000 / 2000 / 4000 / 6000 for Depths 2-5), capped at the depth limit.
     fixed: always the start depth."""
     display_name = "Deep of Night Depth Model"
+    choice_names = {"progressive_items": "Progressive Depth items", "ap_rating": "AP rating", "fixed": "Fixed depth"}
     option_progressive_items = 0
     option_ap_rating = 1
     option_fixed = 2
@@ -1101,17 +1212,18 @@ class DeepOfNightWinChecks(Range):
     default = 3
 
 
-class DeepOfNightLossPenalty(Choice):
+class DeepOfNightLossPenalty(_Named, Choice):
     """ap_rating only: rating lost on a defeat. vanilla: 0 at Depth 1, then 200 / 400 / 600 / 800 at Depths 2-5 for
     a Day 1 defeat, 100 less on Day 2 and 200 less on Day 3. gentle: half that. none: losses cost nothing."""
     display_name = "Deep of Night Loss Penalty"
+    choice_names = {"vanilla": "Vanilla", "gentle": "Half", "none": "None"}
     option_vanilla = 0
     option_gentle = 1
     option_none = 2
     default = 0
 
 
-class DeepOfNightGoal(Choice):
+class DeepOfNightGoal(_Named, Choice):
     """EXPERIMENTAL (not yet tested in game). only mode: what finishes the seed. Deep of Night rolls its own
     Nightlord, so the normal Goal option is ignored in only mode.
     wins: win Deep of Night Goal Wins Deep of Night runs.
@@ -1119,6 +1231,11 @@ class DeepOfNightGoal(Choice):
     at the start depth).
     nightlords: tick every entry of the Deep of Night Nightlord checklist (turns the checklist on if it is off)."""
     display_name = "Deep of Night Goal"
+    choice_names = {
+        "wins": "Number of wins",
+        "depth": "Win at a depth",
+        "nightlords": "Complete the Nightlord checklist",
+    }
     option_wins = 0
     option_depth = 1
     option_nightlords = 2
@@ -1141,12 +1258,17 @@ class DeepOfNightGoalDepth(Range):
     default = 3
 
 
-class DeepOfNightChecklist(Choice):
+class DeepOfNightChecklist(_Named, Choice):
     """EXPERIMENTAL (not yet tested in game). only mode: "Deep of Night: Defeat <Nightlord>" checks, one per
     Nightlord Deep of Night can roll (the seven base Nightlords; Harmonia and Straghess too with forsaken_hollows). nightlords_and_everdark adds one per Everdark
     Sovereign. Deep of Night picks the Nightlord at random, so the last entries can take many runs. Filler-safe:
     every entry can hold progression, since any run may roll it (the logic treats them as always reachable)."""
     display_name = "Deep of Night Nightlord Checklist"
+    choice_names = {
+        "off": "Off",
+        "nightlords": "Nightlords",
+        "nightlords_and_everdark": "Nightlords and Everdark Sovereigns",
+    }
     option_off = 0
     option_nightlords = 1
     option_nightlords_and_everdark = 2
@@ -1286,35 +1408,38 @@ class NightreignOptions(PerGameCommonOptions):
 # Sections of the options page / generated YAML (WebWorld.option_groups).
 OPTION_GROUPS = [
     OptionGroup("Goal and DLC", [Goal, GoalBossCount, ForsakenHollows, DLCNightlords, DLCNightfarers, DLCMapContent]),
-    OptionGroup("Start", [StartingNightfarer, NightfarerItems, StartingExpedition, SkipTutorial]),
-    OptionGroup("Nightlord checks", [EverdarkChecks, EverdarkUnlocks, RemembranceChecks, RemembranceFightChecks, RemembranceUnlocks, RemembranceChapterItems]),
+    OptionGroup("Start and maps", [StartingNightfarer, NightfarerItems, StartingExpedition, PinnedLayouts,
+                                   MapInfoLevel, SkipTutorial]),
+    OptionGroup("Nightlord checks", [EverdarkChecks, EverdarkUnlocks, RemembranceChecks, RemembranceFightChecks,
+                                     RemembranceUnlocks, RemembranceChapterItems]),
     OptionGroup("Map checks", [FieldBossChecks, NightBossChecks, NightBossesCountAsField, EvergaolBossChecks,
-                               EventChecks, EventCheckList, LibraChecks, ChurchChecks, MerchantChecks,
-                               MerchantApItems, MerchantApPrice, WanderingMerchantApItems, WanderingMerchantApPrice,
-                            BazaarApItems, BazaarApPrice, BazaarStockListings, ShopHints, OrbApItems, OrbApProgression, OrbApScaleMerchant, ScarabCheck,
-                            ChurchFlaskReward, ChurchCheckPercent, ChurchReplacedPercent, ReplacedChurchStaysEmpty]),
+                               EventChecks, EventCheckList, LibraChecks, ChurchChecks, ChurchFlaskReward,
+                               ChurchCheckPercent, ChurchReplacedPercent, ReplacedChurchStaysEmpty, ScarabCheck]),
+    OptionGroup("Shops and orb cards", [MerchantChecks, MerchantApItems, MerchantApPrice, WanderingMerchantApItems,
+                                        WanderingMerchantApPrice, BazaarApItems, BazaarApPrice, BazaarStockListings,
+                                        ShopHints, OrbApItems, OrbApProgression, OrbApScaleMerchant]),
     OptionGroup("Milestones", [FieldBossCountChecks, NightBossCountChecks, EvergaolCountChecks, FlaskCountChecks,
                                RiseCountChecks, CondemnedCountChecks, EnemiesFelledChecks, EnemiesFelledStep]),
-    OptionGroup("Difficulty and routing", [ExpeditionCheckDifficulty, ProgressionOnHardBosses, BasementCountsAsHard,
-                                           FormidableReveal, CastleBasementChecks, CastleRooftopChecks,
-                                           SetPieceChecks, SetPieceProgression, SetPieceRoles,
-                                           SetPieceReplacedPercent,
-                                           NightBossFlaskRole, RestoreClearedRewards]),
     OptionGroup("Expedition checks and budget", [ExpeditionChecks, ExpeditionChecksPerRun, ExpeditionCheckSpots,
-                                                 CheckBudget, BudgetNightlordChecks, BudgetNonGoalNightlordChecks,
-                                                 BudgetIncludeRemembrances]),
-    OptionGroup("Map page", [MapInfoLevel, PinnedLayouts]),
-    OptionGroup("Loadout (experimental)", [HeroBuilder, HeroBuilderAccess, HeroBuilderParts, AllowLockedHeroAbilities,
-                                           StartingWeapon, AbilityLocks, SkillUnlocks, UltimateUnlocks, PassiveUnlocks,
+                                                 ExpeditionCheckScope, CheckBudget, BudgetNightlordChecks,
+                                                 BudgetNonGoalNightlordChecks, BudgetIncludeRemembrances]),
+    OptionGroup("Difficulty and routing", [ExpeditionCheckDifficulty, ProgressionOnHardBosses, BasementCountsAsHard,
+                                           FormidableReveal, CastleBasementChecks, CastleRooftopChecks]),
+    OptionGroup("Shifting Earth and night rewards (experimental)", [SetPieceChecks, SetPieceProgression,
+                                                                    SetPieceRoles, SetPieceReplacedPercent,
+                                                                    NightBossFlaskRole, RestoreClearedRewards],
+                start_collapsed=True),
+    OptionGroup("Rewards", [MurkCacheAmount, SovereignSigilItems, SovereignSigilsPerItem, ShiftingEarthSigils]),
+    OptionGroup("Relics (experimental)", [RelicMode, RelicBuilds, RelicBuildMurkCost, RelicBuildPurchaseLimit,
+                                          RelicStartingGroups, ChaliceUnlocks], start_collapsed=True),
+    OptionGroup("Loadout (experimental)", [StartingWeapon, AbilityLocks, SkillUnlocks, UltimateUnlocks, PassiveUnlocks,
                                            SkillLockExempt, Armory, ArmoryWeapons, ArmoryWeaponRarity,
                                            ArmoryItems, ArmoryTalismans, ArmoryStartingUnlocks, ArmoryStartingSlots,
                                            ArmorySlotItems, ArmorySlotMode, ArmoryWeaponSlots, ArmoryTalismanSlots,
                                            ArmoryItemSlots, ArmoryMainHand, ArmoryLoadoutReset], start_collapsed=True),
-    OptionGroup("Hero rebuild tokens", [HeroRebuildCost, HeroRebuildTokenSource, HeroRebuildTokenCount,
-                                       HeroRebuildBazaarStock], start_collapsed=True),
-    OptionGroup("Relics (experimental)", [ChaliceUnlocks, RelicMode, RelicBuilds, RelicBuildMurkCost, RelicBuildPurchaseLimit,
-                                          RelicStartingGroups], start_collapsed=True),
-    OptionGroup("Rewards", [MurkCacheAmount, SovereignSigilItems, SovereignSigilsPerItem, ShiftingEarthSigils]),
+    OptionGroup("Hero Builder (experimental)", [HeroBuilder, HeroBuilderAccess, HeroBuilderParts,
+                                                AllowLockedHeroAbilities, HeroRebuildCost, HeroRebuildTokenSource,
+                                                HeroRebuildTokenCount, HeroRebuildBazaarStock], start_collapsed=True),
     OptionGroup("Deep of Night (experimental)", [DeepOfNight, DeepOfNightDepthModel, DeepOfNightStartDepth,
                                                  DeepOfNightDepthLimit, DeepOfNightDepthFloor, DeepOfNightCheckTypes,
                                                  DeepOfNightWinChecks, DeepOfNightLossPenalty, DeepOfNightGoal,
