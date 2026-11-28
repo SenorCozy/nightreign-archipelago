@@ -34,3 +34,9 @@ Built the same way as 0.0.115 (`RUSTFLAGS="-C target-feature=+crt-static --remap
 - `/deepnight` info card: offline, the Expeditions dialog deliberately hides the row card while The Deep of Night (row 100) is highlighted (`call IsOnline; test al,al; jne show` at rva 0x9e889c, staging notes `don-panel`). Pattern `DoN_OfflineCardHide` is unique in the game's code, and its call must resolve to the same IsOnline function the refusal sites call; otherwise only the card is disabled (logged) and the rest of `/deepnight` works. `bypass=1` also writes `75` -> `EB` at +7 (always show, the online behaviour), `bypass=0` restores `75`, and `?card=1|0` sets the card alone for an A/B test. The response reports `card` = `shown`, `stock`, `disabled` or `other`. A card-site failure is reported as `card_warning` and never fails the bypass. Untested in game.
 
 Built the same way as 0.0.116 (target directory `C:\t\nrap118`).
+
+## 0.0.119 native changes
+
+- hudhook log throttle (our code, `overlay.rs` `LogSubscriber`; vendored hudhook unchanged): a repeated hudhook line is written once, then at most once every 30 s with a count of the copies held back. A minimised (0x0) game window made hudhook log "Insufficient display size: 0x0" plus "Render error" on every frame, about 4,500 lines in 2 minutes on the fresh PC (2026-11-28). Unit test `log_throttle_tests`.
+
+Built the same way as 0.0.116 (target directory `C:\t\nrap119`).
