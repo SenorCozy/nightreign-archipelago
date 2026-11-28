@@ -59,13 +59,26 @@ if ($ArchipelagoDir) {
 }
 
 # 4. me3 (ModEngine 3) is required but not bundled.
-$me3 = @(@($env:NIGHTREIGN_AP_ME3, (Join-Path $env:LOCALAPPDATA "Programs\me3\bin\me3.exe")) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
+#    Same order as the companion: NIGHTREIGN_AP_ME3, the official me3 installer's folder, a manual unpack, PATH
+#    (this window's PATH, then the user PATH from the registry, which the me3 installer updates for new windows only).
+$me3 = @(@($env:NIGHTREIGN_AP_ME3,
+           (Join-Path $env:LOCALAPPDATA "Programs\garyttierney\me3\bin\me3.exe"),
+           (Join-Path $env:LOCALAPPDATA "Programs\me3\bin\me3.exe")) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) })
 if (-not $me3) { $me3 = (Get-Command me3 -ErrorAction SilentlyContinue).Source }
+if (-not $me3) {
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+    if ($userPath) {
+        $me3 = @([Environment]::ExpandEnvironmentVariables($userPath) -split ';' | Where-Object { $_.Trim() } |
+                 ForEach-Object { Join-Path $_.Trim() "me3.exe" -ErrorAction SilentlyContinue } |
+                 Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf -ErrorAction SilentlyContinue) })
+    }
+}
 if ($me3) {
     Write-Host "  me3 found       -> $(@($me3)[0])"
 } else {
-    Write-Host "  me3 (ModEngine 3) not found. Get it from its official GitHub releases (garyttierney/me3) and unpack it to" -ForegroundColor Yellow
-    Write-Host "  $(Join-Path $env:LOCALAPPDATA 'Programs\me3'), or set NIGHTREIGN_AP_ME3 to me3.exe." -ForegroundColor Yellow
+    Write-Host "  me3 (ModEngine 3) not found. Install it with me3_installer.exe from its official GitHub releases" -ForegroundColor Yellow
+    Write-Host "  (garyttierney/me3). It installs to $(Join-Path $env:LOCALAPPDATA 'Programs\garyttierney\me3'). If me3 is" -ForegroundColor Yellow
+    Write-Host "  somewhere else, set NIGHTREIGN_AP_ME3 to the full path of me3.exe." -ForegroundColor Yellow
 }
 
 Write-Host ""

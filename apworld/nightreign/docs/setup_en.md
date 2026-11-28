@@ -4,8 +4,14 @@
 
 - Elden Ring Nightreign (Steam). The Forsaken Hollows DLC is optional (`forsaken_hollows` option).
 - Archipelago 0.6.8 or newer.
-- ModEngine 3 (me3), from its official GitHub releases, unpacked to `%LOCALAPPDATA%\Programs\me3\` (or set the
-  `NIGHTREIGN_AP_ME3` environment variable to the path of `me3.exe`).
+- ModEngine 3 (me3): run `me3_installer.exe` from me3's official GitHub releases
+  (https://github.com/garyttierney/me3/releases). It installs to `%LOCALAPPDATA%\Programs\garyttierney\me3\`, where
+  the installer and client find it. Install it before opening the Archipelago Launcher, or restart the Launcher
+  afterwards. A zip unpacked to `%LOCALAPPDATA%\Programs\me3\` also works; for another folder set the
+  `NIGHTREIGN_AP_ME3` environment variable to the full path of `me3.exe`.
+  me3's installer turns on its crash reporting (`crash_reporting = true` in
+  `%LOCALAPPDATA%\Programs\garyttierney\me3\config\me3.toml`), which sends reports to an online error-reporting
+  service. Change the line to `crash_reporting = false` to turn it off.
 - The Nightreign AP release zip (in-game client, pause mod, apworld, installer).
 
 ## Install

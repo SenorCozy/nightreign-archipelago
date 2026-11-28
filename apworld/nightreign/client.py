@@ -67,11 +67,34 @@ def _get(path: str, timeout: float = 3.0) -> Optional[str]:
 INSTALL_DIR = Path(os.environ.get("NIGHTREIGN_AP_DIR", Path(os.environ.get("LOCALAPPDATA", "")) / "NightreignAP"))
 
 
+def _user_path_me3() -> str:
+    """me3.exe on the user PATH as stored in the registry. The official me3 installer adds its bin folder there, but
+    a Launcher that was already open keeps its old PATH, so shutil.which alone misses it (fresh PC, 2026-11-28)."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            value = winreg.QueryValueEx(key, "Path")[0]
+    except (ImportError, OSError):
+        return ""
+    for folder in os.path.expandvars(value or "").split(os.pathsep):
+        if folder.strip() and (Path(folder.strip()) / "me3.exe").is_file():
+            return str(Path(folder.strip()) / "me3.exe")
+    return ""
+
+
+def me3_candidates() -> list:
+    """Where /launch looks for me3, in order: NIGHTREIGN_AP_ME3, the official me3 installer's folder
+    (%LOCALAPPDATA%\\Programs\\garyttierney\\me3\\bin), a manual unpack to %LOCALAPPDATA%\\Programs\\me3\\bin, then PATH."""
+    local = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs"
+    return [os.environ.get("NIGHTREIGN_AP_ME3", ""),
+            str(local / "garyttierney" / "me3" / "bin" / "me3.exe"),
+            str(local / "me3" / "bin" / "me3.exe"),
+            shutil.which("me3") or "",
+            _user_path_me3()]
+
+
 def find_me3() -> Optional[str]:
-    candidates = [os.environ.get("NIGHTREIGN_AP_ME3", ""),
-                  str(Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "me3" / "bin" / "me3.exe"),
-                  shutil.which("me3") or ""]
-    return next((c for c in candidates if c and Path(c).is_file()), None)
+    return next((c for c in me3_candidates() if c and Path(c).is_file()), None)
 
 
 def seed_save_name(seed_name: str, slot: int, team: int = 0) -> str:
@@ -476,7 +499,9 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             logger.error(f"In-game client not found at {dll}. See the setup guide.")
             return False
         if not me3:
-            logger.error("me3 not found. Install ModEngine 3 or set NIGHTREIGN_AP_ME3 to me3.exe.")
+            logger.error("me3 not found. Install me3 with its official installer (me3_installer.exe from the "
+                         "garyttierney/me3 GitHub releases), then restart the Archipelago Launcher. If me3 is "
+                         "somewhere else, set NIGHTREIGN_AP_ME3 to the full path of me3.exe.")
             return False
         from . import hero_package
         trial = None

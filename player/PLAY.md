@@ -8,8 +8,16 @@ For Everdark targets, connect the Nightreign Client to your room, use `/launch` 
 
 ## Install (each Nightreign player, once)
 1. **Archipelago 0.6.8+** installed.
-2. **me3 (ModEngine 3)**: from its official GitHub releases, unpacked to `%LOCALAPPDATA%\Programs\me3\` (or set
-   `NIGHTREIGN_AP_ME3` to `me3.exe`).
+2. **me3 (ModEngine 3)**, the mod loader. Download `me3_installer.exe` from me3's official GitHub releases
+   (https://github.com/garyttierney/me3/releases) and run it. It installs me3 to
+   `%LOCALAPPDATA%\Programs\garyttierney\me3\`, where Install.bat and the client find it. Install me3 before you
+   open the Archipelago Launcher, or restart the Launcher afterwards. A me3 zip unpacked to
+   `%LOCALAPPDATA%\Programs\me3\` also works. For any other folder, set the `NIGHTREIGN_AP_ME3` environment variable
+   to the full path of `me3.exe`.
+   - me3's installer turns on me3's crash reporting: its config file
+     `%LOCALAPPDATA%\Programs\garyttierney\me3\config\me3.toml` contains `crash_reporting = true`, and me3 then
+     sends reports to an online error-reporting service (Sentry). To turn it off, open that file in a text editor and
+     change the line to `crash_reporting = false`. This is a me3 setting; the Nightreign AP files don't change it.
 3. Unzip this release anywhere, close Nightreign, and double-click **Install.bat**. It copies:
    - the in-game client + settings to `%LOCALAPPDATA%\NightreignAP\`
    - the pause mod to `%LOCALAPPDATA%\NightreignAP\nrpause\`
@@ -20,7 +28,7 @@ For an Archipelago install in a custom folder, open PowerShell in the extracted 
 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ArchipelagoDir "D:\My Archipelago"`.
 Choose the folder containing `ArchipelagoLauncher.exe`. If the installer reports it could not find Archipelago,
 the DLL and pause files may already be in place. Rerunning after selecting the correct Launcher folder completes setup.
-If it reports missing me3, install me3 before entering `/launch`.
+If it reports missing me3, install me3 (step 2) and restart the Archipelago Launcher before entering `/launch`.
 
 Uninstall: **Uninstall.bat** (your seed saves are kept and listed; add `-All` to also remove templates/state).
 
