@@ -155,10 +155,10 @@ build each Nightfarer's **starting loadout** from what you've unlocked:
 - `armory_loadout_reset` (default on): every loadout clears when you come back from an expedition, so you pick
   again for each run
 
-Items (goods) are packed when the Roundtable Hold loads, while weapons and talismans apply on departure. An item
-picked while you are already in the Hold joins the expedition after the next Hold load: come back from an
-expedition, or quit to the title screen and Continue, before departing. The companion says so when it happens
-(0.0.118). From 0.0.119 a quit to the title and Continue keeps your picks (before, `armory_loadout_reset` cleared
+Weapons and talismans apply on departure. Items (goods) did not reach the expedition in live tests, so from
+0.0.119 the companion gives them itself: about 8 seconds after the expedition has loaded, the current
+Nightfarer's Armory items are added to the pouch once per expedition, and the overlay shows
+"Armory: <item> delivered" (needs the 0.0.119 in-game client; not yet tried in a live game). From 0.0.119 a quit to the title and Continue keeps your picks (before, `armory_loadout_reset` cleared
 them there); loadouts clear only when you come back from an expedition.
 
 Save, and your next expedition starts with that loadout. Each Nightfarer keeps their own. Clear it to go back to

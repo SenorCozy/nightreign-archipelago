@@ -2573,9 +2573,113 @@ class NightreignContext(CommonContext):
                 logger.info("Nightreign: Armory loadouts set" + (f" ({'; '.join(names)})" if names else " (cleared)")
                             + ". They apply from the next expedition.")
                 hint = armory.goods_hint(written, loadouts, {nf.hero_row: nf.name for nf in NIGHTFARERS})
-                if hint and await self.in_hold():
+                # With /give_goods the client hands the items over in the expedition itself (sync_armory_goods).
+                if hint and not getattr(self, "give_goods_supported", False) and await self.in_hold():
                     logger.info(f"Nightreign: {hint}")
                     self.overlay_queue.append((hint, "hint"))
+
+    async def sync_armory_goods(self) -> None:
+        """Give the current Nightfarer's Armory items once the expedition has loaded (DLL /give_goods). Journalled per
+        seed in "<save>.armory_give": {"expedition": "<game session>:<seq>", "ops": {gid: entry}}, so a lost reply,
+        a reconnect or a client restart never gives twice in one expedition; a new expedition or game session
+        starts a new journal, and the Hold clears it. Items the game did deliver (pouch read) are not given again."""
+        api = mappage.ARMORY_API
+        if not (api and api.enabled()):
+            return
+        r = await self.dll("/expedition")
+        try:
+            ex = json.loads(r) if r else None
+        except ValueError:
+            ex = None
+        if not isinstance(ex, dict) or "seq" not in ex:
+            self.give_goods_supported = False  # older in-game client
+            return
+        self.give_goods_supported = bool(ex.get("give_goods"))
+        st = await self.dll("/status")
+        try:
+            session = json.loads(st).get("flag_man") if st else None
+        except ValueError:
+            session = None
+        if not session or not self.give_goods_supported:
+            return
+        name = context_save(self) + ".armory_give"
+        key = f"{session}:{ex.get('seq')}"
+        j = load_state(name)
+        if ex.get("place") != "run":
+            if j.get("ops"):
+                save_state(name, {})  # the expedition (or the game session) is over
+            return
+        if j.get("expedition") != key:
+            j = {"expedition": key, "ops": {}}
+            save_state(name, j)
+        if int(ex.get("run_ms", 0)) < armory.GIVE_SETTLE_MS:
+            return
+        try:
+            hero = int(json.loads(await self.dll("/hero") or "{}").get("hero", 0))
+        except (ValueError, TypeError):
+            hero = 0
+        if not 1 <= hero <= len(NIGHTFARERS):
+            return
+        wanted = armory.goods_wanted(api.effective().get(hero, {}))
+        ops = j.setdefault("ops", {})
+        for gid, qty in sorted(wanted.items()):
+            label = armory.goods_name(gid)
+            e = ops.get(str(gid))
+            if e and e.get("hero") != hero:
+                continue  # an entry for another Nightfarer in this expedition: never give twice
+            if e is None:
+                have = await self.goods_count(gid)
+                if have is not None and have >= qty:
+                    ops[str(gid)] = {"hero": hero, "status": "present", "have": have}
+                    save_state(name, j)
+                    logger.info(f"Nightreign: Armory: {label} x{have} is already in the pouch; not given.")
+                    continue
+                give = qty - (have or 0)
+                e = ops[str(gid)] = {"hero": hero, "qty": give, "attempt": 0, "status": "pending",
+                                     "op": armory.give_op(seed_id(self), key, hero, gid), "before": have}
+                save_state(name, j)  # journal first: a crash after the request retries the same op
+            if e.get("status") == "pending":
+                r = await self.dll(f"/give_goods?id={gid}&qty={e['qty']}&op={e['op']}")
+                try:
+                    res = json.loads(r) if r else None
+                except ValueError:
+                    res = None
+                if not isinstance(res, dict):
+                    continue  # no answer: retry the same op next pass
+                if res.get("ok"):
+                    e.update(status="given", at=time.time(), after=res.get("after"))
+                    save_state(name, j)
+                    logger.info(f"Nightreign: Armory: {label} x{e['qty']} given for this expedition "
+                                f"(op {e['op']}, pouch {res.get('before')} -> {res.get('after')}).")
+                    self.overlay_queue.append((f"Armory: {label} delivered", "item"))
+                elif res.get("terminal"):
+                    e.update(status="failed", error=res.get("error"))
+                    save_state(name, j)
+                    logger.warning(f"Nightreign: Armory: {label} could not be given: {res.get('error')}")
+                continue
+            if e.get("status") == "given" and time.time() - float(e.get("at", 0)) >= armory.GIVE_VERIFY_S:
+                have = await self.goods_count(gid)
+                before = e.get("before") or 0
+                if have is not None and have <= before and e.get("attempt", 0) == 0:
+                    # None of the give stayed (a late departure reset): one more try, with a new op id.
+                    e.update(status="pending", attempt=1, op=armory.give_op(seed_id(self), key, hero, gid, 1))
+                    save_state(name, j)
+                    logger.warning(f"Nightreign: Armory: {label} left the pouch right after it was given; "
+                                   "giving it once more.")
+                else:
+                    e["status"] = "verified" if have is None or have > before else "lost"
+                    save_state(name, j)
+
+    async def goods_count(self, gid: int) -> Optional[int]:
+        """Quantity of goods `gid` in the pouch (DLL /goods), None when it can't be read."""
+        r = await self.dll(f"/goods?id={gid}")
+        try:
+            res = json.loads(r) if r else None
+        except ValueError:
+            return None
+        if isinstance(res, dict) and res.get("ok") and isinstance(res.get("count"), int):
+            return res["count"]
+        return None
 
     async def in_hold(self) -> bool:
         """True while the player is in the Roundtable Hold (m10/m11), like check_loadout_reset."""
@@ -3988,6 +4092,8 @@ class NightreignContext(CommonContext):
         # locked-Nightfarer warning fire at the title screen (live 2026-11-22).
         await self.check_current_hero()
         await self.check_loadout_reset()
+        if self.slot_data.get("armory"):
+            await self.sync_armory_goods()
         await self.sync_solo_default()
         await self.check_data_profile()
         await self.sync_signboard()

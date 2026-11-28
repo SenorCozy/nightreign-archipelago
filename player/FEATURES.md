@@ -6,7 +6,7 @@ tools you download yourself; we don't bundle them (they're game data, or their l
 
 ## Solo alpha test notes
 
-0.0.119: setup fixes from the first fresh-PC test. Install.bat and `/launch` find me3 from its official installer; `/launch` without `/buildmods` prints a plain line instead of an error; the optional helpers (esdtool, NightreignRandomizerHelper.dll) are explained in PLAY.md; the Options Creator shows readable choice names and Pinned Map Layouts sits near the top; the Armory no longer clears a pick on quit to title + Continue; the in-game client log no longer fills up while the game window is minimised; the PopTracker pack is rebuilt for the current checks.
+0.0.119: setup fixes from the first fresh-PC test. Install.bat and `/launch` find me3 from its official installer; `/launch` without `/buildmods` prints a plain line instead of an error; the optional helpers (esdtool, NightreignRandomizerHelper.dll) are explained in PLAY.md; the Options Creator shows readable choice names and Pinned Map Layouts sits near the top; the Armory no longer clears a pick on quit to title + Continue, and Armory items (goods) are given by the companion once the expedition has loaded (untested live); the in-game client log no longer fills up while the game window is minimised; the PopTracker pack is rebuilt for the current checks.
 
 0.0.118: an Empty Hero Builder slot keeps the stock ability (so a build with one unlocked ultimate and the other slots Empty can be applied); the in-game client shows the Deep of Night info card offline (not yet tested in game); the EXPERIMENTAL opt-in `scarab_check` (first scarab talisman pickup is a check; passed a lab test); and an Armory note when an item pick has to wait for the next Hold load.
 

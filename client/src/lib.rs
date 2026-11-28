@@ -1183,6 +1183,191 @@ fn flask_entry(pgd: usize) -> Option<usize> {
     None
 }
 
+// ---------------------------------------------------------------- Armory goods (/give_goods)
+// Live 2026-11-28 (.117/.118 card lab): Armory talismans reach the expedition, Armory goods (item_01..10 of the
+// CharaInitParam kit) never do; re-selecting the Nightfarer packs them into the Hold pouch, and departure wipes
+// them again. So the companion gives the picked goods itself once the expedition has loaded, with the add function
+// the native kit reader uses (0x1F0160 = RelicAddInv, handle 0xB0000000 | id, static trace armory-item-repack).
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Place {
+    Unknown,
+    Hold,
+    Run,
+}
+
+/// Expeditions seen by this game process. `seq` counts Hold (or unknown) -> expedition transitions, so the
+/// companion can key "once per expedition" on (game session, seq) and survive its own restarts.
+#[derive(Clone, Copy, Debug)]
+struct Expedition {
+    seq: u32,
+    place: Place,
+    run_since: Option<Instant>,
+}
+
+const EXPEDITION_NEW: Expedition = Expedition { seq: 0, place: Place::Unknown, run_since: None };
+static EXPEDITION: Mutex<Expedition> = Mutex::new(EXPEDITION_NEW);
+
+/// One main-loop sample. `area` = the player's map area byte (m10/m11 = Roundtable Hold); None or 0 = no character
+/// (title, loading screen): nothing changes, so Hold -> loading -> field counts once and a load inside a run never.
+fn expedition_step(e: &mut Expedition, area: Option<u8>, now: Instant) {
+    match area {
+        None | Some(0) => {}
+        Some(10 | 11) => {
+            e.place = Place::Hold;
+            e.run_since = None;
+        }
+        Some(_) => {
+            if e.place != Place::Run {
+                e.seq = e.seq.wrapping_add(1);
+                e.place = Place::Run;
+                e.run_since = Some(now);
+            }
+        }
+    }
+}
+
+/// /give_goods answers by op id (a lost reply + retry must never add twice). Oldest dropped past the cap.
+static GOODS_OPS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+const GOODS_OPS_KEEP: usize = 256;
+
+fn valid_op(op: &str) -> bool {
+    (1..=64).contains(&op.len()) && op.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))
+}
+
+fn goods_op_get(op: &str) -> Option<String> {
+    GOODS_OPS.lock().unwrap().iter().find(|(o, _)| o == op).map(|(_, b)| b.clone())
+}
+
+fn goods_op_put(ops: &mut Vec<(String, String)>, op: &str, body: &str) {
+    ops.retain(|(o, _)| o != op);
+    ops.push((op.to_string(), body.to_string()));
+    if ops.len() > GOODS_OPS_KEEP {
+        let extra = ops.len() - GOODS_OPS_KEEP;
+        ops.drain(..extra);
+    }
+}
+
+/// Request checks in order: goods row and quantity (terminal: retrying cannot help), then the place (not terminal:
+/// the same op may succeed once the expedition has loaded). `max_num` = EquipParamGoods maxNum (s16 at +0x3A).
+fn give_goods_check(goods_row: Option<i16>, qty: u32, place: Place, area_now: Option<u8>) -> Result<(), (bool, String)> {
+    let Some(max_num) = goods_row else {
+        return Err((true, "no EquipParamGoods row with that id".into()));
+    };
+    let max = max_num.max(1) as u32;
+    if qty < 1 || qty > max {
+        return Err((true, format!("qty must be 1..{max} (the item's stack)")));
+    }
+    match (place, area_now) {
+        (Place::Run, Some(a)) if a != 0 && a != 10 && a != 11 => Ok(()),
+        (_, Some(10 | 11)) | (Place::Hold, _) => Err((false, "not in an expedition (Roundtable Hold)".into())),
+        _ => Err((false, "not in an expedition (title, loading screen or no character)".into())),
+    }
+}
+
+/// Every 20-byte entry of the inventory list at PlayerGameData + 0x3A0 (layout as in flask_entry).
+fn inventory_entries(pgd: usize) -> Option<Vec<usize>> {
+    let list = pgd + 0x3A0;
+    let count = rd_u32(list + 0x70)? as usize + 1;
+    let split = rd_u32(list + 0x1C)? as usize;
+    if count > 4096 || split > count {
+        return None;
+    }
+    let (a, b) = (rd_u64(list + 0x40)?, rd_u64(list + 0x30)?);
+    Some((0..count).map(|i| if i < split { a + i * 20 } else { b + (i - split) * 20 }).collect())
+}
+
+/// (total quantity, entries) of goods `id` in the inventory list (entry item id = 0x40000000 | id).
+fn goods_count(pgd: usize, id: u32) -> Option<(u32, u32)> {
+    let want = 0x4000_0000 | (id & 0x0FFF_FFFF);
+    let mut total = 0u32;
+    let mut entries = 0u32;
+    for e in inventory_entries(pgd)? {
+        if rd_u32(e + 4) == Some(want) {
+            let q = rd_u32(e + 8).unwrap_or(0);
+            if q > 0 && q < 10_000 {
+                total += q;
+                entries += 1;
+            }
+        }
+    }
+    Some((total, entries))
+}
+
+fn goods_max_num(id: u32) -> Option<i16> {
+    let tables = param_tables();
+    let t = tables.iter().find(|t| t.name == "EquipParamGoods")?;
+    let row = param_row(t, id)?;
+    rd_u16(row + 0x3A).map(|v| v as i16)
+}
+
+#[cfg(test)]
+mod give_goods_tests {
+    use super::*;
+
+    #[test]
+    fn hold_loading_and_field_count_one_expedition() {
+        let t0 = Instant::now();
+        let mut e = EXPEDITION_NEW;
+        expedition_step(&mut e, None, t0); // title
+        expedition_step(&mut e, Some(11), t0); // Hold
+        assert_eq!((e.seq, e.place), (0, Place::Hold));
+        expedition_step(&mut e, None, t0); // departure load
+        expedition_step(&mut e, Some(60), t0);
+        assert_eq!((e.seq, e.place), (1, Place::Run));
+        // interiors, loads and the Nightlord arena inside the run do not count again
+        for a in [Some(41), None, Some(0), Some(60), Some(12)] {
+            expedition_step(&mut e, a, t0);
+        }
+        assert_eq!(e.seq, 1);
+        expedition_step(&mut e, Some(10), t0); // back in the Hold
+        assert!(e.run_since.is_none());
+        // quit to title and Continue: Hold -> nothing -> Hold, still no new expedition
+        expedition_step(&mut e, None, t0);
+        expedition_step(&mut e, Some(11), t0);
+        assert_eq!(e.seq, 1);
+        expedition_step(&mut e, Some(60), t0);
+        assert_eq!(e.seq, 2);
+    }
+
+    #[test]
+    fn checks_refuse_bad_rows_quantities_and_the_hold() {
+        assert!(give_goods_check(Some(2), 2, Place::Run, Some(60)).is_ok());
+        assert!(give_goods_check(Some(2), 1, Place::Run, Some(41)).is_ok());
+        assert_eq!(give_goods_check(None, 1, Place::Run, Some(60)).unwrap_err().0, true);
+        assert_eq!(give_goods_check(Some(2), 3, Place::Run, Some(60)).unwrap_err().0, true);
+        assert_eq!(give_goods_check(Some(2), 0, Place::Run, Some(60)).unwrap_err().0, true);
+        assert!(give_goods_check(Some(0), 1, Place::Run, Some(60)).is_ok()); // maxNum 0 counts as a stack of 1
+        let (terminal, msg) = give_goods_check(Some(2), 1, Place::Hold, Some(11)).unwrap_err();
+        assert!(!terminal && msg.contains("Roundtable"));
+        assert!(!give_goods_check(Some(2), 1, Place::Run, None).unwrap_err().0); // run, but a loading screen
+        assert!(!give_goods_check(Some(2), 1, Place::Unknown, Some(60)).unwrap_err().0);
+        assert!(give_goods_check(Some(2), 1, Place::Run, Some(10)).unwrap_err().1.contains("Roundtable"));
+    }
+
+    #[test]
+    fn op_ids_are_short_safe_tokens_and_the_journal_is_bounded() {
+        assert!(valid_op("test1") && valid_op("ag-1a2b3c4d5e-8-3510.r1:x_y"));
+        assert!(!valid_op("") && !valid_op("a b") && !valid_op("a&b") && !valid_op(&"x".repeat(65)));
+        let mut ops = Vec::new();
+        goods_op_put(&mut ops, "a", "1");
+        goods_op_put(&mut ops, "a", "2");
+        assert_eq!(ops, vec![("a".to_string(), "2".to_string())]);
+        for i in 0..(GOODS_OPS_KEEP + 10) {
+            goods_op_put(&mut ops, &format!("op{i}"), "b");
+        }
+        assert_eq!(ops.len(), GOODS_OPS_KEEP);
+        assert!(!ops.iter().any(|(o, _)| o == "a"));
+    }
+
+    #[test]
+    fn pouch_cap_pattern_parses() {
+        let p = parse_pattern(POUCH_CAP_PATTERN);
+        assert_eq!(p.len(), 36);
+        assert_eq!(p[35], Some(0x0E)); // movzx r8d, byte [rdx+0Eh]
+    }
+}
+
 /// Research helper for /player?ids=1: "p+OFF=m60_XX_ZZ_LL" for every u32 in the player object (0..0x1000) and
 /// "f+OFF=..." in its physics module (0..0x800) whose top byte is area 60 and whose grid bytes are plausible.
 fn map_id_fields(game: &Game) -> String {
@@ -1273,6 +1458,13 @@ type RelicCreateFn = unsafe extern "system" fn(cs_gaitem: usize, out: *mut u8, s
 type RelicAddInvFn =
     unsafe extern "system" fn(inventory: usize, item: *const u8, quantity: u32, zero: u32, a5: u32, a6: u32) -> u32; // widened: see SetFlagFn
 
+// Pouch capacity (static 2026-11-28, staging/armory-item-repack): 0x1F2370(inventory = PlayerGameData + 0x1D8)
+// = min(min(P.f, S.d8 + S.d9 + P.e) + S.e4, 10), S = [inventory + 0x2F8]. The kit reader grants item_01..10 only
+// while i < this value. Read-only.
+type PouchCapFn = unsafe extern "system" fn(inventory: usize) -> i32;
+const POUCH_CAP_PATTERN: &str =
+    "48 89 5C 24 10 57 48 83 EC 20 48 8B F9 48 8D 4C 24 30 E8 ?? ?? ?? ?? 48 8B 10 48 85 D2 74 07 44 0F B6 42 0E";
+
 // Item drop, ported from the Hexinton table's "Spawn Item / Spawn as drop": TlsSetValue(<game TLS index>,
 // base + 0x3C175F8) on the calling thread, then drop([MapItemMan], item, 0, 1). The TLS value is a fixed address in
 // the game's uninitialized data with no code reference to pattern on, so this is only enabled on the exact game
@@ -1362,6 +1554,7 @@ struct Game {
     add_sigils: Option<AddMurkFn>, // optional: Sovereign Sigils (PlayerGameData + 0x5C), same signature as AddMurk
     everdark: Option<EverdarkFns>, // optional: offline Everdark schedule list (/everdark)
     deepnight: Option<DeepNightSites>, // optional: Deep of Night offline bypass + depth (/deepnight)
+    pouch_cap: Option<PouchCapFn>, // optional, read-only: /kit/pouch_cap
     base: usize,
     flag_man_global: usize, // address of the global pointer to CSEventFlagMan
     param_repo_global: usize, // address of the global pointer to SoloParamRepository
@@ -2092,9 +2285,17 @@ fn resolve() -> Result<Game, String> {
             None
         }
     };
+    let pouch_cap = match one("PouchCapacity", POUCH_CAP_PATTERN) {
+        Ok(a) => Some(unsafe { std::mem::transmute::<usize, PouchCapFn>(a) }),
+        Err(e) => {
+            log(&format!("pouch capacity probe disabled: {e}"));
+            None
+        }
+    };
     Ok(Game {
         item,
         relic,
+        pouch_cap,
         base,
         flag_man_global,
         param_repo_global,
@@ -2248,6 +2449,15 @@ fn main_thread() {
     let mut tick: u64 = 0;
     loop {
         let _ = world_now(&game); // keep the last open-world position fresh (POI interiors have no world xz)
+        {
+            let area = player_hp_addr(&game).and(player_pos(&game)).map(|p| p.area);
+            let mut e = EXPEDITION.lock().unwrap();
+            let before = (e.seq, e.place);
+            expedition_step(&mut e, area, Instant::now());
+            if (e.seq, e.place) != before {
+                log(&format!("expedition: {:?} (seq {})", e.place, e.seq));
+            }
+        }
         let ranges = SHARED.get().unwrap().lock().unwrap().watch.clone();
         let mut found = Vec::new();
         for (a, b) in ranges {
@@ -2878,6 +3088,126 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                 },
             }
         }
+        "/expedition" => {
+            // Read-only: expeditions seen by this game process (seq), where the player is and for how long.
+            let e = *EXPEDITION.lock().unwrap();
+            let area = player_hp_addr(game).and(player_pos(game)).map(|p| p.area as i32).unwrap_or(-1);
+            let place = match e.place { Place::Unknown => "unknown", Place::Hold => "hold", Place::Run => "run" };
+            let run_ms = e.run_since.map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
+            (200, format!("{{\"ok\":true,\"seq\":{},\"place\":\"{place}\",\"run_ms\":{run_ms},\"area\":{area},\"give_goods\":{}}}",
+                          e.seq, game.relic.is_some()))
+        }
+        "/goods" => {
+            // Read-only: ?id=N -> total quantity and entries of goods N in the inventory list (PGD + 0x3A0).
+            match (num("id"), rd_u64(game.game_data_man_global).and_then(|g| rd_u64(g + 8)).filter(|&p| p > 0x10000)) {
+                (None, _) => (400, "need ?id=GOODS".into()),
+                (_, None) => (503, "no character loaded".into()),
+                (Some(id), Some(pgd)) => match goods_count(pgd, id) {
+                    Some((count, entries)) => (200, format!("{{\"ok\":true,\"id\":{id},\"count\":{count},\"entries\":{entries}}}")),
+                    None => (200, format!("{{\"ok\":false,\"id\":{id},\"error\":\"inventory list unreadable\"}}")),
+                },
+            }
+        }
+        "/kit/pouch_cap" => {
+            // Read-only probe (armory-item-repack): the kit reader's pouch capacity 0x1F2370(PGD + 0x1D8).
+            match (game.pouch_cap, rd_u64(game.game_data_man_global).and_then(|g| rd_u64(g + 8)).filter(|&p| p > 0x10000)) {
+                (None, _) => (503, "pouch capacity function not found in this game version".into()),
+                (_, None) => (503, "no character loaded".into()),
+                (Some(f), Some(pgd)) => {
+                    let inv = pgd + 0x1D8;
+                    match rd_u64(inv + 0x2F8).filter(|&s| s > 0x10000) {
+                        None => (200, "{\"ok\":false,\"error\":\"pouch state not ready\"}".into()),
+                        Some(s) => {
+                            let cap = unsafe { f(inv) };
+                            let b = |o: usize| rd_bytes(s + o, 1).map(|v| v[0] as i32).unwrap_or(-1);
+                            let e = *EXPEDITION.lock().unwrap();
+                            (200, format!("{{\"ok\":true,\"pouch_cap\":{cap},\"s_d8\":{},\"s_d9\":{},\"s_e4\":{},\"place\":\"{:?}\"}}",
+                                          b(0xD8), b(0xD9), b(0xE4), e.place))
+                        }
+                    }
+                }
+            }
+        }
+        "/give_goods" => {
+            // ?id=N&qty=Q&op=OPID (allow_write=1): add Q of goods N to the inventory with the native kit reader's add
+            // function (0x1F0160(PGD + 0x1D8, 0xB0000000 | id, Q, 0, 0, 0)), only during an expedition. Idempotent
+            // per op: the same op returns the first answer and never adds twice. Refusals are HTTP 200 + ok:false
+            // (terminal:true = retrying cannot help; terminal:false = not in an expedition yet, not remembered).
+            let op = query(q, "op").unwrap_or_default();
+            if !valid_op(&op) {
+                (400, "need ?id=GOODS&qty=N&op=OPID (op: 1-64 of A-Z a-z 0-9 - _ . :)".into())
+            } else if let Some(body) = goods_op_get(&op) {
+                (200, body)
+            } else if !allow_write {
+                (403, "writes disabled: set allow_write=1 in nr_ap_client.ini".into())
+            } else {
+                match (&game.relic, num("id"), num("qty").or(if query(q, "qty").is_none() { Some(1) } else { None })) {
+                    (None, _, _) => (200, "{\"ok\":false,\"terminal\":true,\"error\":\"add function not found in this game version\"}".into()),
+                    (_, None, _) | (_, _, None) => (400, "need ?id=GOODS&qty=N&op=OPID".into()),
+                    (Some(rf), Some(id), Some(qty)) => {
+                        let pgd = rd_u64(game.game_data_man_global).and_then(|g| rd_u64(g + 8)).filter(|&p| p > 0x10000);
+                        let area = player_hp_addr(game).and(player_pos(game)).map(|p| p.area);
+                        let e = *EXPEDITION.lock().unwrap();
+                        let check = if id == 0 || id > 0x7F_FFFF {
+                            Err((true, "goods id out of range".to_string()))
+                        } else {
+                            give_goods_check(goods_max_num(id), qty, e.place, area)
+                        };
+                        match (check, pgd) {
+                            (Err((terminal, msg)), _) => {
+                                let body = format!("{{\"ok\":false,\"terminal\":{terminal},\"error\":\"{msg}\",\"expedition\":{}}}", e.seq);
+                                log(&format!("API give_goods op={op} id={id} qty={qty}: refused ({msg})"));
+                                if terminal {
+                                    goods_op_put(&mut GOODS_OPS.lock().unwrap(), &op, &body);
+                                }
+                                (200, body)
+                            }
+                            (Ok(()), None) => (200, "{\"ok\":false,\"terminal\":false,\"error\":\"no character loaded\"}".into()),
+                            (Ok(()), Some(pgd)) => {
+                                // Hold the journal across the add so a parallel retry of this op waits for it.
+                                let mut ops = GOODS_OPS.lock().unwrap();
+                                if let Some(body) = ops.iter().find(|(o, _)| *o == op).map(|(_, b)| b.clone()) {
+                                    (200, body)
+                                } else {
+                                    let before = goods_count(pgd, id).map(|c| c.0);
+                                    let add = |n: u32| {
+                                        let handle = (0xB000_0000u32 | (id & 0x7F_FFFF)).to_le_bytes();
+                                        let mut buf = [0u8; 8];
+                                        buf[..4].copy_from_slice(&handle);
+                                        unsafe { (rf.add_inv)(pgd + 0x1D8, buf.as_ptr(), n, 0, 0, 0) as i32 }
+                                    };
+                                    let index = add(qty);
+                                    let mut after = goods_count(pgd, id).map(|c| c.0);
+                                    // Live: a kit stack of 2 arrived as 1 after a Nightfarer re-select. If one add
+                                    // fell short but did add something, top up the rest once (verified by count).
+                                    let mut top_up = 0;
+                                    if let (Some(b), Some(a)) = (before, after) {
+                                        if a > b && a - b < qty {
+                                            top_up = qty - (a - b);
+                                            let _ = add(top_up);
+                                            after = goods_count(pgd, id).map(|c| c.0);
+                                        }
+                                    }
+                                    let added = match (before, after) {
+                                        (Some(b), Some(a)) => a as i64 - b as i64,
+                                        _ => -1,
+                                    };
+                                    let ok = index >= 0 && added != 0;
+                                    let n = |v: Option<u32>| v.map(|v| v as i64).unwrap_or(-1);
+                                    let body = format!(
+                                        "{{\"ok\":{ok},\"terminal\":true,\"id\":{id},\"qty\":{qty},\"index\":{index},\"before\":{},\"after\":{},\"added\":{added},\"top_up\":{top_up},\"verified\":{},\"expedition\":{},\"op\":\"{op}\"}}",
+                                        n(before), n(after), added >= qty as i64, e.seq);
+                                    log(&format!("API give_goods op={op} id={id} qty={qty} index={index} before={} after={} top_up={top_up} seq={}",
+                                                 n(before), n(after), e.seq));
+                                    goods_op_put(&mut ops, &op, &body);
+                                    (200, body)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         "/give_relic" => {
             // ?id=RELIC&e=E1,E2,E3&c=C1,C2,C3 (effect / curse ids from AttachEffectParam; -1 or omitted = empty).
             // Creates a relic with those effects and puts it in the player's inventory. EXPERIMENTAL (needs a
@@ -3467,6 +3797,10 @@ GET /hero[?set=N]                current Nightfarer 1..10 (PlayerGameData+0xC7);
 GET /hero?allow=1,4&fallback=4   hero guard: a locked Nightfarer is switched as soon as the save loads
 GET /text?gc=G&sc=S&id=N[&set=T]   read/replace an in-memory message (GoodsName 98/2773); &reset=1 restores
 GET /orbscan[?set=ADDR,i,ID]     dormant-power choice lists in memory (open an orb menu); set rewrites option i
+GET /give_goods?id=N&qty=Q&op=OPID   add Q of goods N during an expedition (needs allow_write=1); same op = same answer
+GET /goods?id=N                  quantity of goods N in the inventory (read-only)
+GET /expedition                  expeditions seen by this game process (seq), hold/run and time in the run
+GET /kit/pouch_cap               the kit reader's pouch capacity (read-only probe)
 GET /give_relic?id=R&e=a,b,c&c=x,y,z   EXPERIMENTAL: create a relic with effects/curses, add it to inventory
 GET /murk[?spend=N]              EXPERIMENTAL: current Murk (PlayerGameData+0xD0); spend N if affordable
 GET /give_item?id=FULLID[&qty=N] EXPERIMENTAL (build-gated): drop an item at the player (goods = 0x40000000|id)
