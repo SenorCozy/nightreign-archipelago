@@ -6,6 +6,8 @@ tools you download yourself; we can't bundle them (their licenses don't allow it
 
 ## Solo alpha test notes
 
+0.0.116 adds a Deep of Night companion: a result history of your finished expeditions (map page and `/results`), a depth choice for the next runs (`/depth` or the map page), the Deep of Night menu row re-opened right after a save reload, and the next depth and score on that menu row. These passed a lab session on 2026-11-27 (the menu row text was checked offline only). `deep_of_night: only` with its goals and Nightlord checklist is new and EXPERIMENTAL: not yet tested in game.
+
 0.0.115 adds Pain: Level Unlocks, Enemies Felled milestones, offline Deep of Night with depth options, and lighter overlay rendering (no GPU wait on every frame). These passed isolated lab tests on 2026-11-27; they still need a full campaign on this build.
 
 The expedition map uses witnessed church flask pickups to choose which possible layout to draw. Two nearby pickups should each leave a visited church marker. The layout can still be uncertain until later encounters identify it.
@@ -30,6 +32,8 @@ On a normal offline AP launch, the companion prepares the Everdark target list i
 | Pain: Level Unlocks (`level_unlocks`, mercy, `level_checks`) | 0.0.115; cap held under mashed confirm in the lab 2026-11-27. The grace prompt is optional (`/buildmods`) |
 | Enemies Felled milestones (`enemies_felled_checks`, `enemies_felled_step`) | 0.0.115; counter matched the results screen exactly in the lab 2026-11-27 |
 | Deep of Night offline + options (`deep_of_night`, depth models, depth/win checks) | 0.0.115 (experimental); solo Deep of Night loaded offline at depths 1 and 3, a win was credited, lab 2026-11-27. The DLL patches the menu's offline refusal in memory only |
+| Result history (`/results`, map page), depth choice (`/depth`, map page), fast Deep of Night row re-open | 0.0.116; lab 2026-11-27: `/depth 1` gave a Depth 1 run, the row returned at once after quit-to-title, history matched `/stats` with no duplicates after a reconnect |
+| `deep_of_night: only` goals (`deep_of_night_goal`, `_goal_wins`, `_goal_depth`) and `deep_of_night_checklist` | 0.0.116, EXPERIMENTAL: generation tests only, not yet tested in game |
 
 ## Optional: the Bazaar menu (`/buildmods`)
 The Small Jar Bazaar gets **Archipelago Armory** (pick your loadout in game), **Archipelago Shop** (the

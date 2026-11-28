@@ -345,6 +345,23 @@ for _key, (_label, _k) in COUNT_KINDS.items():
         LOCATION_TABLE[_name] = BASE_ID + 0x500000 + _k * 0x100 + _n
         COUNT_LOCS[_name] = (_key, _n)
 
+# Deep of Night Nightlord checklist (only mode, Opus Nov 27, staged lab): one per Nightlord Deep of Night can roll
+# (not Heolstor) and per Everdark Sovereign. IDs = BASE + 0x500000 + 13 * 0x100 + menu_row (+ 0x80 for Everdark):
+# counter kind 13 is unused, so they can't collide with the counters. name -> (Nightlord, everdark?)
+DON_CHECKLIST_KIND = 13
+DON_CHECKLIST_LOCS: Dict[str, tuple] = {}
+for _nl in NIGHTLORDS:
+    if _nl.expedition == "Night Aspect":
+        continue
+    for _ev in (False, True):
+        if _ev and not _nl.everdark_flag:
+            continue
+        _name = "Deep of Night: " + (everdark_loc(_nl) if _ev else nightlord_loc(_nl))
+        _id = BASE_ID + 0x500000 + DON_CHECKLIST_KIND * 0x100 + (0x80 if _ev else 0) + _nl.menu_row
+        assert _id not in LOCATION_TABLE.values(), _name
+        LOCATION_TABLE[_name] = _id
+        DON_CHECKLIST_LOCS[_name] = (_nl, _ev)
+
 # Small-church sites: taking the church's flask charge (Estus counter 9041+ goes up) while standing at the site.
 # Stable IDs from the site name.
 CHURCH_LOCS: Dict[str, tuple] = {}
@@ -430,6 +447,7 @@ LOCATION_GROUPS: Dict[str, Set[str]] = {
     "Merchants": set(MERCHANT_LOCS) | set(SHOP_AP_LOCS),
     "Dormant Power Cards": set(ORB_AP_LOCS),
     "Expedition Checks": set(EXP_POOL_LOCS),
+    "Deep of Night Checklist": set(DON_CHECKLIST_LOCS),
 }
 for _nf in NIGHTFARERS:
     LOCATION_GROUPS[f"{_nf.name} Remembrances"] = {n for n in LOCATION_GROUPS["Remembrances"]
@@ -584,10 +602,11 @@ class NightreignWorld(World):
         return included if names is None else [n for n in names if n in included]
 
     def _progression_count(self) -> int:
-        n = sum(1 for nl in self._nightlords() if nl.expedition != self.start_expedition)
+        n = 0 if self._don_only() else sum(1 for nl in self._nightlords() if nl.expedition != self.start_expedition)
         if self.options.nightfarer_items:
             n += sum(1 for nf in self._farers() if nf.name != self.starting_farer)
-        if self.options.everdark_checks and self.options.everdark_unlocks == EverdarkUnlocks.option_separate_items:
+        if self.options.everdark_checks and self.options.everdark_unlocks == EverdarkUnlocks.option_separate_items \
+                and not self._don_only():
             n += sum(1 for nl in self._nightlords() if nl.everdark_flag)
         n += len(self._rem_items())
         n += self._bazaar_stock_count()
@@ -600,7 +619,28 @@ class NightreignWorld(World):
             n += limit - start
         return n
 
+    def _don_only(self) -> bool:
+        return self.options.deep_of_night == DeepOfNight.option_only
+
+    def _don_checklist_names(self) -> List[str]:
+        """Checklist entries in this slot (only mode). Deep of Night rolls the DLC Nightlords whenever the game owns
+        the DLC, so they're in with forsaken_hollows even if dlc_nightlords is off."""
+        mode = self.options.deep_of_night_checklist.value
+        if not self._don_only() or not mode:
+            return []
+        dlc = bool(self.options.forsaken_hollows)
+        return [n for n, (nl, ev) in DON_CHECKLIST_LOCS.items() if (dlc or not nl.dlc) and (mode == 2 or not ev)]
+
+    def _don_goal_depth(self) -> int:
+        start, limit = self._depths()
+        target = min(self.options.deep_of_night_goal_depth.value, limit)
+        if self.options.deep_of_night_depth_model == DeepOfNightDepthModel.option_fixed:
+            target = start  # every run is the start depth
+        return target
+
     def _can_reach_expedition(self, state, nl) -> bool:
+        if self._don_only():
+            return True  # every Deep of Night run is an expedition; the game picks the Nightlord
         # The starting expedition is precollected as an item, except vanilla Tricephalos which is simply open.
         return (nl.expedition == FREE_EXPEDITION and self.start_expedition == FREE_EXPEDITION) or \
             state.has(expedition_item(nl), self.player)
@@ -617,6 +657,21 @@ class NightreignWorld(World):
                 logging.getLogger(__name__).warning(
                     f"{self.player_name}: Deep of Night up to Depth {o.deep_of_night_depth_limit.value} with Level "
                     f"Unlocks and mercy {o.level_unlock_mercy.value} will be very hard.")
+            if self._don_only():
+                log = logging.getLogger(__name__)
+                if o.deep_of_night_goal == o.deep_of_night_goal.option_nightlords and not o.deep_of_night_checklist:
+                    o.deep_of_night_checklist.value = o.deep_of_night_checklist.option_nightlords
+                if o.starting_expedition.current_key != "tricephalos":
+                    log.warning(f"{self.player_name}: deep_of_night: only has no normal expeditions; "
+                                "starting_expedition is ignored.")
+                if o.deep_of_night_goal == o.deep_of_night_goal.option_depth \
+                        and o.deep_of_night_goal_depth.value != self._don_goal_depth():
+                    log.warning(f"{self.player_name}: Deep of Night Goal Depth {o.deep_of_night_goal_depth.value} "
+                                f"lowered to {self._don_goal_depth()} (depth limit / fixed depth).")
+                if not o.forsaken_hollows:
+                    log.warning(f"{self.player_name}: Deep of Night also rolls DLC Nightlords and maps when the game "
+                                "owns Forsaken Hollows. Those runs count as wins, but this slot has no DLC checks "
+                                "(turn on forsaken_hollows if you own the DLC).")
         key = self.options.starting_nightfarer.current_key
         playable = [f.name for f in self._farers()]
         legacy_gate = self.options.ability_locks.current_key
@@ -664,7 +719,7 @@ class NightreignWorld(World):
         self.multiworld.push_precollected(self.create_item(self.starting_farer))
         # Starting expedition (experimental): any other than Tricephalos is precollected, and Tricephalos becomes
         # an item the client locks until received. Heolstor (Night Aspect) is never a starting expedition.
-        se = self.options.starting_expedition.current_key
+        se = "tricephalos" if self._don_only() else self.options.starting_expedition.current_key
         lords = [nl.expedition for nl in self._nightlords() if nl.expedition != "Night Aspect"]
         base = [nl.expedition for nl in self._nightlords() if not nl.dlc and nl.expedition != "Night Aspect"]
         named = {nl.expedition.lower().replace(" ", "_"): nl.expedition for nl in self._nightlords()}
@@ -711,8 +766,13 @@ class NightreignWorld(World):
             self.global_pool_count = (self.options.budget_nightlord_checks.value if self.options.check_budget
                                       else sum(self.exp_pool_counts.values()))
             self.exp_pool_counts = {}
-        if self.options.goal == Goal.option_all_everdark_and_heolstor and not self.options.everdark_checks:
+        if self.options.goal == Goal.option_all_everdark_and_heolstor and not self.options.everdark_checks \
+                and not self._don_only():
             self.options.everdark_checks.value = 1
+        if self._don_only() and self.exp_pool_counts:
+            # No Nightlord can be chosen: per-Nightlord expedition checks become "any expedition" ones.
+            self.global_pool_count = min(200, self.global_pool_count + sum(self.exp_pool_counts.values()))
+            self.exp_pool_counts = {}
 
     def create_regions(self) -> None:
         menu = Region("Menu", self.player, self.multiworld)
@@ -725,7 +785,9 @@ class NightreignWorld(World):
             loc.access_rule = rule
             roundtable.locations.append(loc)
 
-        for nl in self._nightlords():
+        for name in self._don_checklist_names():
+            add(name, lambda s: True)  # any Deep of Night run may roll it (Deep of Night is precollected)
+        for nl in ([] if self._don_only() else self._nightlords()):
             add(nightlord_loc(nl), lambda s, nl=nl: self._can_reach_expedition(s, nl))
             if self.options.everdark_checks and nl.everdark_flag:
                 if self.options.everdark_unlocks == EverdarkUnlocks.option_separate_items:
@@ -876,8 +938,8 @@ class NightreignWorld(World):
                     continue
                 if gate == "dreglord" and "Dreglord" not in dlc_lords or gate == "dlc" and not dlc_lords:
                     continue  # needs a DLC expedition that isn't in this seed
-                need = [] if gate is None else ["Expedition: Dreglord"] if gate == "dreglord" else \
-                    [f"Expedition: {e}" for e in sorted(dlc_lords)]
+                need = [] if gate is None or self._don_only() else ["Expedition: Dreglord"] if gate == "dreglord" \
+                    else [f"Expedition: {e}" for e in sorted(dlc_lords)]
                 code = next(st[1] for i, st in enumerate(REMEMBRANCE_DLC[farer], 1)
                             if remembrance_loc(farer, i, st[3]) == name)
                 chap = self._rem_needs(farer, code)
@@ -936,7 +998,23 @@ class NightreignWorld(World):
                 "depth_floor": bool(self.options.deep_of_night_depth_floor),
                 "loss_penalty": self.options.deep_of_night_loss_penalty.current_key,
                 "depth_item": ITEM_TABLE[DEPTH_ITEM], "access_item": ITEM_TABLE["Deep of Night"],
-                "ratings": list(DEPTH_RATINGS)}
+                "ratings": list(DEPTH_RATINGS),
+                **(self._deep_night_goal_slot() if self._don_only() else {})}
+
+    def _deep_night_goal_slot(self) -> dict:
+        """only mode: the goal the client judges, and the checklist (location id -> what completes it)."""
+        names = set(self._don_checklist_names()) & {l.name for l in self.multiworld.get_locations(self.player)}
+        checklist = {}
+        for name in sorted(names):
+            nl, ev = DON_CHECKLIST_LOCS[name]
+            checklist[str(LOCATION_TABLE[name])] = {
+                "name": name, "flags": [nl.everdark_flag if ev else nl.defeat_flag],
+                # /stats "target" (once the DLL reports it): a boss / expedition name or a NightBossMenuParam row
+                "names": [f"Everdark {nl.boss}", f"Everdark {nl.expedition}"] if ev else [nl.boss, nl.expedition],
+                "rows": [nl.everdark_row] if ev else [nl.menu_row]}
+        return {"goal": self.options.deep_of_night_goal.current_key,
+                "goal_wins": self.options.deep_of_night_goal_wins.value, "goal_depth": self._don_goal_depth(),
+                "checklist": checklist}
 
     def _trim_to_budget(self, region: Region) -> None:
         """check_budget (B): drop random "any expedition" checks until the slot has check_budget checks. Kept:
@@ -947,6 +1025,7 @@ class NightreignWorld(World):
         keep = (set(self._boss_locations()) | set(EXP_POOL_LOCS) | set(SHOP_AP_LOCS)  # shop slots: an exact count you set
                 | set(ORB_AP_LOCS) | set(ALL_SET_PIECES)  # set pieces: picked one by one
                 | set(NIGHT_FLASK_LOCS)  # a seed-fixed reward role
+                | set(DON_CHECKLIST_LOCS)  # Deep of Night checklist: picked as a whole
                 | {n for n, (k, _n) in COUNT_LOCS.items() if k.startswith(("castle_", "don_"))}  # exact counts
                 | (set(self.church_roles) if self.options.church_check_percent.value < 100 else set())
                 | {"Defeat a Scale-Bearing Merchant"})  # user 2026-11-23: a deliberate kill, keep it
@@ -979,7 +1058,7 @@ class NightreignWorld(World):
 
     def create_items(self) -> None:
         progression: List[Item] = []
-        for nl in self._nightlords():
+        for nl in ([] if self._don_only() else self._nightlords()):
             if nl.expedition == self.start_expedition:
                 continue  # open from the start (Tricephalos vanilla, or precollected)
             progression.append(self.create_item(expedition_item(nl)))
@@ -989,7 +1068,8 @@ class NightreignWorld(World):
                     progression.append(self.create_item(nf.name))
                 else:  # nightfarer_items off: everyone unlocked from the start
                     self.multiworld.push_precollected(self.create_item(nf.name))
-        if self.options.everdark_checks and self.options.everdark_unlocks == EverdarkUnlocks.option_separate_items:
+        if self.options.everdark_checks and self.options.everdark_unlocks == EverdarkUnlocks.option_separate_items \
+                and not self._don_only():
             for nl in self._nightlords():
                 if nl.everdark_flag:
                     progression.append(self.create_item(everdark_item(nl)))
@@ -1094,12 +1174,29 @@ class NightreignWorld(World):
         self.multiworld.itempool += pool
 
     def _boss_locations(self) -> List[str]:
+        if self._don_only():
+            return []  # no normal Nightlord checks (the Deep of Night checklist replaces them)
         names = [nightlord_loc(nl) for nl in self._nightlords()]
         if self.options.everdark_checks:
             names += [everdark_loc(nl) for nl in self._nightlords() if nl.everdark_flag]
         return names
 
     def set_rules(self) -> None:
+        if self._don_only():
+            # Deep of Night goal (the client judges it from its counters / the checklist): wins and the checklist
+            # need only Deep of Night (precollected); a depth goal needs enough Progressive Depth to play that depth.
+            goal = self.options.deep_of_night_goal.value
+            need_items = 0
+            if goal == self.options.deep_of_night_goal.option_depth and \
+                    self.options.deep_of_night_depth_model == DeepOfNightDepthModel.option_progressive_items:
+                need_items = max(0, self._don_goal_depth() - self._depths()[0])
+            checklist = [self.multiworld.get_location(n, self.player) for n in self._don_checklist_names()] \
+                if goal == self.options.deep_of_night_goal.option_nightlords else []
+            self.multiworld.completion_condition[self.player] = (
+                lambda s, k=need_items, ls=checklist: s.has("Deep of Night", self.player)
+                and (not k or s.has(DEPTH_ITEM, self.player, k)) and all(l.can_reach(s) for l in ls))
+            self.goal_boss_count = 0
+            return
         lords = {nl.expedition: nl for nl in self._nightlords()}
         base7 = [nightlord_loc(lords[n]) for n in ("Tricephalos", "Gaping Jaw", "Sentient Pest", "Augur",
                                                    "Equilibrious Beast", "Darkdrift Knight", "Fissure in the Fog")]

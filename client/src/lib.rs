@@ -988,6 +988,19 @@ fn track_step(tr: &mut Track, p: &PlayerPos, now: Instant) -> Option<(f32, f32)>
 }
 
 #[cfg(test)]
+mod deepnight_tests {
+    use super::*;
+
+    #[test]
+    fn nightlord_and_earth_tables_match_the_game_data() {
+        assert_eq!(NIGHTLORD_NAMES[4], "Libra");
+        assert_eq!(NIGHTLORD_NAMES[8], "Harmonia");
+        assert_eq!(EARTH_FLAGS[1], (7602, "The Crater"));
+        assert_eq!(EARTH_FLAGS[3], (7604, "Great Hollow"));
+    }
+}
+
+#[cfg(test)]
 mod track_tests {
     use super::*;
 
@@ -1298,6 +1311,13 @@ struct DeepNightSites {
     depth_imm: usize,   // address of the imm8 of `mov edx, 1`
     depth_stock: u8,
 }
+
+/// NightBossMenuParam rows 0..9 (+10 = Everdark variant), as GameDataMan+0xDF stores the run's target.
+const NIGHTLORD_NAMES: [&str; 10] =
+    ["Gladius", "Adel", "Gnoster", "Maris", "Libra", "Fulghor", "Caligo", "Heolstor", "Harmonia", "Straghess"];
+/// In-run terrain flags (CS::GameMan::SetupMapPatternInfo table at rdata 0x2c32510 = 7601..7606).
+const EARTH_FLAGS: [(u32, &str); 6] = [(7601, "Mountaintop"), (7602, "The Crater"), (7603, "Rotted Woods"),
+    (7604, "Great Hollow"), (7605, "Noklateo"), (7606, "unknown 7606")];
 
 struct EverdarkFns {
     manager_global: usize, // address of the global pointer to the schedule manager
@@ -3169,21 +3189,53 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
             // S = [GDM+0x40] is the per-expedition session: +0x40 Enemies felled, +0x44 Great enemies felled (both
             // match the results screen), +0x3c nonzero = won, +0x3d == 2 = Deep of Night run, +0x54 = the run's depth.
             // GDM+0x16c total expeditions, +0x170 wins, +0x1b0 / +0x250 lifetime Enemies felled (normal / Depths).
+            // 0.0.116 (staging/don-results/NOTES.md, seen live Nov 27 in the options lab): target Nightlord and map.
             match rd_u64(game.game_data_man_global) {
                 Some(g) if g > 0x10000 => {
                     let n = |a: usize| rd_u32(a).map(|v| v as i64).unwrap_or(-1);
                     let b = |a: usize| rd_bytes(a, 1).map(|v| v[0] as i64).unwrap_or(-1);
-                    let (mut kills, mut great, mut won, mut mode, mut depth) = (-1i64, -1i64, -1i64, -1i64, -1i64);
+                    let (mut kills, mut great, mut won, mut mode) = (-1i64, -1i64, -1i64, -1i64);
+                    let (mut s_target, mut s_depth, mut s_rating) = (-1i64, -1i64, -1i64);
                     if let Some(s) = rd_u64(g + 0x40).filter(|&s| s > 0x10000) {
                         kills = n(s + 0x40);
                         great = n(s + 0x44);
                         won = b(s + 0x3c);
                         mode = b(s + 0x3d);
-                        depth = b(s + 0x54);
+                        // 0x211350 -> 0xbe5890: S+0x3e = GDM+0xDF at session start,
+                        // S+0x54 = depth byte | rating << 8 (Deep of Night only).
+                        s_target = b(s + 0x3e);
+                        if let Some(v) = rd_u32(s + 0x54) {
+                            s_depth = (v & 0xff) as i64;
+                            s_rating = (v >> 8) as i64;
+                        }
                     }
+                    // Target Nightlord rolled at departure (session setup 0xb5c010 -> 0x202340 / 0x202180):
+                    // GDM+0xDF = boss index 0..9 (0xFF = none), GDM+0xE0 = Everdark variant (row + 10).
+                    // GDM+0xDA is the mode byte later copied to S+0x3d (2 = Deep of Night).
+                    let tb = b(g + 0xdf);
+                    let ev = b(g + 0xe0);
+                    let (target, target_row, target_name) = match tb {
+                        0..=9 => {
+                            let row = tb + if ev > 0 { 10 } else { 0 };
+                            (tb, row, format!("\"{}{}\"", NIGHTLORD_NAMES[tb as usize], if ev > 0 { " (Everdark)" } else { "" }))
+                        }
+                        _ => (-1, -1, "null".to_string()),
+                    };
+                    // Shifting Earth of the current run from its terrain flag (only meaningful in an expedition).
+                    let earth: Vec<&str> = EARTH_FLAGS.iter()
+                        .filter(|(f, _)| game.get(*f) == Some(true)).map(|(_, name)| *name).collect();
+                    let map = match earth.as_slice() {
+                        [] => "null".to_string(),
+                        [one] => format!("\"{one}\""),
+                        many => format!("\"{}\"", many.join("+")),
+                    };
                     (200, format!(
-                        "{{\"ok\":true,\"kills\":{kills},\"great_kills\":{great},\"session_won\":{won},                         \"session_mode\":{mode},\"session_depth\":{depth},\"expeditions\":{},\"wins\":{},                         \"life_kills\":{},\"life_kills_depths\":{}}}",
-                        n(g + 0x16c), n(g + 0x170), n(g + 0x1b0), n(g + 0x250)))
+                        "{{\"ok\":true,\"kills\":{kills},\"great_kills\":{great},\"session_won\":{won},\
+                         \"session_mode\":{mode},\"expeditions\":{},\"wins\":{},\"life_kills\":{},\
+                         \"life_kills_depths\":{},\"target\":{target},\"target_row\":{target_row},\
+                         \"target_name\":{target_name},\"gdm_mode\":{},\"session_target\":{s_target},\
+                         \"session_depth\":{s_depth},\"session_rating\":{s_rating},\"map\":{map}}}",
+                        n(g + 0x16c), n(g + 0x170), n(g + 0x1b0), n(g + 0x250), b(g + 0xda)))
                 }
                 _ => (503, "{\"ok\":false,\"error\":\"GameDataMan not available\"}".into()),
             }
@@ -3337,6 +3389,7 @@ GET /deepnight[?bypass=1|0&depth=1..5]   Deep of Night offline: patch the menu's
 GET /levelcap[?set=N]            game max level (PlayerCommonParam+0x6E); set=N caps it (0 = stock), never below level
 GET /level                       in-run level (PlayerGameData+0x68) and runes (+0x6C), read-only
 GET /stats                       Enemies felled (this run + lifetime), win / Depths-run markers, read-only
+                                 + target Nightlord (GDM+0xDF/E0), session depth/rating, map (terrain flags)
 GET /everdark[?set=0,1,..]   Everdark schedule list (index b = NightBossMenuParam row 10+b); set fills it offline
 GET /hero[?set=N]                current Nightfarer 1..10 (PlayerGameData+0xC7); set=N is experimental
 GET /hero?allow=1,4&fallback=4   hero guard: a locked Nightfarer is switched as soon as the save loads

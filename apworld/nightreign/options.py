@@ -1022,8 +1022,9 @@ class DeepOfNight(Choice):
     """Deep of Night mode (offline; needs the Deep of Night offline patch in the in-game client).
     off: Deep of Night is only an unlock item, with no checks of its own.
     mixed: Deep of Night checks exist alongside normal expedition checks; the "Deep of Night" item unlocks the mode.
-    only: you start with Deep of Night and are meant to play it for everything (experimental: the companion does not
-    lock the normal expedition rows yet)."""
+    only: EXPERIMENTAL (not yet tested in game). You start with Deep of Night and play it for everything. The normal
+    expedition rows stay locked and no expedition items are generated; Nightlord-specific checks become the Deep of
+    Night Nightlord checklist and the goal is Deep of Night Goal."""
     display_name = "Deep of Night Mode"
     option_off = 0
     option_mixed = 1
@@ -1093,6 +1094,48 @@ class DeepOfNightLossPenalty(Choice):
     option_vanilla = 0
     option_gentle = 1
     option_none = 2
+    default = 0
+
+
+class DeepOfNightGoal(Choice):
+    """EXPERIMENTAL (not yet tested in game). only mode: what finishes the seed. Deep of Night rolls its own
+    Nightlord, so the normal Goal option is ignored in only mode.
+    wins: win Deep of Night Goal Wins Deep of Night runs.
+    depth: win one run at Deep of Night Goal Depth or deeper (capped at the depth limit; with the fixed depth model,
+    at the start depth).
+    nightlords: tick every entry of the Deep of Night Nightlord checklist (turns the checklist on if it is off)."""
+    display_name = "Deep of Night Goal"
+    option_wins = 0
+    option_depth = 1
+    option_nightlords = 2
+    default = 0
+
+
+class DeepOfNightGoalWins(Range):
+    """EXPERIMENTAL (not yet tested in game). only mode, goal wins: Deep of Night wins needed."""
+    display_name = "Deep of Night Goal Wins"
+    range_start = 1
+    range_end = 30
+    default = 5
+
+
+class DeepOfNightGoalDepth(Range):
+    """EXPERIMENTAL (not yet tested in game). only mode, goal depth: win a run at this depth or deeper."""
+    display_name = "Deep of Night Goal Depth"
+    range_start = 1
+    range_end = 5
+    default = 3
+
+
+class DeepOfNightChecklist(Choice):
+    """EXPERIMENTAL (not yet tested in game). only mode: "Deep of Night: Defeat <Nightlord>" checks, one per
+    Nightlord Deep of Night can roll (the seven base Nightlords; Harmonia and Straghess too with forsaken_hollows). nightlords_and_everdark adds one per Everdark
+    Sovereign. Deep of Night picks the Nightlord at random, so the last entries can take many runs. Filler-safe:
+    every entry can hold progression, since any run may roll it (the logic treats them as always reachable)."""
+    display_name = "Deep of Night Nightlord Checklist"
+    option_off = 0
+    option_nightlords = 1
+    option_nightlords_and_everdark = 2
     default = 0
 
 
@@ -1211,6 +1254,10 @@ class NightreignOptions(PerGameCommonOptions):
     deep_of_night_check_types: DeepOfNightCheckTypes
     deep_of_night_win_checks: DeepOfNightWinChecks
     deep_of_night_loss_penalty: DeepOfNightLossPenalty
+    deep_of_night_goal: DeepOfNightGoal
+    deep_of_night_goal_wins: DeepOfNightGoalWins
+    deep_of_night_goal_depth: DeepOfNightGoalDepth
+    deep_of_night_checklist: DeepOfNightChecklist
     hero_builder: HeroBuilder
     hero_builder_access: HeroBuilderAccess
     allow_locked_hero_abilities: AllowLockedHeroAbilities
@@ -1255,7 +1302,9 @@ OPTION_GROUPS = [
     OptionGroup("Rewards", [MurkCacheAmount, SovereignSigilItems, SovereignSigilsPerItem, ShiftingEarthSigils]),
     OptionGroup("Deep of Night (experimental)", [DeepOfNight, DeepOfNightDepthModel, DeepOfNightStartDepth,
                                                  DeepOfNightDepthLimit, DeepOfNightDepthFloor, DeepOfNightCheckTypes,
-                                                 DeepOfNightWinChecks, DeepOfNightLossPenalty], start_collapsed=True),
+                                                 DeepOfNightWinChecks, DeepOfNightLossPenalty, DeepOfNightGoal,
+                                                 DeepOfNightGoalWins, DeepOfNightGoalDepth, DeepOfNightChecklist],
+                start_collapsed=True),
     OptionGroup("Pain (difficulty)", [LevelUnlocks, LevelUnlockMercy, LevelUnlockMercyPlacement, LevelChecks],
                 start_collapsed=True),
 ]

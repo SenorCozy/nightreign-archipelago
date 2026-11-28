@@ -1,0 +1,153 @@
+"""Deep of Night helpers for the companion (staged lab, Opus Nov 27): unlocked depth range, the player's chosen depth,
+the AP-side result history and the Deep of Night goal. Pure functions, no game or network access, so the offline
+tests can drive them directly."""
+from __future__ import annotations
+
+import time
+from typing import Iterable, List, Optional, Tuple
+
+HISTORY_KEY = "results"  # per-seed state: list of finished expeditions, oldest first
+HISTORY_CAP = 300        # keep the state file small; the oldest entries drop off first
+
+
+def unlocked_range(dn: dict, depth_items: int, rating: int) -> Tuple[int, int]:
+    """(lowest, highest) depth the player may choose this seed.
+    progressive_items / ap_rating: any depth from 1 up to the highest unlocked one (start + items, or the rating's
+    depth), capped at the limit. fixed: only the start depth."""
+    start, limit = int(dn["start_depth"]), int(dn["depth_limit"])
+    model = dn.get("depth_model")
+    if model == "progressive_items":
+        hi = start + depth_items
+    elif model == "ap_rating":
+        hi = max(start, sum(1 for v in dn["ratings"] if rating >= v))
+    else:
+        return start, start
+    hi = max(1, min(limit, hi))
+    return 1, hi
+
+
+def chosen_depth(lo: int, hi: int, choice) -> int:
+    """The depth to write: the player's choice clamped to the unlocked range; no choice ("max"/None) = highest."""
+    if choice in (None, "", "max"):
+        return hi
+    try:
+        return max(lo, min(hi, int(choice)))
+    except (TypeError, ValueError):
+        return hi
+
+
+def parse_choice(arg: str, lo: int, hi: int):
+    """'/depth N' argument -> stored choice. 'max'/'auto' = follow the highest unlocked depth. Returns (choice, error)."""
+    a = (arg or "").strip().lower()
+    if a in ("max", "auto", "highest"):
+        return "max", None
+    if not a.isdigit():
+        return None, f"Use /depth <{lo}-{hi}> or /depth max."
+    n = int(a)
+    if not 1 <= n <= 5:
+        return None, "Depths go from 1 to 5."
+    if not lo <= n <= hi:
+        return None, f"Depth {n} isn't unlocked; you can choose {lo}-{hi}" + (" (only one depth)." if lo == hi else ".")
+    return n, None
+
+
+def record_result(state: dict, entry: dict, cap: int = HISTORY_CAP) -> bool:
+    """Append a finished expedition to the per-seed history unless that expedition number is already there."""
+    hist = state.setdefault(HISTORY_KEY, [])
+    if any(e.get("n") == entry.get("n") for e in hist):
+        return False
+    hist.append(entry)
+    del hist[:-cap]
+    return True
+
+
+def make_entry(n: int, won: bool, don: bool, depth: Optional[int], day: int, kills: int, great_kills: int,
+               target=None, map_name=None, layout: Optional[str] = None, missed: int = 0,
+               now: Optional[float] = None) -> dict:
+    e = {"n": n, "time": time.strftime("%Y-%m-%d %H:%M", time.localtime(now if now is not None else time.time())),
+         "won": bool(won), "don": bool(don), "day": int(day), "kills": max(0, int(kills)),
+         "great_kills": max(0, int(great_kills))}
+    if don and depth:
+        e["depth"] = int(depth)
+    for k, v in (("target", target), ("map", map_name), ("layout", layout)):
+        if v not in (None, "", -1):
+            e[k] = v
+    if missed > 0:
+        e["missed"] = missed  # expeditions finished while the companion was closed (not in the history)
+    return e
+
+
+def describe(e: dict) -> str:
+    kind = f"Deep of Night D{e['depth']}" if e.get("don") and e.get("depth") else \
+        "Deep of Night" if e.get("don") else "Expedition"
+    where = " · ".join(str(e[k]) for k in ("target", "map", "layout") if e.get(k))
+    s = (f"#{e['n']} {e.get('time', '')} {kind}: {'WIN' if e.get('won') else 'loss'} (Day {e.get('day', 1)}), "
+         f"{e.get('kills', 0)} felled / {e.get('great_kills', 0)} great")
+    if where:
+        s += f" · {where}"
+    if e.get("missed"):
+        s += f" (+{e['missed']} earlier run(s) not recorded)"
+    return s
+
+
+# In-game Expeditions menu, Deep of Night row: CL_MenuText (172 groups / 2919 strings), 131150 = row name,
+# 131151 = its description panel (found in memory on the live game Nov 27; written with the DLL's /text).
+MENU_FMG = (172, 2919)
+MENU_NAME_ID, MENU_DESC_ID = 131150, 131151
+
+
+def menu_text(dn: dict, lo: int, hi: int, depth: int, c: dict, rating: int,
+              goal_text: Optional[str] = None) -> Tuple[str, str]:
+    """(row name, description) for the Deep of Night row: the next run's depth, the unlocked range and the score."""
+    name = f"The Deep of Night (Depth {depth})"
+    lines = [f"Archipelago: next run at Depth {depth}"
+             + (f" (choose {lo}-{hi} with /depth" if hi > lo else " (")
+             + f"; limit {int(dn.get('depth_limit', hi))})."]
+    score = f"Wins: {int(c.get('don_wins', 0))}"
+    if c.get("don_depth_won"):
+        score += f", deepest win: Depth {int(c['don_depth_won'])}"
+    if dn.get("depth_model") == "ap_rating":
+        score += f", rating {max(0, int(rating))}"
+    lines.append(score + ".")
+    if goal_text:
+        lines.append(f"Goal: {goal_text}.")
+    lines.append("")
+    lines.append("The darkness extends unto infinity.")
+    return name, "\n".join(lines)
+
+
+def summary(entries: Iterable[dict]) -> dict:
+    entries = list(entries)
+    don = [e for e in entries if e.get("don")]
+    return {"runs": len(entries), "wins": sum(1 for e in entries if e.get("won")),
+            "don_runs": len(don), "don_wins": sum(1 for e in don if e.get("won"))}
+
+
+def goal_status(dn: dict, c: dict, done_ids: Iterable[int]) -> Tuple[bool, str]:
+    """Deep of Night goal (only mode): wins / depth / nightlords. Returns (met, progress text)."""
+    goal = dn.get("goal")
+    if goal == "wins":
+        need, have = int(dn.get("goal_wins", 1)), int(c.get("don_wins", 0))
+        return have >= need, f"Deep of Night wins {min(have, need)}/{need}"
+    if goal == "depth":
+        need, have = int(dn.get("goal_depth", 1)), int(c.get("don_depth_won", 0))
+        return have >= need, f"best Deep of Night win at Depth {have or '-'} (goal: Depth {need}+)"
+    if goal == "nightlords":
+        ids = [int(k) for k in (dn.get("checklist") or {})]
+        done = set(done_ids)
+        have = sum(1 for i in ids if i in done)
+        return bool(ids) and have >= len(ids), f"Deep of Night Nightlord checklist {have}/{len(ids)}"
+    return False, ""
+
+
+def checklist_match(checklist: dict, target) -> List[int]:
+    """Checklist location ids matching a /stats "target" (a boss / expedition name, or a NightBossMenuParam row)."""
+    if target in (None, "", -1):
+        return []
+    out = []
+    for loc, entry in checklist.items():
+        names, rows = entry.get("names", []), entry.get("rows", [])
+        if isinstance(target, str) and any(target.lower() == n.lower() for n in names) \
+                or isinstance(target, int) and target in rows:
+            out.append(int(loc))
+    return out
