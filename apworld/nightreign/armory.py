@@ -154,6 +154,35 @@ def goods_hint(written, loadouts: Dict[int, Dict[str, int]], hero_names: Dict[in
             "Continue, before departing. Weapons and talismans apply on departure.")
 
 
+# Armory goods delivery (live 2026-11-28, .117/.118): the CharaInitParam goods slots never reach the expedition
+# (departure wipes the pouch goods and re-grants only equipment), so the client gives each picked item itself once
+# the expedition has loaded, through the DLL's /give_goods (the native kit reader's add function).
+GIVE_SETTLE_MS = 8000   # time in the run before giving: the departure reset is over by then
+GIVE_VERIFY_S = 5.0     # re-read the pouch this long after a give; one re-give if none of it stayed
+
+
+def goods_wanted(loadout: Dict[str, int]) -> Dict[int, int]:
+    """goods id -> quantity the kit should have carried (one stack; the same item in two slots counts once)."""
+    out: Dict[int, int] = {}
+    for key, _f, kind, _l in SLOTS:
+        gid = loadout.get(key)
+        if kind == "goods" and gid:
+            out[gid] = stack(gid)
+    return out
+
+
+def give_op(seed: str, expedition: str, hero: int, gid: int, attempt: int = 0) -> str:
+    """Op id for one give: the same (seed, game session + expedition, hero, item, attempt) always maps to the same
+    id, so a retry after a lost reply or a client restart cannot add twice (the DLL answers a known op from memory)."""
+    import hashlib
+    h = hashlib.sha1(f"{seed}|{expedition}".encode("utf-8")).hexdigest()[:10]
+    return f"ag-{h}-{hero}-{gid}" + (f".r{attempt}" if attempt else "")
+
+
+def goods_name(gid: int) -> str:
+    return ARMORY_GOODS.get(gid, (f"item {gid}",))[0]
+
+
 class Armory:
     def __init__(self, received_names: Callable[[], List[str]], slot_data: Callable[[], dict],
                  load_state: Callable[[], dict], save_state: Callable[[dict], None],

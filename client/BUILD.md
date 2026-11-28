@@ -38,5 +38,9 @@ Built the same way as 0.0.116 (target directory `C:\t\nrap118`).
 ## 0.0.119 native changes
 
 - hudhook log throttle (our code, `overlay.rs` `LogSubscriber`; vendored hudhook unchanged): a repeated hudhook line is written once, then at most once every 30 s with a count of the copies held back. A minimised (0x0) game window made hudhook log "Insufficient display size: 0x0" plus "Render error" on every frame, about 4,500 lines in 2 minutes on the fresh PC (2026-11-28). Unit test `log_throttle_tests`.
+- `/give_goods?id=N&qty=Q&op=OPID` (allow_write=1): adds Q of goods N with the native kit reader's add function (`RelicAddInv` 0x1F0160 on PlayerGameData+0x1D8, handle `0xB0000000 | id`), only while the DLL's expedition tracker says the player is in a run and the current map is not m10/m11. The goods row must exist in EquipParamGoods and Q must be 1..maxNum (s16 at +0x3A). The same op returns the first answer and never adds twice (last 256 ops kept); refusals are HTTP 200 with `ok:false` and `terminal`. The answer reports the pouch count before and after; if one add delivers part of Q, the rest is added once.
+- `/goods?id=N` (read-only): quantity of goods N in the inventory list at PlayerGameData+0x3A0.
+- `/expedition` (read-only): `seq` counts Hold to expedition transitions seen by this game process, with `place` and `run_ms`. The companion keys "once per expedition" on the game session and `seq`.
+- `/kit/pouch_cap` (read-only probe): the kit reader's pouch capacity 0x1F2370 (`PouchCapacity` pattern, unique in the exe copy 9545e873...).
 
 Built the same way as 0.0.116 (target directory `C:\t\nrap119`).
