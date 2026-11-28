@@ -1114,6 +1114,7 @@ class NightreignContext(CommonContext):
                 logger.info(f"Nightreign: map page at {url} (or type /map; /layout prints it here).")
             save = context_save(self)
             self.verify_new_save = bool(load_state(save).get("verify_new_save"))
+            self.auto_template_stage = load_state(save + ".template").get("stage")
             self.precleared_warning = None
             mappage.RELIC_API = relics.RelicBuilder(
                 received_names=lambda: [ID_TO_ITEM.get(i.item, "") for i in self.items_received],
@@ -3837,7 +3838,7 @@ class NightreignContext(CommonContext):
         if not src or not src.is_file():
             return
         save_state(save + ".template", {"stage": "armed", "save_path": str(src)})
-        self.template_sig = None
+        self.auto_template_stage, self.template_sig = "armed", None
         logger.info("Nightreign: when this character reaches the Roundtable Hold, the client saves it as your "
                     "Archipelago template (only once; an existing template is never replaced).")
 
@@ -3846,14 +3847,17 @@ class NightreignContext(CommonContext):
         armed: accepted, not yet seen in the Hold after the tutorial. hold: seen there, so the save on disk holds
         a tutorial-cleared character (Continue loaded it, or the tutorial ended there). An expedition before the
         copy ends it (missed): that save would carry the run's progress into every later seed."""
+        if getattr(self, "auto_template_stage", None) not in ("armed", "hold"):
+            return  # the usual case: no file read per poll
         save = context_save(self)
         st = load_state(save + ".template")
-        stage = st.get("stage")
+        stage = self.auto_template_stage = st.get("stage")
         if stage not in ("armed", "hold"):
             return
         if TEMPLATE.exists():
             st["stage"] = "exists"
             save_state(save + ".template", st)
+            self.auto_template_stage = st["stage"]
             logger.info(f"Nightreign: an Archipelago template already exists ({TEMPLATE}); it was not replaced.")
             return
         if game_closed:
@@ -3870,6 +3874,7 @@ class NightreignContext(CommonContext):
             if area.startswith("m6"):
                 st["stage"] = "missed"
                 save_state(save + ".template", st)
+                self.auto_template_stage = st["stage"]
                 logger.info(f"Nightreign: {TEMPLATE_MISSED_MESSAGE}")
                 return
             if stage == "armed":
@@ -3878,7 +3883,7 @@ class NightreignContext(CommonContext):
                     return
                 st["stage"] = stage = "hold"
                 save_state(save + ".template", st)
-                self.template_sig = None
+                self.auto_template_stage, self.template_sig = stage, None
         src = Path(st.get("save_path") or "")
         sig = save_signature(src)
         if sig is None:
@@ -3893,6 +3898,7 @@ class NightreignContext(CommonContext):
         except FileExistsError:
             st["stage"] = "exists"
             save_state(save + ".template", st)
+            self.auto_template_stage = st["stage"]
             logger.info(f"Nightreign: an Archipelago template already exists ({TEMPLATE}); it was not replaced.")
             return
         except (OSError, InterruptedError) as e:
@@ -3903,6 +3909,7 @@ class NightreignContext(CommonContext):
             return
         st.update(stage="done", copied=[str(p) for p in copied], at=time.strftime("%Y-%m-%d %H:%M:%S"))
         save_state(save + ".template", st)
+        self.auto_template_stage = "done"
         logger.info(f"Nightreign: {TEMPLATE_SAVED_MESSAGE} Copied {src} to {TEMPLATE}"
                     + (" (with its .bak)." if len(copied) > 1 else ".")
                     + " Your NR0000.sl2 was not touched. /maketemplate (game closed) replaces it later if you want.")
@@ -3916,7 +3923,7 @@ class NightreignContext(CommonContext):
             if getattr(self, "hero_builder", None):
                 self.hero_builder.leave_hold()
             self.lock_fail_since, self.lock_fail_warned = None, False  # new game session = fresh grace period
-            if (self.slot_data and load_state(context_save(self) + ".template").get("stage") == "hold"
+            if (self.slot_data and getattr(self, "auto_template_stage", None) == "hold"
                     and not await asyncio.to_thread(game_running)):
                 await self.sync_auto_template(game_closed=True)  # the game has exited: its save is complete
             if self.dll_ok is not False:
