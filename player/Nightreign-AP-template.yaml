@@ -80,6 +80,7 @@ Elden Ring Nightreign:
   hero_rebuild_token_count: 3    # copies in the AP pool
   hero_rebuild_bazaar_stock: 1   # one-time local purchases at bazaar_ap_price
   # EXPERIMENTAL relic builder: vanilla | relic_builder (craft relics from unlocked effect groups on the /relics page)
+  # | relic_builder_rules (only relics the game could roll) | relic_builder_super_free (0.0.117, EXPERIMENTAL: every effect open)
   relic_mode: vanilla
   # relic_builder: Relic Build items in the pool, Murk price per extra build (0 = can't buy), effect groups you start with
   relic_builds: 6

@@ -138,59 +138,173 @@ RELIC_PAGE = r"""<!doctype html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Relic Builder</title>
 <style>
-:root{--bg:#121216;--panel:#1c1c22;--panel2:#24242c;--fg:#e8e6e1;--dim:#8d8a84;--acc:#e8b84a;--ok:#5fb36b;--bad:#d9665b;
---red:#e67e73;--blue:#6f9bd8;--yellow:#e8cf5a;--green:#77bd87}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,Segoe UI,sans-serif}
-header{padding:12px 16px;background:var(--panel);display:flex;gap:18px;align-items:center;flex-wrap:wrap}
-h1{font-size:16px;margin:0}a{color:var(--dim)}
-.pill{background:var(--panel2);padding:4px 10px;border-radius:12px}
-main{max-width:980px;margin:0 auto;padding:16px;display:grid;gap:16px}
-section{background:var(--panel);border-radius:8px;padding:14px}
-h2{font-size:13px;margin:0 0 10px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
-.shells{display:flex;gap:8px;flex-wrap:wrap}
-.shell{border:2px solid transparent;border-radius:8px;padding:8px 14px;background:var(--panel2);cursor:pointer;color:var(--fg)}
-.shell.sel{border-color:currentColor}
-.shellrow{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;align-items:center}.shellrow b{width:70px;color:var(--dim);font-size:12px}
-.curse{margin-top:6px}.curse select{border-color:#6b3a3a}
-.rules{font-size:12px;padding:3px 9px;border-radius:10px;background:var(--panel2)}
-.slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px}
-.slot{background:var(--panel2);border-radius:6px;padding:10px}
-input,select,button{font:inherit;color:var(--fg);background:#2c2c36;border:1px solid #3a3a46;border-radius:6px;padding:6px 8px;width:100%;box-sizing:border-box}
-button{width:auto;cursor:pointer;padding:8px 16px}
-button.primary{background:var(--acc);color:#1a1a1a;border:none;font-weight:600}
-button:disabled{opacity:.45;cursor:not-allowed}
-.msg{margin-top:10px;min-height:1.4em}.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
-.groups{display:flex;gap:6px;flex-wrap:wrap}.g{padding:3px 9px;border-radius:10px;font-size:12px;background:var(--panel2);color:var(--dim)}
-.g.on{color:#1a1a1a;background:var(--ok)}
-small{color:var(--dim)}
+:root{--bg:#06070c;--bg2:#0b0e18;--panel:rgba(17,20,33,.82);--panel2:#151a2a;--panel3:#1c2236;--line:#262d44;--line2:#353d5a;
+--fg:#ece6d6;--dim:#8f8a7c;--faint:#5d5a52;--acc:#d8b062;--acc2:#f3d791;--ok:#7fc58e;--bad:#e2725f;
+--red:#e0604f;--blue:#5b97ea;--yellow:#e9c54b;--green:#5fc27f;--deep:#9b6cf2;--curse:#c9473f;
+--serif:"Cinzel","Trajan Pro","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif}
+*{box-sizing:border-box}
+html{color-scheme:dark}
+body{margin:0;min-height:100vh;color:var(--fg);font:14px/1.5 system-ui,"Segoe UI",sans-serif;
+background:radial-gradient(1200px 600px at 15% -10%,#18213d 0%,transparent 60%),radial-gradient(900px 500px at 100% 0%,#1c1430 0%,transparent 55%),linear-gradient(#06070c,#05060a) fixed;background-color:var(--bg)}
+a{color:var(--dim);text-decoration:none}a:hover{color:var(--acc2)}
+small{color:var(--dim)}code{color:var(--acc2)}
+header{position:sticky;top:0;z-index:5;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;padding:12px 20px;
+background:linear-gradient(rgba(8,10,18,.95),rgba(8,10,18,.82));backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+header::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:1px;background:linear-gradient(90deg,transparent,var(--acc) 30%,var(--acc) 70%,transparent);opacity:.45}
+.brand{display:flex;align-items:center;gap:10px;margin-right:auto}
+.brand svg{width:26px;height:26px;color:var(--acc);filter:drop-shadow(0 0 6px rgba(216,176,98,.5))}
+h1{margin:0;font:600 19px/1 var(--serif);letter-spacing:.12em;text-transform:uppercase;color:var(--acc2)}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:var(--panel2);border:1px solid var(--line);font-size:12.5px;white-space:nowrap}
+.chip b{color:var(--acc2);font-size:14px}
+#builds b{font-size:16px}
+.rules{font-size:12px;padding:5px 11px;border-radius:999px;border:1px solid var(--line2);color:var(--acc2);background:rgba(216,176,98,.07)}
+main{max-width:1180px;margin:0 auto;padding:20px 16px 48px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:18px;align-items:start}
+.col{display:grid;gap:18px;min-width:0}
+.side{position:sticky;top:76px}
+section{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;box-shadow:0 10px 30px rgba(0,0,0,.35)}
+section.off{border-color:var(--bad);background:rgba(60,20,20,.5)}
+h2{display:flex;align-items:center;gap:10px;margin:0 0 14px;font:600 13px/1.2 var(--serif);letter-spacing:.16em;text-transform:uppercase;color:var(--acc)}
+h2 .n{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;border:1px solid var(--acc);color:var(--acc2);font-size:12px;letter-spacing:0;box-shadow:0 0 10px rgba(216,176,98,.25)}
+h2{flex-wrap:wrap}h2 .sub{margin-left:auto;font:12px system-ui,sans-serif;letter-spacing:0;text-transform:none;color:var(--dim)}
+.steps{display:flex;gap:6px;align-items:center;list-style:none;margin:0;padding:0;font-size:12px;color:var(--dim)}
+.steps li{display:flex;align-items:center;gap:6px}
+.steps li+li::before{content:"";width:22px;height:1px;background:var(--line2)}
+.steps i{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;border:1px solid var(--line2);font-style:normal;font-size:10px}
+.steps li.done i{background:var(--acc);border-color:var(--acc);color:#1a1408}
+.steps li.done{color:var(--fg)}
+/* step 1: shells */
+.shellrow{display:grid;grid-template-columns:78px minmax(0,1fr);gap:10px;align-items:start;margin-bottom:12px}
+.shellrow>b{padding-top:12px;font:600 11px var(--serif);letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+.shellrow.deeprow>b{color:var(--deep)}
+.shellgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px}
+.shell{--c:var(--acc);position:relative;display:flex;align-items:center;gap:9px;padding:9px 10px;border-radius:10px;cursor:pointer;text-align:left;
+color:var(--fg);background:linear-gradient(160deg,var(--panel3),var(--panel2));border:1px solid var(--line);font:inherit;transition:border-color .15s,transform .15s,box-shadow .15s}
+.shell:hover{border-color:color-mix(in srgb,var(--c) 60%,var(--line));transform:translateY(-1px)}
+.shell.sel{border-color:var(--c);box-shadow:0 0 0 1px var(--c),0 0 18px color-mix(in srgb,var(--c) 35%,transparent);background:linear-gradient(160deg,color-mix(in srgb,var(--c) 16%,var(--panel3)),var(--panel2))}
+.shell.deep{background:linear-gradient(160deg,#1d1530,#12101f)}
+.shell.deep.sel{background:linear-gradient(160deg,color-mix(in srgb,var(--c) 14%,#22163a),#12101f)}
+.shell .gem{width:24px;height:28px;flex:none}
+.shell .nm{display:block;font-weight:600;font-size:13px;line-height:1.2}
+.shell .meta{display:flex;gap:3px;align-items:center;font-size:11px;color:var(--dim)}
+.pip{width:7px;height:7px;border-radius:50%;background:var(--curse);box-shadow:0 0 5px var(--curse)}
+.gem{color:var(--c);filter:drop-shadow(0 0 5px color-mix(in srgb,var(--c) 55%,transparent))}
+.deep .gem{filter:drop-shadow(0 0 5px var(--deep)) drop-shadow(0 0 2px var(--c))}
+/* step 2: slots */
+.slots{display:grid;gap:10px}
+.slot{position:relative;display:grid;gap:8px;padding:12px 12px 12px 48px;border-radius:12px;background:var(--panel2);border:1px solid var(--line)}
+.slot::before{content:attr(data-n);position:absolute;left:10px;top:30px;display:grid;place-items:center;width:28px;height:28px;
+clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);background:color-mix(in srgb,var(--c,var(--acc)) 22%,var(--panel3));color:var(--c,var(--dim));font:700 12px var(--serif)}
+.slot.filled::before{background:var(--c);color:#0b0d16}
+.slot.filled{border-color:color-mix(in srgb,var(--c) 45%,var(--line))}
+.picker{position:relative}
+.picker label{display:flex;gap:8px;align-items:center;margin-bottom:4px;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim)}
+.picker.cursed label{color:var(--curse)}
+.picker input{width:100%;padding:10px 12px 10px 34px;border-radius:9px;font:inherit;font-size:14px;color:var(--fg);
+background:#0c0f1a url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%238f8a7c' stroke-width='2'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='m11 11 4 4'/%3E%3C/svg%3E") no-repeat 11px 50%;
+border:1px solid var(--line2);outline:none;transition:border-color .15s,box-shadow .15s}
+.picker input:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(216,176,98,.15)}
+.picker.cursed input{border-color:#4a2228;background-color:#140b10}
+.picker.cursed input:focus{border-color:var(--curse);box-shadow:0 0 0 3px rgba(201,71,63,.18)}
+.picker.has input{border-color:color-mix(in srgb,var(--c,var(--acc)) 55%,var(--line2))}
+.picker.cursed.has input{border-color:var(--curse)}
+.matches{position:absolute;z-index:6;left:0;right:0;top:calc(100% + 4px);max-height:22em;overflow:auto;padding:4px;
+background:#0d111d;border:1px solid var(--line2);border-radius:10px;box-shadow:0 18px 40px rgba(0,0,0,.6)}
+.matches [role=option],.matches small{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:8px 10px;border-radius:7px;cursor:pointer}
+.matches small{cursor:default}
+.matches [role=option] .t{flex:1 1 220px}
+.matches [aria-selected=true],.matches [role=option]:hover{background:var(--panel3);color:var(--acc2)}
+.matches mark{background:none;color:var(--acc2);font-weight:700;text-decoration:underline;text-decoration-color:rgba(216,176,98,.5);text-underline-offset:2px}
+.tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:10.5px;letter-spacing:.03em;color:var(--dim);border:1px solid var(--line2);background:rgba(255,255,255,.02);white-space:nowrap}
+.tag.tier{color:var(--acc);border-color:rgba(216,176,98,.35)}
+.tag.ns{color:#e7a35c;border-color:rgba(231,163,92,.4)}
+.tag.cur{color:var(--curse);border-color:rgba(201,71,63,.45)}
+.msg{min-height:1.4em;margin-top:10px;font-size:13px}.msg:empty{display:none}
+.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+#warn{color:#e9b46a}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:12px;font-size:12px;color:var(--dim)}
+/* step 3: preview + craft */
+.forge{display:grid;grid-template-columns:150px 1fr;gap:18px;align-items:center}
+.relic{--c:var(--acc);position:relative;display:grid;place-items:center;height:170px;border-radius:12px;
+background:radial-gradient(circle at 50% 46%,color-mix(in srgb,var(--c) 28%,transparent),transparent 62%),#090b14;border:1px solid var(--line)}
+.relic .gem{width:84px;height:100px;animation:breathe 4s ease-in-out infinite}
+.relic.deep{background:radial-gradient(circle at 50% 46%,color-mix(in srgb,var(--c) 22%,transparent),transparent 45%),radial-gradient(circle at 50% 50%,rgba(155,108,242,.32),transparent 70%),#0b0816;border-color:#3a2a5e}
+.relic.deep .gem{filter:drop-shadow(0 0 14px var(--deep)) drop-shadow(0 0 4px var(--c))}
+.relic .lbl{position:absolute;bottom:8px;left:0;right:0;text-align:center;font:600 10.5px var(--serif);letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+@keyframes breathe{50%{transform:translateY(-3px) scale(1.03)}}
+@media (prefers-reduced-motion:reduce){.relic .gem{animation:none}}
+.pv h3{margin:0 0 2px;font:600 17px var(--serif);letter-spacing:.06em;color:var(--fg)}
+.pv .kind{font-size:12px;color:var(--dim);margin-bottom:10px}
+.pv ol{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:5px}
+.pv li{display:flex;gap:8px;align-items:baseline;font-size:13.5px}
+.pv li::before{content:"";flex:none;width:7px;height:7px;transform:rotate(45deg) translateY(-1px);background:var(--c,var(--acc));box-shadow:0 0 6px var(--c,var(--acc))}
+.pv li.empty{color:var(--faint)}.pv li.empty::before{background:none;border:1px solid var(--faint);box-shadow:none}
+.pv li.cur{padding-left:16px;color:var(--curse);font-size:12.5px}.pv li.cur::before{background:var(--curse);box-shadow:0 0 6px var(--curse)}
+.craftrow{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center}
+button{font:inherit;cursor:pointer;border-radius:9px;color:var(--fg);background:var(--panel3);border:1px solid var(--line2);padding:8px 14px;transition:filter .15s,box-shadow .15s}
+button:hover:not(:disabled){filter:brightness(1.15)}
+button:disabled{opacity:.42;cursor:not-allowed}
+button.primary{padding:11px 26px;border:1px solid #f0d68f;color:#1b1407;font:700 14px var(--serif);letter-spacing:.14em;text-transform:uppercase;
+background:linear-gradient(#f3d791,#c99a45);box-shadow:0 0 0 1px rgba(0,0,0,.4) inset,0 6px 22px rgba(216,176,98,.32)}
+button.primary:hover:not(:disabled){box-shadow:0 0 0 1px rgba(0,0,0,.4) inset,0 6px 30px rgba(216,176,98,.55)}
+#buy{font-size:12.5px;padding:6px 12px}
+/* side: groups + history */
+.groups{display:flex;flex-wrap:wrap;gap:6px}
+.g{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;color:var(--faint);border:1px dashed var(--line2)}
+.g::before{content:"";width:6px;height:6px;border-radius:50%;border:1px solid var(--faint)}
+.g.on{color:var(--fg);border:1px solid rgba(216,176,98,.45);background:rgba(216,176,98,.08)}
+.g.on::before{background:var(--acc);border-color:var(--acc);box-shadow:0 0 6px var(--acc)}
+#groupHint{display:block;margin-top:10px}
+.hist{display:grid;gap:8px;max-height:460px;overflow:auto}
+.card{--c:var(--acc);position:relative;padding:10px 12px 10px 14px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);overflow:hidden}
+.card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--c);box-shadow:0 0 10px var(--c)}
+.card.deep{background:linear-gradient(160deg,#1a1330,var(--panel2))}
+.card b{display:block;font:600 12.5px var(--serif);letter-spacing:.06em;color:var(--c);margin-bottom:3px}
+.card div{font-size:12.5px;line-height:1.45}.card div.cur{color:var(--curse)}
+@media (max-width:920px){main{grid-template-columns:1fr}.side{position:static}}
+@media (max-width:560px){header{position:static;padding:10px 16px}.chip,.rules{white-space:normal}.steps{display:none}h2 .sub{margin-left:0;width:100%}.shellgrid{grid-template-columns:repeat(2,minmax(0,1fr))}.shellrow{grid-template-columns:minmax(0,1fr)}.shellrow>b{padding:0}
+.forge{grid-template-columns:1fr}.relic{height:140px}.slot{padding-left:12px}.slot::before{display:none}section{padding:14px}}
 </style></head><body>
-<header><h1>Relic Builder</h1>
-<span class="pill" id="builds">Builds: …</span><span class="rules" id="rules"></span><span class="pill" id="murk">Murk: …</span>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="gem" viewBox="0 0 100 120"><polygon points="50,4 92,38 78,104 50,116 22,104 8,38" fill="currentColor" opacity=".35"/>
+<polygon points="50,4 92,38 50,50 8,38" fill="currentColor"/><polygon points="8,38 50,50 22,104" fill="currentColor" opacity=".72"/>
+<polygon points="92,38 78,104 50,50" fill="currentColor" opacity=".5"/><polygon points="22,104 50,50 78,104 50,116" fill="currentColor" opacity=".85"/>
+<polygon points="50,4 70,21 50,30 30,21" fill="#fff" opacity=".35"/><polygon points="50,4 92,38 78,104 50,116 22,104 8,38" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="1.5"/></symbol>
+</defs></svg>
+<header><div class="brand"><svg viewBox="0 0 100 120"><use href="#gem"/></svg><h1>Relic Builder</h1></div>
+<ol class="steps" id="steps"><li class="done"><i>1</i>Vessel</li><li id="st2"><i>2</i>Effects</li><li id="st3"><i>3</i>Craft</li></ol>
+<span class="chip" id="builds">Builds: …</span><span class="rules" id="rules"></span><span class="chip" id="murk">Murk: …</span>
 <button id="buy">Buy a build</button><a href="/">← map</a></header>
-<main>
-<section id="off" hidden><b>The relic builder isn't enabled for this seed.</b> <small>Set <code>relic_mode: relic_builder</code> in your YAML.</small></section>
-<section><h2>1. Relic</h2><div id="shells"></div>
-<small>Standard relics go in a chalice's slots 1-3, Deep of Night relics in slots 4-6. Deep relics carry a curse on each cursed slot.</small></section>
-<section><h2>2. Effects (from your unlocked groups)</h2>
-<input id="search" placeholder="Search effects…" style="margin-bottom:10px">
+<main><div class="col">
+<section id="off" class="off" hidden><b>The relic builder isn't enabled for this seed.</b> <small>Set <code>relic_mode: relic_builder</code> in your YAML.</small></section>
+<section><h2><span class="n">1</span>Choose a relic<span class="sub">Standard → chalice slots 1-3 · Deep → slots 4-6</span></h2><div id="shells"></div>
+<small>Deep of Night relics carry a curse on each cursed slot (red pips).</small></section>
+<section><h2><span class="n">2</span>Bind effects<span class="sub" id="slotSub"></span></h2>
 <div class="slots" id="slots"></div><div class="msg" id="warn"></div>
-<small>⊘ = doesn't stack with itself: a second equipped relic with the same effect adds nothing.</small></section>
-<section><button class="primary" id="craft">Craft relic</button>
-<small style="margin-left:10px">Uses one Relic Build. The relic appears in your relic list (Roundtable, out of an expedition is safest).</small>
+<div class="legend"><span><span class="tag ns">⊘ no stack</span> a second equipped relic with the same effect adds nothing</span><span>Type any fragment, e.g. <code>fp rest</code></span></div></section>
+<section><h2><span class="n">3</span>Craft</h2>
+<div class="forge"><div class="relic" id="relicArt"><svg class="gem" viewBox="0 0 100 120"><use href="#gem"/></svg><span class="lbl" id="relicLbl"></span></div>
+<div class="pv" id="preview"></div></div>
+<div class="craftrow"><button class="primary" id="craft">Craft relic</button>
+<small>Uses one Relic Build. The relic appears in your relic list (at the Roundtable, outside an expedition, is safest).</small></div>
 <div class="msg" id="result"></div></section>
-<section><h2>Effect groups</h2><div class="groups" id="groups"></div>
-<small>Locked groups unlock when you receive their "Relic Effects: …" item.</small></section>
-<section><h2>Crafted</h2><div id="history"><small>Nothing yet.</small></div></section>
-</main>
+</div><aside class="col side">
+<section><h2>Effect groups<span class="sub" id="groupCount"></span></h2><div class="groups" id="groups"></div>
+<small id="groupHint">Locked groups unlock when you receive their "Relic Effects: …" item.</small></section>
+<section><h2>Crafted</h2><div class="hist" id="history"><small>Nothing yet.</small></div></section>
+</aside></main>
 <script>
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let S = null, shell = null, picks = [0, 0, 0], curses = [0, 0, 0];
 const socketColours = {Burning:'red', Drizzly:'blue', Luminous:'yellow', Tranquil:'green'};
+const clean = s => String(s).replace(/\s+/g, ' ').trim();
+const gemSvg = '<svg class="gem" viewBox="0 0 100 120" aria-hidden="true"><use href="#gem"/></svg>';
+const colourOf = name => { const base = name.replace(/^Deep /, '').replace(/ \(.*\)$/, ''); return socketColours[base] || 'acc'; };
 async function load(){
   S = await (await fetch('/relics/state.json', {cache:'no-store'})).json();
   document.getElementById('off').hidden = S.enabled;
-  document.getElementById('builds').textContent = `Builds: ${S.counts.available}`;
-  document.getElementById('rules').textContent = S.rules ? "Game's relic rules: ON" : 'Relic rules: off (build anything)';
+  document.getElementById('builds').innerHTML = `Builds <b>${esc(S.counts.available)}</b>`;
+  document.getElementById('rules').textContent = S.rules ? "Game's relic rules: ON" : S.super_free ? 'Super Free · full catalog' : 'Free · unlocked groups';
+  document.getElementById('groupHint').hidden = !!S.super_free;
   const lim = S.purchase_limit, bought = S.counts.bought, capped = lim !== null && bought >= lim;
   document.getElementById('murk').textContent = `Murk: ${S.murk ?? '?'}` + (S.cost && lim !== 0 ? ` · build costs ${S.cost}` : '')
     + (lim !== null && lim > 0 ? ` · bought ${bought}/${lim}` : '');
@@ -199,51 +313,209 @@ async function load(){
   buy.textContent = capped ? (lim === 0 ? 'Buying off' : 'Purchase limit reached') : 'Buy a build';
   if(!shell || !S.shells[shell]) shell = Object.keys(S.shells)[0];
   const row = deep => Object.entries(S.shells).filter(([,v]) => v.deep === deep).map(([k,v]) => {
-    const colour = socketColours[v.colour];
-    return `<button class="shell ${k===shell?'sel':''}" style="color:var(--${colour})" data-k="${esc(k)}">${esc(deep ? k.replace('Deep ','') : k)} · ${colour}</button>`;
+    const colour = socketColours[v.colour], n = v.slots.filter(s => s.curse).length;
+    const meta = deep ? '<span class="pip"></span>'.repeat(n) + ` ${n} curse${n === 1 ? '' : 's'}` : colour;
+    return `<button class="shell ${deep?'deep':''} ${k===shell?'sel':''}" style="--c:var(--${colour})" data-k="${esc(k)}" title="${esc(k)}">${gemSvg}<span><span class="nm">${esc(v.colour)}</span><span class="meta">${meta}</span></span></button>`;
   }).join('');
-  document.getElementById('shells').innerHTML = `<div class="shellrow"><b>Standard</b>${row(false)}</div><div class="shellrow"><b>Deep</b>${row(true)}</div>`;
-  document.querySelectorAll('.shell').forEach(b => b.onclick = () => { shell = b.dataset.k; curses = [0,0,0]; load(); });
+  document.getElementById('shells').innerHTML = `<div class="shellrow"><b>Standard</b><div class="shellgrid">${row(false)}</div></div><div class="shellrow deeprow"><b>Deep</b><div class="shellgrid">${row(true)}</div></div>`;
+  document.querySelectorAll('.shell').forEach(b => b.onclick = () => {
+    shell = b.dataset.k;
+    const slots = S.shells[shell].slots;
+    picks = picks.map((id,i) => !slots[i].pos || slots[i].pos.includes(id) ? id : 0);
+    curses = curses.map((id,i) => slots[i].curse?.includes(id) ? id : 0);
+    document.querySelectorAll('.shell').forEach(el => el.classList.toggle('sel', el === b));
+    renderSlots();
+  });
   document.getElementById('groups').innerHTML = S.all_groups.map(g => `<span class="g ${S.groups.includes(g)?'on':''}">${esc(g)}</span>`).join('');
-  document.getElementById('history').innerHTML = S.history.length ? S.history.slice().reverse().map(h =>
-    `<div><b>${esc(h.shell)}</b>: ${h.effects.map(esc).join(' · ')}</div>`).join('') : '<small>Nothing yet.</small>';
-  renderSlots();
+  document.getElementById('groupCount').textContent = `${S.groups.length}/${S.all_groups.length} unlocked`;
+  document.getElementById('history').innerHTML = S.history.length ? S.history.slice().reverse().map(h => {
+    const deep = /^Deep /.test(h.shell);
+    return `<div class="card ${deep?'deep':''}" style="--c:var(--${colourOf(h.shell)})"><b>${esc(h.shell)}</b>` + h.effects.map(e => {
+      const cur = String(e).startsWith('(curse) ');
+      return `<div class="${cur?'cur':''}">${esc(clean(cur ? e.slice(8) : e))}</div>`;
+    }).join('') + '</div>';
+  }).join('') : '<small>Nothing yet.</small>';
+  if(!document.activeElement.closest('.picker')) renderSlots();
+}
+function pickerFields(){
+  const slots = S.shells[shell].slots;
+  const effects = S.effects.map(([id,label,group,compat,mark]) => ({id,label:clean(label),group,compat,mark}));
+  const debuffs = S.curses.map(([id,label]) => ({id,label:clean(label),group:'Curse',compat:(S.curse_compat || {})[id] ?? -1}));
+  function field(items, ids, values, index){
+    const allowed = ids && new Set(ids);
+    return {pool:allowed ? items.filter(item => allowed.has(item.id)) : items, values, index};
+  }
+  return slots.map((slot,i) => field(effects, slot.pos, picks, i))
+    .concat(slots.map((slot,i) => field(debuffs, slot.curse || [], curses, i)));
+}
+function candidates(fields, editing){
+  const current = fields.map((f,i) => i === editing ? null : f.pool.find(e => e.id === f.values[f.index]));
+  if(!S.rules){
+    return fields[editing].pool.filter(e => S.super_free || editing >= 3 || !picks.some((id,i) => i !== editing && id === e.id));
+  }
+  const occupied = current.filter(Boolean);
+  const fits = (e, used) => used.every(other => e.id !== other.id && (e.compat < 0 || e.compat !== other.compat));
+  // A choice must leave a legal completion, even if only a few AP groups are unlocked.
+  const pending = fields.filter((f,i) => i !== editing && !current[i] && (i < 3 || S.shells[shell].slots[i-3].curse))
+    .map(f => f.pool.filter(e => fits(e, occupied))).sort((a,b) => a.length - b.length);
+  function canFinish(index, used){
+    if(index === pending.length) return true;
+    return pending[index].some(e => fits(e, used) && canFinish(index+1, used.concat(e)));
+  }
+  return fields[editing].pool.filter(e => fits(e, occupied) && canFinish(0, [e]));
+}
+// Display helpers: split "(tier N)" into a badge and drop a "[Hero] " prefix that repeats the group tag.
+function parts(e){
+  let name = e.label, tier = '';
+  const t = name.match(/\s*\(tier (\d+)\)$/i);
+  if(t){ tier = 'Tier ' + t[1]; name = name.slice(0, t.index); }
+  const h = name.match(/^\[([^\]]+)\]\s*/);
+  if(h && h[1] === e.group) name = name.slice(h[0].length);
+  return {name, tier};
+}
+function marked(text, words){
+  const lower = text.toLowerCase(), hit = new Array(text.length).fill(false);
+  for(const w of words){ if(!w) continue; let at = lower.indexOf(w); while(at >= 0){ hit.fill(true, at, at + w.length); at = lower.indexOf(w, at + 1); } }
+  let out = '', open = false;
+  for(let i = 0; i < text.length; i++){
+    if(hit[i] !== open){ out += hit[i] ? '<mark>' : '</mark>'; open = hit[i]; }
+    out += esc(text[i]);
+  }
+  return out + (open ? '</mark>' : '');
 }
 function renderSlots(){
-  const q = document.getElementById('search').value.toLowerCase();
-  const info = Object.fromEntries(S.effects.map(e => [e[0], e]));
-  const cname = Object.fromEntries(S.curses);
-  const slots = S.shells[shell].slots;
-  const opts = (i, sel) => {
-    const pool = slots[i].pos ? slots[i].pos.filter(id => info[id]) : S.effects.map(e => e[0]);
-    const byGroup = {};
-    for(const id of pool){ const [, label, group] = info[id]; if(q && !label.toLowerCase().includes(q) && !group.toLowerCase().includes(q) && +sel !== id) continue; (byGroup[group] ||= []).push([id,label]); }
-    return '<option value="0">— empty —</option>' + Object.keys(byGroup).sort().map(g =>
-      `<optgroup label="${esc(g)}">` + byGroup[g].map(([id,l]) => `<option value="${id}" ${+sel===id?'selected':''}>${esc(l)}${info[id][4] ? ' ⊘' : ''}</option>`).join('') + '</optgroup>').join('');
-  };
-  const copts = (i, sel) => '<option value="0">— no curse —</option>' + (slots[i].curse || []).map(id =>
-    `<option value="${id}" ${+sel===id?'selected':''}>${esc(cname[id] || id)}</option>`).join('');
-  document.getElementById('slots').innerHTML = [0,1,2].map(i => `<div class="slot"><small>Effect ${i+1}${slots[i].curse ? ' (cursed slot)' : ''}</small>
-    <select data-i="${i}" class="eff">${opts(i, picks[i])}</select>
-    ${slots[i].curse ? `<div class="curse"><small>Curse</small><select data-i="${i}" class="cur">${copts(i, curses[i])}</select></div>` : ''}</div>`).join('');
-  document.querySelectorAll('#slots select.eff').forEach(s => s.onchange = () => { picks[+s.dataset.i] = +s.value; check(); });
-  document.querySelectorAll('#slots select.cur').forEach(s => s.onchange = () => { curses[+s.dataset.i] = +s.value; check(); });
+  const fields = pickerFields();
+  const container = document.getElementById('slots');
+  const colour = socketColours[S.shells[shell].colour];
+  container.style.setProperty('--c', `var(--${colour})`);
+  container.replaceChildren();
+  function addPicker(parent, number, title){
+    const field = fields[number], box = document.createElement('div');
+    const key = 'relic-pick-' + number;
+    box.className = 'picker' + (number >= 3 ? ' cursed' : '');
+    box.innerHTML = '<label for="'+key+'">'+title+'</label><input id="'+key+'" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="'+key+'-list" autocomplete="off" spellcheck="false">'+
+      '<div class="matches" id="'+key+'-list" role="listbox" aria-label="'+title+'" hidden></div>';
+    parent.append(box);
+    const input = box.querySelector('input'), list = box.querySelector('.matches');
+    input.placeholder = number < 3 ? 'Search effects…' : 'Search curses…';
+    const chosen = () => field.pool.find(e => e.id === field.values[field.index])?.label || '';
+    input.value = chosen();
+    box.classList.toggle('has', !!input.value);
+    let choices = [], matches = [], active = -1;
+    function close(){
+      input.value = chosen();
+      box.classList.toggle('has', !!input.value);
+      list.hidden = true;
+      input.setAttribute('aria-expanded','false');
+      input.removeAttribute('aria-activedescendant');
+    }
+    function select(id){
+      field.values[field.index] = id;
+      close();
+      check();
+    }
+    function highlight(i){
+      if(i < 0 || i >= matches.length) return;
+      if(active >= 0) list.children[active].setAttribute('aria-selected','false');
+      active = i;
+      const option = list.children[i];
+      option.setAttribute('aria-selected','true');
+      input.setAttribute('aria-activedescendant',option.id);
+      option.scrollIntoView({block:'nearest'});
+    }
+    function show(query){
+      const words = query.trim().toLowerCase().split(/\s+/);
+      matches = choices.filter(e => {
+        const text = (e.label+' '+e.group).toLowerCase();
+        return words.every(word => text.includes(word));
+      });
+      if(!query && field.values[field.index]) matches.unshift({id:0,label:'Clear slot'});
+      list.replaceChildren();
+      active = -1;
+      input.removeAttribute('aria-activedescendant');
+      matches.forEach((e,i) => {
+        const option = document.createElement('div');
+        option.id = key+'-option-'+i;
+        option.setAttribute('role','option');
+        option.setAttribute('aria-selected','false');
+        if(!e.id) option.textContent = e.label;
+        else {
+          const p = parts(e);
+          option.innerHTML = '<span class="t">'+marked(p.name, words)+'</span>'+(p.tier ? '<span class="tag tier">'+p.tier+'</span>' : '')
+            +(e.mark ? '<span class="tag ns" title="Doesn\'t stack with itself">⊘</span>' : '')
+            +'<span class="tag'+(number >= 3 ? ' cur' : '')+'">'+marked(e.group, words)+'</span>';
+        }
+        option.onmousedown = ev => ev.preventDefault();
+        option.onclick = () => select(e.id);
+        list.append(option);
+      });
+      if(!matches.length){
+        const empty = document.createElement('small');
+        empty.textContent = 'No eligible matches';
+        list.append(empty);
+      }
+      input.setAttribute('aria-expanded','true');
+      list.hidden = false;
+    }
+    function open(){
+      choices = candidates(fields, number);
+      input.select();
+      show('');
+    }
+    input.onfocus = open;
+    input.onclick = () => { if(list.hidden) open(); };
+    input.oninput = () => { if(list.hidden) choices = candidates(fields, number); show(input.value); };
+    input.onblur = close;
+    input.onkeydown = ev => {
+      if(ev.key === 'Escape'){ close(); return; }
+      if(ev.key === 'ArrowDown' || ev.key === 'ArrowUp'){
+        ev.preventDefault();
+        if(list.hidden) open();
+        highlight(ev.key === 'ArrowDown' ? Math.min(active+1,matches.length-1) : active <= 0 ? matches.length-1 : active-1);
+      } else if(ev.key === 'Enter' && !list.hidden){
+        ev.preventDefault();
+        if(matches.length) select(matches[Math.max(active,0)].id);
+      }
+    };
+  }
+  S.shells[shell].slots.forEach((slot,i) => {
+    const panel = document.createElement('div');
+    panel.className = 'slot' + (picks[i] ? ' filled' : '');
+    panel.dataset.n = String(i+1);
+    container.append(panel);
+    addPicker(panel,i,'Effect '+(i+1));
+    if(slot.curse) addPicker(panel,i+3,(S.rules ? 'Required curse ' : 'Optional curse ')+(i+1));
+  });
+  const n = S.shells[shell].slots.filter(s => s.curse).length;
+  document.getElementById('slotSub').textContent = (S.rules ? 'Only effects this relic can roll' : S.super_free ? 'Full catalog · repeats allowed' : 'Any effect from your unlocked groups')
+    + (n ? ` · ${n} cursed slot${n === 1 ? '' : 's'}` : '');
   check();
 }
-function check(){
-  const sel = picks.filter(x => x); let warn = '';
-  if(new Set(sel).size !== sel.length) warn = 'Same effect twice.';
-  else if(S.rules){
-    const seen = {};
-    for(const id of sel){ const e = S.effects.find(x => x[0]===id); if(e && e[3] !== -1){ if(seen[e[3]]) warn = `"${e[1]}" can't be combined with "${seen[e[3]]}".`; seen[e[3]] = e[1]; } }
-    const slots = S.shells[shell].slots;
-    if(!warn && sel.length && sel.length < 3) warn = 'Relic rules: fill all three slots.';
-    if(!warn && slots.some((s, i) => s.curse && picks[i] && !curses[i])) warn = 'Relic rules: each cursed slot needs a curse.';
-  }
-  const w = document.getElementById('warn'); w.textContent = warn; w.className = 'msg' + (warn ? ' bad' : '');
-  document.getElementById('craft').disabled = !S.enabled || !sel.length || !!warn || S.counts.available <= 0;
+function preview(){
+  const v = S.shells[shell], colour = socketColours[v.colour];
+  const info = Object.fromEntries(S.effects.map(e => [e[0], e])), cname = Object.fromEntries(S.curses);
+  const art = document.getElementById('relicArt');
+  art.className = 'relic' + (v.deep ? ' deep' : '');
+  art.style.setProperty('--c', `var(--${colour})`);
+  document.getElementById('relicLbl').textContent = v.deep ? 'Depth of Night' : 'Standard';
+  let items = '';
+  v.slots.forEach((slot,i) => {
+    const e = info[picks[i]];
+    items += e ? `<li>${esc(clean(e[1]))}${e[4] ? ' <span class="tag ns">⊘</span>' : ''}</li>` : `<li class="empty">Empty effect slot</li>`;
+    if(slot.curse) items += curses[i] ? `<li class="cur">${esc(clean(cname[curses[i]] || curses[i]))}</li>` : `<li class="cur empty">${S.rules ? 'Curse required' : 'No curse'}</li>`;
+  });
+  document.getElementById('preview').innerHTML = `<h3 style="color:var(--${colour})">${esc(shell)}</h3><div class="kind">${v.deep ? 'Deep relic · chalice slots 4-6' : 'Standard relic · chalice slots 1-3'}</div><ol style="--c:var(--${colour})">${items}</ol>`;
 }
-document.getElementById('search').oninput = renderSlots;
+function check(){
+  const slots = S.shells[shell].slots;
+  const missing = S.rules && (picks.includes(0) || slots.some((s,i) => s.curse && !curses[i]));
+  document.getElementById('warn').textContent = missing && picks.some(Boolean) ? 'Fill each effect and required curse slot.' : '';
+  document.getElementById('craft').disabled = !S.enabled || !picks.some(Boolean) || missing || S.counts.available <= 0;
+  document.querySelectorAll('#slots .slot').forEach((el,i) => el.classList.toggle('filled', !!picks[i]));
+  document.getElementById('st2').classList.toggle('done', picks.some(Boolean) && !missing);
+  document.getElementById('st3').classList.toggle('done', !document.getElementById('craft').disabled);
+  preview();
+}
 document.getElementById('craft').onclick = async () => {
   const r = await (await fetch(`/relics/craft?shell=${encodeURIComponent(shell)}&e=${picks.join(',')}&c=${curses.join(',')}`, {cache:'no-store'})).json();
   const el = document.getElementById('result');
@@ -257,7 +529,7 @@ document.getElementById('buy').onclick = async () => {
   const el = document.getElementById('result'); el.className = 'msg ' + (r.ok ? 'ok' : 'bad');
   el.textContent = r.ok ? 'Bought a Relic Build.' : r.error; load();
 };
-load(); setInterval(() => { if(document.activeElement.tagName !== 'SELECT' && document.activeElement.id !== 'search') load(); }, 5000);
+load(); setInterval(() => { if(!document.activeElement.closest('.picker')) load(); }, 5000);
 </script></body></html>"""
 
 ARMORY_PAGE = r"""<!doctype html>
@@ -522,7 +794,7 @@ class _Handler(BaseHTTPRequestHandler):
             return
         port = self.server.server_address[1]
         legacy = self.path == "/hero-builder/equip"
-        supported = ("1", "2") if legacy else ("3",)
+        supported = ("1", "2") if legacy else ("3", "4")  # 4: overlay with template library; no templates here
         if (self.headers.get("Host") != f"127.0.0.1:{port}" or self.headers.get("Origin") is not None
                 or self.headers.get("X-NR-Hero-Builder") not in supported):
             self.hero_reply(403, "Open Hero Builder in the Nightreign overlay.")
@@ -562,7 +834,7 @@ class _Handler(BaseHTTPRequestHandler):
     def hero_state_reply(self, snapshot):
         # First-generation panels only understand the original keys. They still
         # display the location message and their POST goes through the same guard.
-        if self.headers.get("X-NR-Hero-Builder") not in ("2", "3"):
+        if self.headers.get("X-NR-Hero-Builder") not in ("2", "3", "4"):
             snapshot = "".join(line for line in snapshot.splitlines(keepends=True) if not line.startswith("access\t"))
         self.hero_reply(200, snapshot)
 
@@ -576,7 +848,7 @@ class _Handler(BaseHTTPRequestHandler):
             if api and version in ("1", "2") and (api.config["version"] >= 3 or api.config.get("rebuild_cost") == "token"):
                 self.hero_state_reply("disabled\tUpdate the overlay to edit this seed with Apply Build.\n")
             else:
-                self.hero_state_reply(api.snapshot(editor=version == "3") if api else
+                self.hero_state_reply(api.snapshot(editor=version in ("3", "4")) if api else
                                       "disabled\tHero Builder is off for this connection\n")
             return
         if url.path == "/state.json":

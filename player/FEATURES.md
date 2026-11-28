@@ -6,6 +6,8 @@ tools you download yourself; we can't bundle them (their licenses don't allow it
 
 ## Solo alpha test notes
 
+0.0.117 redesigns the relic builder page (per-slot fragment search, legal-completion filtering in rules mode, live preview), adds the EXPERIMENTAL `relic_mode: relic_builder_super_free` (not yet tested in game), and lets the companion accept the current in-game Hero Builder panel (header version 4), which had been read-only.
+
 0.0.116 adds a Deep of Night companion: a result history of your finished expeditions (map page and `/results`), a depth choice for the next runs (`/depth` or the map page), the Deep of Night menu row re-opened right after a save reload, and the next depth and score on that menu row. These passed a lab session on 2026-11-27 (the menu row text was checked offline only). `deep_of_night: only` with its goals and Nightlord checklist is new and EXPERIMENTAL: not yet tested in game.
 
 0.0.115 adds Pain: Level Unlocks, Enemies Felled milestones, offline Deep of Night with depth options, and lighter overlay rendering (no GPU wait on every frame). These passed isolated lab tests on 2026-11-27; they still need a full campaign on this build.

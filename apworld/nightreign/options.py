@@ -379,11 +379,16 @@ class RelicMode(Choice):
     "Relic Build" item (or a Murk purchase, see relic_build_murk_cost) lets you craft one 3-effect relic.
     relic_builder_rules: the same, but every relic must be one the game could roll: only the 290 effects the builder's
     relic shells can carry, all three slots filled, no two effects that exclude each other (Astra's rule catalog).
+    The picker filters each slot as you choose.
+    relic_builder_super_free (EXPERIMENTAL, not yet tested in game): all catalogued relic effects are available from
+    the start (no "Relic Effects" items), including story and Deep effects on ordinary relics. Duplicate effects and
+    optional curses are allowed. Builds still cost one Relic Build.
     Vanilla relic rewards stay as they are."""
     display_name = "Relic Mode"
     option_vanilla = 0
     option_relic_builder = 1
     option_relic_builder_rules = 2
+    option_relic_builder_super_free = 3
     default = 0
 
 

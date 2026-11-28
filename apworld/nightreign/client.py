@@ -1008,7 +1008,8 @@ class NightreignContext(CommonContext):
             self.armory_applied = None
             if self.slot_data.get("armory") and url:
                 logger.info(f"Nightreign: Armory at {url}armory (or type /armory): pick your starting loadouts.")
-            if self.slot_data.get("relic_mode") in ("relic_builder", "relic_builder_rules") and url:
+            if self.slot_data.get("relic_mode") in ("relic_builder", "relic_builder_rules",
+                                                    "relic_builder_super_free") and url:
                 logger.info(f"Nightreign: relic builder at {url}relics (or type /relics).")
             # Learn what each of our checks holds, so the map page can show "Master Ball (Bob)".
             missing = list(args.get("missing_locations", []))
