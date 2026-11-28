@@ -140,7 +140,8 @@ def apply_blocker(config, selected, received, *, data_profile="vanilla"):
         return movement
     base = config["base"]
     actor = selected.get("movement") or base
-    passive = selected.get("passive") if "passive" in config["parts"] else "native"
+    # An Empty slot keeps the movement actor's stock ability, so it never needs a passive pairing.
+    passive = (selected.get("passive") if "passive" in config["parts"] else None) or "native"
     resident = False
     if passive not in ("native", actor):
         if actor not in hero_resident.LAYERS or (passive is not None and passive not in hero_resident.LAYERS):
@@ -165,6 +166,8 @@ def stage_trial(seed, team, slot, config, received, selection, directory, stock,
         raise ValueError(blocker)
     actor = anchor or base
     action_parts = tuple(p for p in ACTION_PARTS if p in config["parts"])
+    if not any(selected.get(p) for p in action_parts):
+        action_parts = ()  # every action slot is Empty: the stock script already provides them
     # Empty body/growth means the seeded base, even when movement uses another native actor.
     appearance, stats = selected.get("appearance") or base, selected.get("stats") or base
     body_parts = tuple(p for p, donor in (("appearance", appearance), ("stats", stats)) if donor != actor)
@@ -174,8 +177,9 @@ def stage_trial(seed, team, slot, config, received, selection, directory, stock,
                          "appearance and stats and the selected starting equipment.")
     if _digest(stock) != STOCK_HASH:
         raise ValueError("The extracted player script does not match the supported stock hash.")
-    # A disabled category must keep its native dispatch; an enabled empty one is an intentional removal.
-    actions = {p: selected[p] if p in action_parts else "native" for p in ACTION_PARTS}
+    # A disabled category and an Empty slot both keep the actor's native dispatch. Skill and art use
+    # remain subject to the companion's ability holds; Empty no longer removes a stock action.
+    actions = {p: (selected[p] or "native") if p in action_parts else "native" for p in ACTION_PARTS}
     regulation = None
     passive = actions["passive"]
     resident = (actor in hero_resident.LAYERS and passive not in ("native", actor)
@@ -210,7 +214,7 @@ def prepare_trial(session, seed, team, slot, config, received, directory, *, dat
         if blocker := apply_blocker(config, selected, received, data_profile=data_profile):
             raise ValueError(blocker)
         base = config["base"]
-        if (not any(part in config["parts"] for part in ACTION_PARTS)
+        if (not any(selected.get(part) for part in ACTION_PARTS if part in config["parts"])
                 and all(selected.get(part) in (None, base) for part in ("stats", "appearance", "movement"))):
             return None  # ordinary launch handles this equipment-only build
     # A bundled apworld has no generator or vanilla data. The developer supplies
