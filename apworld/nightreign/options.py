@@ -750,6 +750,14 @@ class OrbApProgression(DefaultOnToggle):
     display_name = "Orb AP Cards Can Hold Progression"
 
 
+class ScarabCheck(Toggle):
+    """EXPERIMENTAL. One extra check: the first scarab talisman you pick up, once per seed. Scarabs keep
+    their normal talisman; picking it up also sends the check. Killing a scarab or letting it escape sends nothing.
+    Scarabs aren't on every route, so this check only holds filler. Once it's sent, scarab drops are back to normal.
+    Passed live in a lab on Nov 24 (one pickup, one receipt, no repeat on reconnect); multi-drop scarabs untested."""
+    display_name = "Scarab Talisman Check"
+
+
 class ShopHints(DefaultOnToggle):
     """When you look at the Archipelago Shop page at the Small Jar Bazaar, the AP items for sale there become hints
     (the players they're for see where their item is). Off: no hints from shops."""
@@ -1227,6 +1235,7 @@ class NightreignOptions(PerGameCommonOptions):
     replaced_church_stays_empty: ReplacedChurchStaysEmpty
     orb_ap_progression: OrbApProgression
     orb_ap_scale_merchant: OrbApScaleMerchant
+    scarab_check: ScarabCheck
     murk_cache_amount: MurkCacheAmount
     skip_tutorial: SkipTutorial
     death_link: DeathLink
@@ -1282,7 +1291,7 @@ OPTION_GROUPS = [
     OptionGroup("Map checks", [FieldBossChecks, NightBossChecks, NightBossesCountAsField, EvergaolBossChecks,
                                EventChecks, EventCheckList, LibraChecks, ChurchChecks, MerchantChecks,
                                MerchantApItems, MerchantApPrice, WanderingMerchantApItems, WanderingMerchantApPrice,
-                            BazaarApItems, BazaarApPrice, BazaarStockListings, ShopHints, OrbApItems, OrbApProgression, OrbApScaleMerchant,
+                            BazaarApItems, BazaarApPrice, BazaarStockListings, ShopHints, OrbApItems, OrbApProgression, OrbApScaleMerchant, ScarabCheck,
                             ChurchFlaskReward, ChurchCheckPercent, ChurchReplacedPercent, ReplacedChurchStaysEmpty]),
     OptionGroup("Milestones", [FieldBossCountChecks, NightBossCountChecks, EvergaolCountChecks, FlaskCountChecks,
                                RiseCountChecks, CondemnedCountChecks, EnemiesFelledChecks, EnemiesFelledStep]),

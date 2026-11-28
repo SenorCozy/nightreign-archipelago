@@ -15,6 +15,7 @@ from worlds.LauncherComponents import Component, Type, components, launch as lau
 from .game_data import (BASE_STARTERS, DEEP_OF_NIGHT_FLAG, EVENT_CHECKS, EVENT_ENCOUNTER_NAMES, FREE_EXPEDITION,
                         GREAT_HOLLOW, NIGHTFARERS, NIGHTLORDS, SHIFTING_EARTH)
 from . import herobuilder
+from . import scarabap
 from .hero_budget import TOKEN as HERO_REBUILD_TOKEN
 from .options import (OPTION_GROUPS, OPTION_PRESETS, DeepOfNight, DeepOfNightDepthModel, EverdarkUnlocks, Goal,
                       NightreignOptions, RelicMode)
@@ -403,6 +404,13 @@ for _k, _flag in enumerate(ORB_AP_FLAGS):
     _name = f"Dormant Power: Archipelago Card {_k + 1}"
     _loc(_name, _flag)
     ORB_AP_LOCS[_name] = _k
+# Scarab talisman check (scarab_check, live-passed prototype; scarabap.py): the client puts this pickup flag on the
+# scarab lot rows while the check is open, keeping the native talisman. 69970 = the last-but-one decade of the
+# verified-unused pool (pick_flags_data: no event / talk / param reference in 69970-69979, inside the live-verified
+# 68000-69999 block), past the Armory's 409 rows and the orb cards' 69800-69960; 69980 is the level gate. Once per seed.
+SCARAB_FLAG = 69970
+SCARAB_LOC = "Scarab: Talisman Pickup"
+_loc(SCARAB_LOC, SCARAB_FLAG)
 SHOP_AP_LOCS: Dict[str, tuple] = {}
 for _shop, (_block, _disp, _flags, _goods) in SHOP_AP_SLOTS.items():
     for _k, _flag in enumerate(_flags):
@@ -447,6 +455,7 @@ LOCATION_GROUPS: Dict[str, Set[str]] = {
     "Milestones": set(COUNT_LOCS),
     "Merchants": set(MERCHANT_LOCS) | set(SHOP_AP_LOCS),
     "Dormant Power Cards": set(ORB_AP_LOCS),
+    "Scarabs": {SCARAB_LOC},
     "Expedition Checks": set(EXP_POOL_LOCS),
     "Deep of Night Checklist": set(DON_CHECKLIST_LOCS),
 }
@@ -906,6 +915,9 @@ class NightreignWorld(World):
                 add(name, lambda s: True)
                 if not self.options.orb_ap_progression:
                     roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
+        if self.options.scarab_check:
+            add(SCARAB_LOC, lambda s: True)
+            roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED  # scarabs aren't guaranteed
         self.church_roles = {}
         if self.options.church_checks:
             sites = [n for n in CHURCH_LOCS if not (n.split(": ", 1)[1] in DLC_CHURCH_SITES and not self._dlc_map())]
@@ -1032,7 +1044,7 @@ class NightreignWorld(World):
                 | set(DON_CHECKLIST_LOCS)  # Deep of Night checklist: picked as a whole
                 | {n for n, (k, _n) in COUNT_LOCS.items() if k.startswith(("castle_", "don_"))}  # exact counts
                 | (set(self.church_roles) if self.options.church_check_percent.value < 100 else set())
-                | {"Defeat a Scale-Bearing Merchant"})  # user 2026-11-23: a deliberate kill, keep it
+                | {"Defeat a Scale-Bearing Merchant", SCARAB_LOC})  # deliberate, individually enabled checks
         include_rem = bool(self.options.budget_include_remembrances)
         outside = [loc for loc in region.locations if not include_rem and " Remembrance " in loc.name]
         cands = [loc for loc in region.locations if loc.name not in keep and loc not in outside]
@@ -1329,6 +1341,8 @@ class NightreignWorld(World):
             "shop_hints": bool(self.options.shop_hints),
             "orb_ap": {"flags": ORB_AP_FLAGS[:self.options.orb_ap_items.value],
                        "extra_lots": [6320001] if self.options.orb_ap_scale_merchant else []},
+            # scarab_check: absent when off, so an option-off seed's slot data is unchanged.
+            **({"scarab": {"flag": SCARAB_FLAG, "rows": sorted(scarabap.ROWS)}} if self.options.scarab_check else {}),
             "church_flask_reward": self.options.church_flask_reward.current_key,
             "church_roles": {str(LOCATION_TABLE[n]): r for n, r in self.church_roles.items()
                              if n in {l.name for l in self.multiworld.get_locations(self.player)}},

@@ -31,7 +31,7 @@ from NetUtils import ClientStatus
 
 from . import GAME, ITEM_TABLE, LOCATION_TABLE, everdark_item, expedition_item
 from . import armory, currency, exppool, layout, mappage, relics, orbap, seedpaths, setpieces, shopap, talkmenu, tier_data
-from . import deepnight, player_icons
+from . import deepnight, player_icons, scarabap
 from .hero_session import HOLD_MAP, HeroSession, edit_area
 from .shifted_data import EARTH_NAMES, PATTERN_EARTH, SHIFTED_POIS
 from .armory_data import KIT_FIELDS
@@ -2893,6 +2893,8 @@ class NightreignContext(CommonContext):
         sd = self.slot_data or {}
         custom = set((sd.get("orb_ap") or {}).get("flags") or [])
         custom |= {f for cfg in (sd.get("shop_ap") or {}).values() for f in cfg.get("flags", [])}
+        if scarabap.config(sd):
+            custom.add(scarabap.config(sd)["flag"])
         flag_loc = {f: loc for loc, f in self.location_flags.items()}
         todo = sorted(f for f in custom if flag_loc.get(f) not in self.checked_locations)
 
@@ -3272,6 +3274,56 @@ class NightreignContext(CommonContext):
         if offs is None:
             return words or None
         return {o: words[o] for o in offs} if all(o in words for o in offs) else None
+
+    async def sync_scarab(self) -> None:
+        """scarab_check (prototype, see scarabap.py): while the seed's scarab check is open, the scarab lot rows carry
+        its pickup flag (native talisman kept); once it's sent (or the flag is on), the flag word goes back to 0.
+        Option off / older slot data: the rows are never read or written."""
+        cfg = scarabap.config(self.slot_data)
+        st = self.__dict__.setdefault("scarab_state", {})
+        if cfg is None and not st.get("tagged"):
+            return
+        session = await self.shop_session_check()
+        if session is None:
+            return
+        if st.get("session") != session:  # new game process: the rows are vanilla again
+            tagged_flag = st.get("flag")
+            st.clear()
+            st["session"] = session
+            if tagged_flag is not None and cfg is None:
+                return  # we tagged in a game that has since closed: nothing left to restore
+        flag = cfg["flag"] if cfg else st.get("flag")
+        want = False
+        if cfg:
+            loc = next((l for l, f in self.location_flags.items() if f == flag), None)
+            if loc is not None and loc not in set(self.checked_locations) | self.pending_locs():
+                r = await self.dll(f"/flags?ids={flag}")
+                if r not in (f"{flag}=0", f"{flag}=1"):
+                    return  # save not loaded / unreadable: retry next sync
+                want = r == f"{flag}=0"
+        goal = "tag" if want else "restore"
+        if st.get("state") == goal:
+            return  # this game process already has the rows that way (nothing else writes them)
+        words = {}
+        for row in scarabap.ROWS:
+            w = await self._param_words("ItemLotParam_enemy", row, scarabap.WORDS)
+            if w is None:
+                return  # params not loaded yet (or an old in-game client)
+            words[row] = w
+        writes, why = scarabap.plan(words, flag, want)
+        if writes is None:
+            if st.get("refused") != why:
+                st["refused"] = why
+                logger.warning(f"Nightreign: scarab check: {why}; scarab drops are left alone.")
+            return
+        if writes and not await self.param_writes("ItemLotParam_enemy", writes):
+            return
+        st.update(state=goal, flag=flag, tagged=want)
+        st.pop("refused", None)
+        if writes and want:
+            logger.info("Nightreign: the first scarab talisman you pick up is also a check.")
+        elif writes:
+            logger.info("Nightreign: scarab check done; scarab drops are back to normal.")
 
     async def sync_orbs(self) -> None:
         """orb_ap_items: an AP card on card 2 of field-boss dormant power orbs (see orbap.py)."""
@@ -3734,6 +3786,7 @@ class NightreignContext(CommonContext):
         await self.sync_shop()
         await self.sync_talkmenu()
         await self.sync_orbs()
+        await self.sync_scarab()
 
         save_name = context_save(self)
         await self.sync_currency(save_name, info.get("credit_session") if process_scope else None)
