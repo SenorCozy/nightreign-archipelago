@@ -3,8 +3,8 @@ thread, so state changes are guarded by a lock and persisted in the per-seed sta
 
 - Unlocked effect groups = received "Relic Effects: <group>" items.
 - Builds available = received "Relic Build" items + builds bought with Murk - builds used.
-- Crafting calls the in-game client's /give_relic with one of the 3-slot shells and up to 3 unlocked effects
-  (no two sharing a compatibility id, the game's own rule). Buying calls /murk?spend=N.
+- Rules mode uses the shell's weighted tables and compatibility groups. Free mode uses unlocked effects
+  across shells. Super Free makes the full catalog available. Buying calls /murk?spend=N.
 """
 from __future__ import annotations
 
@@ -76,13 +76,18 @@ class RelicBuilder:
 
     # ------------------------------------------------------------------ state
     def enabled(self) -> bool:
-        return (self.slot_data() or {}).get("relic_mode") in ("relic_builder", "relic_builder_rules")
+        return (self.slot_data() or {}).get("relic_mode") in ("relic_builder", "relic_builder_rules", "relic_builder_super_free")
+
+    def super_free(self) -> bool:
+        return (self.slot_data() or {}).get("relic_mode") == "relic_builder_super_free"
 
     def rules(self) -> bool:
         """relic_mode: relic_builder_rules: only relics the game itself could roll."""
         return (self.slot_data() or {}).get("relic_mode") == "relic_builder_rules"
 
     def unlocked_groups(self) -> List[str]:
+        if self.super_free():
+            return list(RELIC_GROUPS)
         names = set(self.received_names())
         return [g for g in RELIC_GROUPS if GROUP_PREFIX + g in names]
 
@@ -116,6 +121,8 @@ class RelicBuilder:
             for pt, ct in slots:
                 pos = sorted(r[0] for r in TABLES[pt] if r[w] > 0 and r[0] in allowed) if rules else None
                 curse = (sorted(r[0] for r in TABLES[ct] if r[w] > 0) if rules else sorted(CURSES)) if ct else None
+                if self.super_free():
+                    curse = sorted(CURSES)
                 info.append({"pos": pos, "curse": curse})
             shells[name] = {"deep": deep, "colour": COLOURS[colour], "slots": info}
         return {
@@ -131,6 +138,8 @@ class RelicBuilder:
             "effects": [[eid, label, group, compat, int(eid in NO_SELF_STACK)]
                         for eid, (label, group, compat) in RELIC_EFFECTS.items() if group in groups],
             "curses": [[eid, name] for eid, name in sorted(CURSES.items())],
+            "curse_compat": {eid: EFFECT_KEYS[eid][1] for eid in CURSES},
+            "super_free": self.super_free(),
             "rules": rules,
             "history": st.get("relic_history", [])[-10:],
         }
@@ -151,7 +160,7 @@ class RelicBuilder:
         ids = [e for e, _c in pairs if e]
         if not ids:
             return "Pick at least one effect."
-        if len(set(ids)) != len(ids):
+        if not self.super_free() and len(set(ids)) != len(ids):
             return "The same effect twice."
         groups = set(self.unlocked_groups())
         for e in ids:

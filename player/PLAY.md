@@ -82,6 +82,11 @@ Each expedition can own a set of checks ("Sentient Pest Expedition: Check 03").
   (`relic_build_murk_cost`).
 - The new relic appears in your relic list. Effects that can't share a relic are refused, as in the game.
 - Craft in the Roundtable (outside an expedition) to be safe.
+- 0.0.117 redesigns the page: choose a relic, then search each slot's effects by any word fragments ("fp rest"),
+  with a live preview before Craft. In `relic_builder_rules` each slot only offers effects that still leave a legal
+  relic, including curses.
+- `relic_mode: relic_builder_super_free` (0.0.117, EXPERIMENTAL, not yet tested in game): every effect is open from
+  the start, duplicates and optional curses are allowed; each craft still uses one Relic Build.
 
 ## Armory (option `armory`, experimental)
 Other players can send you **Armory unlocks**: weapons (the Blasphemous Blade, a bow...), talismans, and items
