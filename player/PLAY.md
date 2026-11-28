@@ -144,7 +144,8 @@ vanilla.
 `NightreignAP-PopTracker-<version>.zip` is a pack for PopTracker (0.25+). Put the zip in PopTracker's `packs`
 folder, open "Elden Ring Nightreign AP", and connect with the AP button (server and slot). It shows your
 expeditions, Nightfarers, Shifting Earth and other unlocks, plus a board with the checks left per Nightlord,
-Remembrance, and check type. Only the checks your seed has are counted.
+Remembrance, and check type. Only the checks your seed has are counted. The 0.0.119 pack covers every check type,
+including Deep of Night, level, Enemies Felled, scarab and Shifting Earth objective checks (Other Checks pin).
 
 ## In-game overlay
 A small window in the top-left of the game shows the connection status, your check progress, and recent items
