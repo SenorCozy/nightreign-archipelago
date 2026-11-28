@@ -277,7 +277,7 @@ button.primary:hover:not(:disabled){box-shadow:0 0 0 1px rgba(0,0,0,.4) inset,0 
 <main><div class="col">
 <section id="off" class="off" hidden><b>The relic builder isn't enabled for this seed.</b> <small>Set <code>relic_mode: relic_builder</code> in your YAML.</small></section>
 <section><h2><span class="n">1</span>Choose a relic<span class="sub">Standard → chalice slots 1-3 · Deep → slots 4-6</span></h2><div id="shells"></div>
-<small>Deep of Night relics carry a curse on each cursed slot (red pips).</small></section>
+<small>Deep of Night: effects marked <span class="tag cur">☠ curse</span> carry a curse. The relic's size and curse count follow your effects.</small></section>
 <section><h2><span class="n">2</span>Bind effects<span class="sub" id="slotSub"></span></h2>
 <div class="slots" id="slots"></div><div class="msg" id="warn"></div>
 <div class="legend"><span><span class="tag ns">⊘ no stack</span> a second equipped relic with the same effect adds nothing</span><span>Type any fragment, e.g. <code>fp rest</code></span></div></section>
@@ -298,6 +298,13 @@ let S = null, shell = null, picks = [0, 0, 0], curses = [0, 0, 0];
 const socketColours = {Burning:'red', Drizzly:'blue', Luminous:'yellow', Tranquil:'green'};
 const clean = s => String(s).replace(/\s+/g, ' ').trim();
 const gemSvg = '<svg class="gem" viewBox="0 0 100 120" aria-hidden="true"><use href="#gem"/></svg>';
+const isBearing = id => !!id && (S.curse_bearing || []).includes(id);
+// The curse picker of slot i: next to a curse-bearing effect on a Deep relic (any slot in Super Free).
+function curseShown(i){
+  const v = S.shells[shell], slot = v.slots[i];
+  if(!slot || !slot.curse) return false;
+  return S.super_free ? true : v.deep && isBearing(picks[i]);
+}
 const colourOf = name => { const base = name.replace(/^Deep /, '').replace(/ \(.*\)$/, ''); return socketColours[base] || 'acc'; };
 async function load(){
   S = await (await fetch('/relics/state.json', {cache:'no-store'})).json();
@@ -313,8 +320,8 @@ async function load(){
   buy.textContent = capped ? (lim === 0 ? 'Buying off' : 'Purchase limit reached') : 'Buy a build';
   if(!shell || !S.shells[shell]) shell = Object.keys(S.shells)[0];
   const row = deep => Object.entries(S.shells).filter(([,v]) => v.deep === deep).map(([k,v]) => {
-    const colour = socketColours[v.colour], n = v.slots.filter(s => s.curse).length;
-    const meta = deep ? '<span class="pip"></span>'.repeat(n) + ` ${n} curse${n === 1 ? '' : 's'}` : colour;
+    const colour = socketColours[v.colour];
+    const meta = deep ? '<span class="pip"></span> curse per ☠ effect' : colour;
     return `<button class="shell ${deep?'deep':''} ${k===shell?'sel':''}" style="--c:var(--${colour})" data-k="${esc(k)}" title="${esc(k)}">${gemSvg}<span><span class="nm">${esc(v.colour)}</span><span class="meta">${meta}</span></span></button>`;
   }).join('');
   document.getElementById('shells').innerHTML = `<div class="shellrow"><b>Standard</b><div class="shellgrid">${row(false)}</div></div><div class="shellrow deeprow"><b>Deep</b><div class="shellgrid">${row(true)}</div></div>`;
@@ -322,7 +329,7 @@ async function load(){
     shell = b.dataset.k;
     const slots = S.shells[shell].slots;
     picks = picks.map((id,i) => !slots[i].pos || slots[i].pos.includes(id) ? id : 0);
-    curses = curses.map((id,i) => slots[i].curse?.includes(id) ? id : 0);
+    curses = curses.map((id,i) => slots[i].curse?.includes(id) && curseShown(i) ? id : 0);
     document.querySelectorAll('.shell').forEach(el => el.classList.toggle('sel', el === b));
     renderSlots();
   });
@@ -346,17 +353,19 @@ function pickerFields(){
     return {pool:allowed ? items.filter(item => allowed.has(item.id)) : items, values, index};
   }
   return slots.map((slot,i) => field(effects, slot.pos, picks, i))
-    .concat(slots.map((slot,i) => field(debuffs, slot.curse || [], curses, i)));
+    .concat(slots.map((slot,i) => field(debuffs, curseShown(i) ? slot.curse : [], curses, i)));
 }
 function candidates(fields, editing){
   const current = fields.map((f,i) => i === editing ? null : f.pool.find(e => e.id === f.values[f.index]));
   if(!S.rules){
-    return fields[editing].pool.filter(e => S.super_free || editing >= 3 || !picks.some((id,i) => i !== editing && id === e.id));
+    const same = editing < 3 ? picks : curses, at = editing % 3;
+    return fields[editing].pool.filter(e => S.super_free || !same.some((id,i) => i !== at && id === e.id));
   }
   const occupied = current.filter(Boolean);
   const fits = (e, used) => used.every(other => e.id !== other.id && (e.compat < 0 || e.compat !== other.compat));
   // A choice must leave a legal completion, even if only a few AP groups are unlocked.
-  const pending = fields.filter((f,i) => i !== editing && !current[i] && (i < 3 || S.shells[shell].slots[i-3].curse))
+  // Standard relics fill all three slots; a Deep relic may have 1-3 effects, and each ☠ effect needs its curse.
+  const pending = fields.filter((f,i) => i !== editing && !current[i] && (i < 3 ? !S.shells[shell].deep : curseShown(i-3)))
     .map(f => f.pool.filter(e => fits(e, occupied))).sort((a,b) => a.length - b.length);
   function canFinish(index, used){
     if(index === pending.length) return true;
@@ -410,9 +419,11 @@ function renderSlots(){
       input.removeAttribute('aria-activedescendant');
     }
     function select(id){
+      const before = number < 3 && curseShown(number);
       field.values[field.index] = id;
+      if(number < 3 && !curseShown(number)) curses[number] = 0;
       close();
-      check();
+      if(number < 3 && before !== curseShown(number)) renderSlots(); else check();
     }
     function highlight(i){
       if(i < 0 || i >= matches.length) return;
@@ -443,6 +454,7 @@ function renderSlots(){
           const p = parts(e);
           option.innerHTML = '<span class="t">'+marked(p.name, words)+'</span>'+(p.tier ? '<span class="tag tier">'+p.tier+'</span>' : '')
             +(e.mark ? '<span class="tag ns" title="Doesn\'t stack with itself">⊘</span>' : '')
+            +(number < 3 && S.shells[shell].deep && isBearing(e.id) ? '<span class="tag cur" title="Picking it adds a curse">☠ curse</span>' : '')
             +'<span class="tag'+(number >= 3 ? ' cur' : '')+'">'+marked(e.group, words)+'</span>';
         }
         option.onmousedown = ev => ev.preventDefault();
@@ -484,11 +496,11 @@ function renderSlots(){
     panel.dataset.n = String(i+1);
     container.append(panel);
     addPicker(panel,i,'Effect '+(i+1));
-    if(slot.curse) addPicker(panel,i+3,(S.rules ? 'Required curse ' : 'Optional curse ')+(i+1));
+    if(curseShown(i)) addPicker(panel,i+3,(S.rules ? 'Curse (required) ' : 'Curse (optional) ')+(i+1));
   });
-  const n = S.shells[shell].slots.filter(s => s.curse).length;
-  document.getElementById('slotSub').textContent = (S.rules ? 'Only effects this relic can roll' : S.super_free ? 'Full catalog · repeats allowed' : 'Any effect from your unlocked groups')
-    + (n ? ` · ${n} cursed slot${n === 1 ? '' : 's'}` : '');
+  const n = S.shells[shell].slots.filter((s,i) => curseShown(i) && !S.super_free).length;
+  document.getElementById('slotSub').textContent = (S.rules ? (S.shells[shell].deep ? 'Only effects a Deep relic can roll · 1-3 effects' : 'Only effects this relic can roll') : S.super_free ? 'Full catalog · repeats allowed' : 'Any effect from your unlocked groups')
+    + (n ? ` · ${n} curse${n === 1 ? '' : 's'}` : '');
   check();
 }
 function preview(){
@@ -502,13 +514,16 @@ function preview(){
   v.slots.forEach((slot,i) => {
     const e = info[picks[i]];
     items += e ? `<li>${esc(clean(e[1]))}${e[4] ? ' <span class="tag ns">⊘</span>' : ''}</li>` : `<li class="empty">Empty effect slot</li>`;
-    if(slot.curse) items += curses[i] ? `<li class="cur">${esc(clean(cname[curses[i]] || curses[i]))}</li>` : `<li class="cur empty">${S.rules ? 'Curse required' : 'No curse'}</li>`;
+    if(curseShown(i)) items += curses[i] ? `<li class="cur">${esc(clean(cname[curses[i]] || curses[i]))}</li>` : `<li class="cur empty">${S.rules ? 'Curse required' : 'No curse'}</li>`;
   });
-  document.getElementById('preview').innerHTML = `<h3 style="color:var(--${colour})">${esc(shell)}</h3><div class="kind">${v.deep ? 'Deep relic · chalice slots 4-6' : 'Standard relic · chalice slots 1-3'}</div><ol style="--c:var(--${colour})">${items}</ol>`;
+  const count = picks.filter(Boolean).length, k = curses.filter((c,i) => c && picks[i]).length;
+  const size = v.deep ? (['', 'Delicate ', 'Polished ', 'Grand '][count] || '') : 'Grand ';
+  const pips = v.deep && k ? ' · ' + '<span class="pip"></span>'.repeat(k) + ` ${k} curse${k === 1 ? '' : 's'}` : '';
+  document.getElementById('preview').innerHTML = `<h3 style="color:var(--${colour})">${esc(shell)}</h3><div class="kind">${size}${v.deep ? 'Deep relic · chalice slots 4-6' : 'Standard relic · chalice slots 1-3'}${pips}</div><ol style="--c:var(--${colour})">${items}</ol>`;
 }
 function check(){
   const slots = S.shells[shell].slots;
-  const missing = S.rules && (picks.includes(0) || slots.some((s,i) => s.curse && !curses[i]));
+  const missing = S.rules && ((!S.shells[shell].deep && picks.includes(0)) || slots.some((s,i) => curseShown(i) && !curses[i]));
   document.getElementById('warn').textContent = missing && picks.some(Boolean) ? 'Fill each effect and required curse slot.' : '';
   document.getElementById('craft').disabled = !S.enabled || !picks.some(Boolean) || missing || S.counts.available <= 0;
   document.querySelectorAll('#slots .slot').forEach((el,i) => el.classList.toggle('filled', !!picks[i]));

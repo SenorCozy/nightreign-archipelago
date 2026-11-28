@@ -23,6 +23,7 @@ from .remembrance_dlc_data import REMEMBRANCE_DLC
 from .remembrance_gates import NATIVE_HERO_FLAGS, gate_for
 from .field_boss_data import EVERGAOL_BOSSES, FIELD_BOSSES, NIGHT_BOSSES
 from .relic_data import RELIC_GROUPS
+from .relics import rules_groups
 from .armory import ENTRIES as ARMORY_ENTRIES, SLOT_ITEM as ARMORY_SLOT, item_id as armory_item_id,     kind_entries as armory_kind_entries, weapon_entries as armory_weapon_entries
 from .weapon_data import STARTING_KITS, WEAPON_POOL, WEAPON_TYPES
 from .map_data import CHURCH_SITES, DLC_CHURCH_SITES, DLC_TILES, FLAG_TILE, PATTERNS, SLOTS
@@ -1112,6 +1113,11 @@ class NightreignWorld(World):
         if self.options.relic_mode in (RelicMode.option_relic_builder, RelicMode.option_relic_builder_rules):
             playable = {f.name for f in self._farers()}
             groups = [g for g in RELIC_GROUPS if g not in ("Scholar", "Undertaker") or g in playable]
+            if self.options.relic_mode == RelicMode.option_relic_builder_rules:
+                # Rules mode: a group the game's relic tables never roll would unlock nothing (Advanced, Starting
+                # Armaments (Spell); Scholar/Undertaker without the DLC). Leave it out; the pool fills with filler.
+                rollable = rules_groups(bool(self.options.forsaken_hollows))
+                groups = [g for g in groups if g in rollable]
             start = self.random.sample(groups, min(self.options.relic_starting_groups.value, len(groups)))
             for g in groups:
                 item = self.create_item(RELIC_GROUP_ITEMS[g])

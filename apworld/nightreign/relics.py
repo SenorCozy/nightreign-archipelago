@@ -5,6 +5,10 @@ thread, so state changes are guarded by a lock and persisted in the per-seed sta
 - Builds available = received "Relic Build" items + builds bought with Murk - builds used.
 - Rules mode uses the shell's weighted tables and compatibility groups. Free mode uses unlocked effects
   across shells. Super Free makes the full catalog available. Buying calls /murk?spend=N.
+- Deep of Night curses belong to effects: the 49 CURSE_BEARING effects (table 2000000) carry one, nothing else does.
+  The page offers one Deep relic per colour; the craft picks the game's Deep shell from the colour, the number of
+  effects, the number of curses and the DLC (DEEP_SHELLS). Rules: a bearing effect needs a curse. Free: optional.
+  Super Free: any curse anywhere.
 """
 from __future__ import annotations
 
@@ -15,18 +19,49 @@ from typing import Callable, Dict, List, Optional
 from itertools import permutations
 
 from .relic_data import RELIC_EFFECTS, RELIC_GROUPS
-from .relic_builder_data import CURSES, EFFECT_KEYS, NO_SELF_STACK, SHELLS, TABLES
+from .relic_builder_data import (CURSE_BEARING, CURSE_TABLE, CURSES, DEEP_SHELLS, DEEP_SLOTS, EFFECT_KEYS,
+                                 NO_SELF_STACK, SHELLS, TABLES)
 
 COLOURS = ["Burning", "Drizzly", "Luminous", "Tranquil"]
 RELIC_SHELLS = {name: v[0] for name, v in SHELLS.items()}  # name -> shell id (older code / tests)
+# The page's 8 relics: the 4 standard Grand shells and one Deep relic per colour (its shell is resolved at craft time).
+PAGE_SHELLS = COLOURS + ["Deep " + c for c in COLOURS]
+# Older pages sent "Deep Burning (2 curses)": accepted, the count is ignored (the effects decide).
+SHELL_ALIASES = {name: ("Deep " + COLOURS[v[1]] if v[2] else name) for name, v in SHELLS.items()}
+SHELL_ALIASES.update({name: name for name in PAGE_SHELLS})
 
 
-def rules_error(shell: str, pairs: List[tuple], dlc: bool) -> Optional[str]:
+def deep_pool(dlc: bool) -> List[int]:
+    """Every positive a Deep relic can roll: the curse-bearing table plus the ordinary one (2200000 with the DLC)."""
+    w = 2 if dlc else 1
+    return sorted({r[0] for t in (2000000, 2200000 if dlc else 2100000) for r in TABLES[t] if r[w] > 0})
+
+
+def rules_groups(dlc: bool) -> List[str]:
+    """Effect groups with at least one effect the rules-mode builder can roll (standard Grand + Deep tables)."""
+    w = 2 if dlc else 1
+    pool = {r[0] for name in COLOURS for pt, _ct in SHELLS[name][3] for r in TABLES[pt] if r[w] > 0}
+    pool.update(deep_pool(dlc))
+    return [g for g in RELIC_GROUPS if any(e in pool for e, (_l, eg, _c) in RELIC_EFFECTS.items() if eg == g)]
+
+
+def resolve_deep_shell(colour: int, n: int, k: int, dlc: bool) -> int:
+    """The game's Deep scene shell for n effects (1-3) of which k carry a curse."""
+    return DEEP_SHELLS[(colour, max(1, min(3, n)), max(0, min(k, max(1, min(3, n)))), bool(dlc))]
+
+
+def rules_error(shell, pairs: List[tuple], dlc: bool) -> Optional[str]:
     """relic_mode relic_builder_rules: could the game roll this relic? Port of Astra's reference validator
     (tools/relic_loadout_rules.py relic_error): pairs = 3 (positive, curse) tuples in roll order (None = empty);
     every slot the game would fill is filled, each positive comes from a slot table with positive weight, Deep cursed
-    slots carry a curse from their curse table, no two effects share a compatibility group."""
-    sid, _colour, deep, slots = SHELLS[shell]
+    slots carry a curse from their curse table, no two effects share a compatibility group.
+    shell = a SHELLS name or a DEEP_SLOTS shell id."""
+    if isinstance(shell, int):
+        deep, slots = True, DEEP_SLOTS[shell]
+    else:
+        _sid, _colour, deep, slots = SHELLS[shell]
+    if any(e is not None and e not in EFFECT_KEYS for e, _c in pairs):
+        return "an effect no relic table can roll"
     keys = [(2147483647, -1) if e is None else (EFFECT_KEYS[e][0], e) for e, _c in pairs]
     if keys != sorted(keys):
         return "roll order"
@@ -116,15 +151,22 @@ class RelicBuilder:
         rules = self.rules()
         allowed = {e for e, (_l, g, _c) in RELIC_EFFECTS.items() if g in groups}
         shells = {}
-        for name, (sid, colour, deep, slots) in SHELLS.items():
+        curse_list = sorted(r[0] for r in TABLES[CURSE_TABLE] if r[w] > 0)
+        dpool = [e for e in deep_pool(dlc) if e in allowed]
+        for name in PAGE_SHELLS:
+            deep = name.startswith("Deep ")
             info = []
-            for pt, ct in slots:
-                pos = sorted(r[0] for r in TABLES[pt] if r[w] > 0 and r[0] in allowed) if rules else None
-                curse = (sorted(r[0] for r in TABLES[ct] if r[w] > 0) if rules else sorted(CURSES)) if ct else None
-                if self.super_free():
-                    curse = sorted(CURSES)
+            for i in range(3):
+                if deep:
+                    pos = dpool if rules else None
+                    # the page shows this curse picker only next to a CURSE_BEARING effect (any effect in Super Free)
+                    curse = sorted(CURSES) if self.super_free() else curse_list
+                else:
+                    pt = SHELLS[name][3][i][0]
+                    pos = sorted(r[0] for r in TABLES[pt] if r[w] > 0 and r[0] in allowed) if rules else None
+                    curse = sorted(CURSES) if self.super_free() else None
                 info.append({"pos": pos, "curse": curse})
-            shells[name] = {"deep": deep, "colour": COLOURS[colour], "slots": info}
+            shells[name] = {"deep": deep, "colour": COLOURS[PAGE_SHELLS.index(name) % 4], "slots": info}
         return {
             "enabled": self.enabled(),
             "counts": self.counts(st),
@@ -141,6 +183,8 @@ class RelicBuilder:
             "curse_compat": {eid: EFFECT_KEYS[eid][1] for eid in CURSES},
             "super_free": self.super_free(),
             "rules": rules,
+            "curse_bearing": sorted(CURSE_BEARING),
+            "deep_pool": dpool,
             "history": st.get("relic_history", [])[-10:],
         }
 
@@ -154,8 +198,9 @@ class RelicBuilder:
     def validate(self, shell: str, effect_ids: List[int], curse_ids: Optional[List[int]] = None) -> Optional[str]:
         if not self.enabled():
             return "The relic builder isn't enabled for this seed (relic_mode)."
-        if shell not in SHELLS:
+        if shell not in SHELL_ALIASES:
             return f"Unknown relic '{shell}'."
+        shell = SHELL_ALIASES[shell]
         pairs = self.pairs(effect_ids, curse_ids)
         ids = [e for e, _c in pairs if e]
         if not ids:
@@ -172,18 +217,50 @@ class RelicBuilder:
         for _e, c in pairs:
             if c is not None and c not in CURSES:
                 return f"Unknown curse {c}."
+        if self.super_free():
+            return None  # Super Free: anything anywhere, curses included
+        deep = shell.startswith("Deep ")
+        cs = [c for _e, c in pairs if c is not None]
+        for e, c in pairs:
+            if c is None:
+                continue
+            if e is None:
+                return "A curse needs an effect in its slot."
+            if not deep:
+                return "Standard relics carry no curses."
+            if e not in CURSE_BEARING:
+                return f"'{RELIC_EFFECTS[e][0]}' doesn't carry a curse in the game: remove its curse."
+        if len(set(cs)) != len(cs):
+            return "Two curses on one relic must differ."
         if not self.rules():
-            return None  # no rules: any relic you like from your unlocked effects
-        deep = SHELLS[shell][2]
-        if not deep and any(c for _e, c in pairs):
-            return "Standard relics carry no curses."
-        err = rules_error(shell, pairs, bool((self.slot_data() or {}).get("forsaken_hollows", True)))
+            return None  # Free: any unlocked effect; curses optional on the effects that carry one
+        dlc = bool((self.slot_data() or {}).get("forsaken_hollows", True))
+        pool = set(deep_pool(dlc)) if deep else {r[0] for pt, _ct in SHELLS[shell][3]
+                                                  for r in TABLES[pt] if r[2 if dlc else 1] > 0}
+        for e in ids:
+            if e not in pool:
+                return (f"'{RELIC_EFFECTS[e][0]}' can't roll on a {'Deep' if deep else 'standard'} relic "
+                        "(relic rules are on).")
+        for e, c in pairs:
+            if deep and e in CURSE_BEARING and c is None:
+                return f"'{RELIC_EFFECTS[e][0]}' carries a curse in the game: choose one."
+        target = self.shell_id(shell, pairs) if deep else shell
+        err = rules_error(target, pairs, dlc)
         if err:
-            n_cursed = sum(1 for _p, ct in SHELLS[shell][3] if ct)
-            return ("Not a relic the game could roll (relic rules are on): fill every slot from its own effect list"
-                    + (f", give the {n_cursed} cursed slot(s) a curse" if n_cursed else "")
-                    + ", and don't combine effects that exclude each other. (" + err + ")")
+            return ("Not a relic the game could roll (relic rules are on): fill every slot from its own effect list, "
+                    "give each curse-bearing effect a curse, and don't combine effects that exclude each other. ("
+                    + err + ")")
         return None
+
+    def shell_id(self, shell: str, pairs: List[tuple]) -> int:
+        """Game shell for a page relic: standard = its Grand shell; Deep = resolved from the effects and curses."""
+        shell = SHELL_ALIASES[shell]
+        if not shell.startswith("Deep "):
+            return SHELLS[shell][0]
+        dlc = bool((self.slot_data() or {}).get("forsaken_hollows", True))
+        n = sum(1 for e, _c in pairs if e)
+        k = sum(1 for e, c in pairs if e and c)
+        return resolve_deep_shell(COLOURS.index(shell[5:]), n, k, dlc)
 
     def craft(self, shell: str, effect_ids: List[int], curse_ids: Optional[List[int]] = None) -> dict:
         with self.lock:
@@ -195,8 +272,8 @@ class RelicBuilder:
                 return {"ok": False, "error": "No Relic Builds left (receive one, or buy one with Murk)."}
             pairs = self.pairs(effect_ids, curse_ids)
             ids = [e if e else -1 for e, _c in pairs]
-            cs = [c if c else -1 for _e, c in pairs]
-            r = self.dll_get(f"/give_relic?id={SHELLS[shell][0]}&e={ids[0]},{ids[1]},{ids[2]}"
+            cs = [c if c else -1 for _e, c in pairs]  # c[i] is the curse of e[i] (same roll order)
+            r = self.dll_get(f"/give_relic?id={self.shell_id(shell, pairs)}&e={ids[0]},{ids[1]},{ids[2]}"
                              f"&c={cs[0]},{cs[1]},{cs[2]}")
             try:
                 res = json.loads(r) if r else None
@@ -206,7 +283,7 @@ class RelicBuilder:
                 return {"ok": False, "error": f"The game didn't accept it: {r or 'in-game client not reachable'}"}
             st["relic_builds_used"] = st.get("relic_builds_used", 0) + 1
             st.setdefault("relic_history", []).append(
-                {"shell": shell, "effects": [RELIC_EFFECTS[e][0] for e in ids if e > 0]
+                {"shell": SHELL_ALIASES[shell], "effects": [RELIC_EFFECTS[e][0] for e in ids if e > 0]
                  + [f"(curse) {CURSES[c]}" for c in cs if c > 0]})
             self.save_state(st)
             return {"ok": True, "result": res, "counts": self.counts(st)}
