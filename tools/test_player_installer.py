@@ -51,6 +51,14 @@ def main():
         ):
             assert hashlib.sha256(source.read_bytes()).digest() == hashlib.sha256(target.read_bytes()).digest()
 
+        # The official me3 installer (0.13.0) puts me3 here, and its PATH entry only reaches windows opened later.
+        official = local / "Programs" / "garyttierney" / "me3" / "bin" / "me3.exe"
+        official.parent.mkdir(parents=True)
+        official.touch()
+        output = run(["cmd.exe", "/d", "/c", "Install.bat"], keypress="\n")
+        assert str(official) in output and "Install me3 before using /launch" not in output, output
+        official.unlink()
+
         marker = "user settings from before upgrade"
         (installed / "nr_ap_client.ini").write_text(marker)
         (installed / "nrpause/nrpause.ini").write_text("custom pause setting")
