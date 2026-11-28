@@ -1004,7 +1004,10 @@ class NightreignContext(CommonContext):
                 slot_data=lambda: self.slot_data,
                 load_state=lambda: load_state(save),
                 save_state=lambda st: save_state(save, st),
-                heroes=self.unlocked_heroes)
+                heroes=self.unlocked_heroes,
+                # Own file: the sync loop saves its whole state dict and would undo a loadout picked meanwhile.
+                load_journal=lambda: load_state(save + ".armory"),
+                save_journal=lambda st: save_state(save + ".armory", st))
             self.armory_applied = None
             if self.slot_data.get("armory") and url:
                 logger.info(f"Nightreign: Armory at {url}armory (or type /armory): pick your starting loadouts.")
@@ -2979,25 +2982,44 @@ class NightreignContext(CommonContext):
         except ValueError:
             hero = -1
         await self.armory_titles(api, hero)
-        r = await self.dll("/flags?ids=" + ",".join(map(str, shown)))
         stuck = self.__dict__.setdefault("armory_stuck", set())
-        picked = [int(k) for k, v in (p.split("=") for p in (r or "").split(",") if "=" in p)
-                  if v == "1" and int(k) not in stuck]
-        if not picked:
+        # Picks whose flag reset we sent but couldn't read back: 0 now = that reset landed, so the pick is applied
+        # now; 1 = it didn't, and the pick is handled below like a new one. Either way it toggles exactly once.
+        unconfirmed = self.__dict__.setdefault("armory_unconfirmed", set())
+        r = await self.dll("/flags?ids=" + ",".join(map(str, sorted(set(shown) | unconfirmed))))
+        if r is None:
             return
+        vals = {int(k): v for k, v in (p.split("=") for p in r.split(",") if "=" in p)}
+        apply = [f for f in sorted(unconfirmed) if vals.get(f) == "0"]
+        unconfirmed.clear()
+        picked = [f for f in shown if vals.get(f) == "1" and f not in stuck]
         for flag in picked:
-            kind, gid = self.talk_written[talkmenu.FLAG_ROW[flag]]
+            # Reset first, apply after: a toggle is only applied once its flag is known to be down, so a dropped
+            # in-game client or a companion stopping mid-pick can't apply it a second time (lab 2026-11-25).
+            for f in range(flag, flag + 10):  # the purchase counter spans the decade: reset it so it can be taken again
+                await self.dll(f"/set?id={f}&v=0")
+            after = await self.dll(f"/flags?ids={flag}")
+            if after == f"{flag}=0":
+                apply.append(flag)
+            elif after == f"{flag}=1":
+                # Old in-game client (flag clear was broken until DLL 18:13): apply once, then ignore this entry
+                # until the game restarts (live 2026-11-22: the "all 3 Armory slots" message repeated endlessly).
+                stuck.add(flag)
+                apply.append(flag)
+                logger.info("Nightreign: couldn't reset an Armory pick in game (update the in-game client); "
+                            "that entry stays as it is until the game restarts.")
+            else:
+                unconfirmed.add(flag)  # no answer: settle it on the next sync
+        if not apply:
+            return
+        for flag in apply:
+            entry = self.talk_written.get(talkmenu.FLAG_ROW.get(flag))
+            if not entry:
+                continue
+            kind, gid = entry
             _changed, msg = await asyncio.to_thread(api.toggle, hero, kind, gid)
             logger.info(f"Nightreign: {msg}")
             self.overlay_queue.append((msg, "item"))
-            for f in range(flag, flag + 10):  # the purchase counter spans the decade: reset it so it can be taken again
-                await self.dll(f"/set?id={f}&v=0")
-            # A pick whose flag won't go down (old in-game client: flag clear was broken until DLL 18:13) must not
-            # toggle again every sync (live 2026-11-22: the "all 3 Armory slots" message repeated endlessly).
-            if await self.dll(f"/flags?ids={flag}") == f"{flag}=1":
-                stuck.add(flag)
-                logger.info("Nightreign: couldn't reset an Armory pick in game (update the in-game client); "
-                            "that entry stays as it is until the game restarts.")
         await self.armory_titles(api, hero)
 
     async def shop_page_hints(self, bazaar: dict, flag_loc: Dict[int, int]) -> None:
