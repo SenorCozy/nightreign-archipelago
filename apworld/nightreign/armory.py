@@ -136,14 +136,34 @@ def desired_rows(rows: List[int], loadout: Dict[str, int], main_hand: bool,
 class Armory:
     def __init__(self, received_names: Callable[[], List[str]], slot_data: Callable[[], dict],
                  load_state: Callable[[], dict], save_state: Callable[[dict], None],
-                 heroes: Callable[[], List[Tuple[int, str]]]):
+                 heroes: Callable[[], List[Tuple[int, str]]], load_journal: Optional[Callable[[], dict]] = None,
+                 save_journal: Optional[Callable[[dict], None]] = None):
         self.received_names = received_names  # every received item name, with repeats
         self.slot_data = slot_data
         self.load_state = load_state
         self.save_state = save_state
         self.heroes = heroes                  # [(hero row 1..10, name)] the player has unlocked
-        self.lock = threading.Lock()
+        # Own file (armory lab, 2026-11-25): the client's sync loop loads the whole state file, awaits the game and
+        # saves its older copy, which would undo a loadout picked on the page meanwhile.
+        self.load_journal, self.save_journal = load_journal, save_journal
+        self.lock = threading.RLock()
         self.version = 0                      # bumped on every saved change (the client re-applies)
+
+    def journal(self) -> dict:
+        """The loadouts. A separate journal copies them from the old shared state file on first use."""
+        if self.load_journal is None:
+            return self.load_state()
+        with self.lock:
+            j = self.load_journal()
+            if not j.get("migrated"):
+                main = self.load_state()
+                j = {**({"armory_loadout": main["armory_loadout"]} if "armory_loadout" in main else {}), **j,
+                     "migrated": True}
+                self.save_journal(j)
+            return j
+
+    def commit(self, j: dict) -> None:
+        (self.save_journal or self.save_state)(j)
 
     def enabled(self) -> bool:
         return bool((self.slot_data() or {}).get("armory"))
@@ -193,7 +213,7 @@ class Armory:
         return len(lo) >= self.slots_total()
 
     def loadouts(self, st: Optional[dict] = None) -> Dict[int, Dict[str, int]]:
-        st = self.load_state() if st is None else st
+        st = self.journal() if st is None else st
         raw = st.get("armory_loadout", {})
         return {int(h): {k: int(v) for k, v in lo.items() if v} for h, lo in raw.items()}
 
@@ -243,9 +263,9 @@ class Armory:
             err = self.validate(hero, loadout)
             if err:
                 return {"ok": False, "error": err}
-            st = self.load_state()
+            st = self.journal()
             st.setdefault("armory_loadout", {})[str(hero)] = {k: v for k, v in loadout.items() if v}
-            self.save_state(st)
+            self.commit(st)
             self.version += 1
             return {"ok": True}
 
@@ -300,11 +320,11 @@ class Armory:
     def clear_all(self) -> bool:
         """armory_loadout_reset: forget every Nightfarer's loadout (after an expedition). True if anything cleared."""
         with self.lock:
-            st = self.load_state()
+            st = self.journal()
             if not st.get("armory_loadout"):
                 return False
             st["armory_loadout"] = {}
-            self.save_state(st)
+            self.commit(st)
             self.version += 1
             return True
 
