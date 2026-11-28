@@ -377,9 +377,10 @@ class RelicMode(Choice):
     relic_builder: build custom relics on the companion page (http://127.0.0.1:38302/relics, or /relics in the client).
     "Relic Effects: <group>" items unlock effect groups (Attack Power, Restoration, your Nightfarer, ...) and each
     "Relic Build" item (or a Murk purchase, see relic_build_murk_cost) lets you craft one 3-effect relic.
-    relic_builder_rules: the same, but every relic must be one the game could roll: only the 290 effects the builder's
-    relic shells can carry, all three slots filled, no two effects that exclude each other (Astra's rule catalog).
-    The picker filters each slot as you choose.
+    relic_builder_rules: the same, but every relic must be one the game could roll: only effects the builder's relic
+    shells can carry, all three slots filled on standard relics, 1-3 effects on Deep relics with a curse on each
+    curse-bearing Deep effect, no two effects that exclude each other (Astra's rule catalog). The picker filters each
+    slot as you choose. Effect groups the game never rolls aren't placed as items in this mode.
     relic_builder_super_free (EXPERIMENTAL, not yet tested in game): all catalogued relic effects are available from
     the start (no "Relic Effects" items), including story and Deep effects on ordinary relics. Duplicate effects and
     optional curses are allowed. Builds still cost one Relic Build.
