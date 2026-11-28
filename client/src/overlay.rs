@@ -463,6 +463,48 @@ impl ImguiRenderLoop for Overlay {
     }
 }
 
+/// Repeated hudhook lines are logged once, then at most once per `HUDHOOK_LOG_EVERY` with a count of the copies
+/// held back. A minimised (0x0) game window made hudhook log "Insufficient display size: 0x0" and "Render error"
+/// on every frame: about 4,500 lines in 2 minutes on the fresh PC (2026-11-28).
+const HUDHOOK_LOG_EVERY: Duration = Duration::from_secs(30);
+
+struct LogThrottle {
+    /// line -> (when it was last written, copies held back since then)
+    seen: std::collections::HashMap<String, (Instant, u64)>,
+}
+
+impl LogThrottle {
+    fn new() -> Self {
+        LogThrottle { seen: std::collections::HashMap::new() }
+    }
+
+    /// The text to write for `line` at `now`, or None to hold it back.
+    fn admit(&mut self, line: &str, now: Instant) -> Option<String> {
+        if let Some((last, held)) = self.seen.get_mut(line) {
+            if now.duration_since(*last) < HUDHOOK_LOG_EVERY {
+                *held += 1;
+                return None;
+            }
+            let out = if *held > 0 {
+                format!("{line} (repeated; {held} more in the last {}s not logged)",
+                        now.duration_since(*last).as_secs())
+            } else {
+                line.to_string()
+            };
+            *last = now;
+            *held = 0;
+            return Some(out);
+        }
+        if self.seen.len() >= 256 {
+            self.seen.clear(); // distinct lines (addresses, sizes) must not grow without bound
+        }
+        self.seen.insert(line.to_string(), (now, 0));
+        Some(line.to_string())
+    }
+}
+
+static HUDHOOK_LOG: Mutex<Option<LogThrottle>> = Mutex::new(None);
+
 /// Minimal tracing subscriber: hudhook reports hook setup / render failures through `tracing`; forward them
 /// (and its warnings) into nr_ap_client.log so overlay problems are visible. Debug/trace levels are skipped.
 struct LogSubscriber;
@@ -487,7 +529,14 @@ impl tracing::Subscriber for LogSubscriber {
     fn event(&self, e: &tracing::Event<'_>) {
         let mut t = FieldText(String::new());
         e.record(&mut t);
-        crate::log(&format!("hudhook {} {}:{}", e.metadata().level(), e.metadata().target(), t.0));
+        let line = format!("hudhook {} {}:{}", e.metadata().level(), e.metadata().target(), t.0);
+        let admitted = match HUDHOOK_LOG.lock() {
+            Ok(mut g) => g.get_or_insert_with(LogThrottle::new).admit(&line, Instant::now()),
+            Err(_) => Some(line),
+        };
+        if let Some(text) = admitted {
+            crate::log(&text);
+        }
     }
     fn enter(&self, _: &tracing::span::Id) {}
     fn exit(&self, _: &tracing::span::Id) {}
@@ -801,6 +850,27 @@ fn draw_minimap(ui: &imgui::Ui, feedback: &mut PositionFeedback) {
                 ui.dummy([avail[0], visible.len().div_ceil(columns) as f32 * line_h]);
             }
         });
+}
+
+#[cfg(test)]
+mod log_throttle_tests {
+    use super::*;
+    #[test]
+    fn repeated_hudhook_lines_are_held_back_and_counted() {
+        let mut t = LogThrottle::new();
+        let start = Instant::now();
+        let spam = "hudhook ERROR hudhook::renderer::pipeline: message=Insufficient display size: 0x0";
+        assert_eq!(t.admit(spam, start).as_deref(), Some(spam));
+        for i in 1..=100u64 {
+            assert_eq!(t.admit(spam, start + Duration::from_millis(i * 27)), None);
+        }
+        // A different line is never held back by another line's throttle.
+        assert_eq!(t.admit("hudhook ERROR x: Render error", start).as_deref(), Some("hudhook ERROR x: Render error"));
+        let later = t.admit(spam, start + HUDHOOK_LOG_EVERY).unwrap();
+        assert!(later.starts_with(spam) && later.contains("100 more in the last 30s"), "{later}");
+        // Quiet for a while: the next copy is logged plain.
+        assert_eq!(t.admit(spam, start + HUDHOOK_LOG_EVERY * 3).as_deref(), Some(spam));
+    }
 }
 
 #[cfg(test)]
