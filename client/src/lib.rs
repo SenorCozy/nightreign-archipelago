@@ -992,6 +992,19 @@ mod deepnight_tests {
     use super::*;
 
     #[test]
+    fn card_patch_sits_on_the_jne_after_the_online_call() {
+        let pat = parse_pattern(DON_CARD_PATTERN);
+        assert_eq!(pat[0], Some(0xE8));
+        assert_eq!(&pat[5..7], &[Some(0x84), Some(0xC0)]); // test al,al
+        assert_eq!(&pat[DON_CARD_OFFSET..DON_CARD_OFFSET + 2], &[Some(0x75), Some(0x26)]); // jne show
+        // The row-100 hide (cmp [rax+10h],100; jne; xor dl,dl) and the show/hide call follow.
+        let tail = parse_pattern("83 78 10 64 75 04 32 D2 EB 02 B2 01 48 8D 8E 18 20 00 00 E8");
+        assert!(pat.windows(tail.len()).any(|w| w == tail.as_slice()));
+        // 0x9e889c + 7 + 2 + 0x26 = 0x9e88cb, the `mov dl,1` (show) in the static trace.
+        assert_eq!(0x9e889c + DON_CARD_OFFSET + 2 + 0x26, 0x9e88cb);
+    }
+
+    #[test]
     fn nightlord_and_earth_tables_match_the_game_data() {
         assert_eq!(NIGHTLORD_NAMES[4], "Libra");
         assert_eq!(NIGHTLORD_NAMES[8], "Harmonia");
@@ -1310,6 +1323,19 @@ struct DeepNightSites {
     row_flag: usize,    // address of the 75 in the greying site
     depth_imm: usize,   // address of the imm8 of `mov edx, 1`
     depth_stock: u8,
+    // Info card (staging/don-panel/NOTES.md). The Expeditions dialog update (0x9e81d0) hides the row card when
+    // offline and row 100 is highlighted: `call IsOnline; test al,al; jne show` at 0x9e889c. `75` -> `EB` at +7
+    // always takes the online "show" branch. Optional: None when the pattern is missing or its call is not the
+    // IsOnline the refusal sites call; the rest of /deepnight still works.
+    card: Option<usize>,
+}
+
+const DON_CARD_PATTERN: &str = "E8 ?? ?? ?? ?? 84 C0 75 26 48 8D 8E F0 0F 00 00 E8 ?? ?? ?? ?? 48 8D 8E A0 19 00 00 4C 8B 01 8B D0 41 FF 50 28 83 78 10 64 75 04 32 D2 EB 02 B2 01 48 8D 8E 18 20 00 00 E8";
+const DON_CARD_OFFSET: usize = 7; // the `75` of `jne show`
+
+/// Target of the rel32 `call` (E8) at `addr`.
+fn call_target(addr: usize) -> usize {
+    (addr as isize + 5 + unsafe { *((addr + 1) as *const i32) } as isize) as usize
 }
 
 /// NightBossMenuParam rows 0..9 (+10 = Everdark variant), as GameDataMan+0xDF stores the run's target.
@@ -2010,7 +2036,20 @@ fn resolve() -> Result<Game, String> {
         let row_flag = one("DoN_OfflineRowFlag", "E8 ?? ?? ?? ?? 84 C0 75 0A 83 7D 10 64 75 04 C6 45 23 01")? + 7;
         let depth_imm = one("DoN_OfflineDepthImm", "41 0F B6 57 6D FF 90 08 01 00 00 49 8B 4F 08 48 8B 01 BA 01 00 00 00 FF 90 B8 00 00 00")? + 19;
         let depth_stock = unsafe { *(depth_imm as *const u8) };
-        Ok(DeepNightSites { jumps: [a, b, c], row_flag, depth_imm, depth_stock })
+        let is_online = call_target(a - 7);
+        let card = match one("DoN_OfflineCardHide", DON_CARD_PATTERN) {
+            Ok(m) if call_target(m) == is_online => Some(m + DON_CARD_OFFSET),
+            Ok(m) => {
+                log(&format!("Deep of Night info card patch disabled: call at rva {:#x} targets rva {:#x}, not IsOnline rva {:#x}",
+                    m - base, call_target(m) - base, is_online - base));
+                None
+            }
+            Err(e) => {
+                log(&format!("Deep of Night info card patch disabled: {e}"));
+                None
+            }
+        };
+        Ok(DeepNightSites { jumps: [a, b, c], row_flag, depth_imm, depth_stock, card })
     })();
     let deepnight = match deepnight {
         Ok(d) => Some(d),
@@ -3115,6 +3154,7 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                 None => (503, "{\"ok\":false,\"error\":\"Deep of Night bypass disabled (pattern not found)\"}".into()),
                 Some(d) => {
                     let mut msg = String::new();
+                    let mut card_warn = String::new(); // the info card is optional: its failure never fails the bypass
                     let jump_on: [u8; 2] = [0x90, 0xE9];
                     let jump_off: [u8; 2] = [0x0F, 0x85];
                     if let Some(v) = num("bypass") {
@@ -3125,10 +3165,31 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                             let (from, to) = if on { (jump_off, jump_on) } else { (jump_on, jump_off) };
                             let mut ok = d.jumps.iter().all(|&a| patch_code(a, &from, &to));
                             ok &= patch_code(d.row_flag, if on { &[0x75] } else { &[0xEB] }, if on { &[0xEB] } else { &[0x75] });
+                            if let Some(s) = d.card {
+                                if !patch_code(s, if on { &[0x75] } else { &[0xEB] }, if on { &[0xEB] } else { &[0x75] }) {
+                                    log("API deepnight bypass: unexpected bytes at the info card site; card left alone");
+                                    card_warn = ",\"card_warning\":\"unexpected bytes at the info card site\"".into();
+                                }
+                            }
                             log(&format!("API deepnight bypass={} ok={ok}", on as u8));
                             if !ok {
                                 msg = ",\"error\":\"unexpected bytes at a patch site; nothing further written\"".into();
                             }
+                        }
+                    }
+                    if let Some(v) = num("card") {
+                        // Info card alone (A/B test); bypass=1|0 also sets it.
+                        if !allow_write {
+                            msg = ",\"error\":\"writes disabled\"".into();
+                        } else if let Some(s) = d.card {
+                            let on = v == 1;
+                            let ok = patch_code(s, if on { &[0x75] } else { &[0xEB] }, if on { &[0xEB] } else { &[0x75] });
+                            log(&format!("API deepnight card={} ok={ok}", on as u8));
+                            if !ok {
+                                msg = ",\"error\":\"unexpected bytes at the info card site\"".into();
+                            }
+                        } else {
+                            msg = ",\"error\":\"info card patch disabled (pattern not found)\"".into();
                         }
                     }
                     if let Some(n) = num("depth") {
@@ -3146,8 +3207,18 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                         .map(|&a| unsafe { std::slice::from_raw_parts(a as *const u8, 2) } == jump_on).collect();
                     let greyed_off = unsafe { *(d.row_flag as *const u8) } == 0xEB;
                     let depth = unsafe { *(d.depth_imm as *const u8) };
+                    // "shown" = patched, "stock" = original, "disabled" = pattern missing, "other" = unknown byte.
+                    let card = match d.card {
+                        None => "disabled",
+                        Some(s) => match unsafe { *(s as *const u8) } {
+                            0xEB => "shown",
+                            0x75 => "stock",
+                            _ => "other",
+                        },
+                    };
                     (200, format!(
-                        "{{\"ok\":{},\"bypass\":{},\"sites\":{:?},\"row_unlocked\":{greyed_off},\"depth\":{depth},\"depth_stock\":{}{msg}}}",
+                        "{{\"ok\":{},\"bypass\":{},\"sites\":{:?},\"row_unlocked\":{greyed_off},\"depth\":{depth},\"depth_stock\":{},\
+                         \"card\":\"{card}\"{card_warn}{msg}}}",
                         !msg.contains("error"), bypass.iter().all(|&b| b), bypass, d.depth_stock))
                 }
             }
@@ -3386,6 +3457,7 @@ GET /paramset?name=X&id=N&off=O&u8=V    write one byte instead (u8 fields like C
 GET /give_murk?n=N               add N Murk (needs allow_write=1 and a loaded character)
 GET /sigils[?add=N]              Sovereign Sigil count; add=N gives N (needs allow_write=1)
 GET /deepnight[?bypass=1|0&depth=1..5]   Deep of Night offline: patch the menu's offline refusal; offline depth
+GET /deepnight?card=1|0          only the Deep of Night info card: show it offline (bypass=1|0 also sets it)
 GET /levelcap[?set=N]            game max level (PlayerCommonParam+0x6E); set=N caps it (0 = stock), never below level
 GET /level                       in-run level (PlayerGameData+0x68) and runes (+0x6C), read-only
 GET /stats                       Enemies felled (this run + lifetime), win / Depths-run markers, read-only

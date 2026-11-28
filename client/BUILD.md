@@ -28,3 +28,9 @@ The player DLL was built with `RUSTFLAGS="-C target-feature=+crt-static --remap-
 - Not included: the lab's Deep of Night results-page patch (`/deepnight?results=`), which is untested in game.
 
 Built the same way as 0.0.115 (`RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=<home>=C:\build"`, then the nine wide `C:\Users\<name>\` ImGui prefixes rewritten to `C:\Users\xx\`). Rebuilding the 0.0.115 source this way reproduces the 0.0.115 DLL except for the link timestamp and PDB GUID (28 bytes).
+
+## 0.0.118 native additions
+
+- `/deepnight` info card: offline, the Expeditions dialog deliberately hides the row card while The Deep of Night (row 100) is highlighted (`call IsOnline; test al,al; jne show` at rva 0x9e889c, staging notes `don-panel`). Pattern `DoN_OfflineCardHide` is unique in the game's code, and its call must resolve to the same IsOnline function the refusal sites call; otherwise only the card is disabled (logged) and the rest of `/deepnight` works. `bypass=1` also writes `75` -> `EB` at +7 (always show, the online behaviour), `bypass=0` restores `75`, and `?card=1|0` sets the card alone for an A/B test. The response reports `card` = `shown`, `stock`, `disabled` or `other`. A card-site failure is reported as `card_warning` and never fails the bypass. Untested in game.
+
+Built the same way as 0.0.116 (target directory `C:\t\nrap118`).
