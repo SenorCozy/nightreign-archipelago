@@ -32,8 +32,10 @@ If it reports missing me3, install me3 (step 2) and restart the Archipelago Laun
 
 Uninstall: **Uninstall.bat** (your seed saves are kept and listed; add `-All` to also remove templates/state).
 
-**Safety:** nothing in the game folder is modified, and your vanilla save (`NR0000.sl2`) is never opened. The
-mod only loads when you start the game with `/launch` (me3, offline, no EAC, matchmaking blocked). Start from
+**Safety:** nothing in the game folder is modified, and nothing writes to your vanilla save (`NR0000.sl2`). The game
+itself reads it when it creates a new seed save: it copies your normal character into that save's first slot (see
+"First seed: choose New Game" below). Seed saves and the template therefore contain a copy of your normal character;
+keep them private. The mod only loads when you start the game with `/launch` (me3, offline, no EAC, matchmaking blocked). Start from
 Steam as usual for vanilla and online play.
 
 ## Optional helpers (not included; everything else works without them)
@@ -61,13 +63,35 @@ connected to your slot.
 3. Keep the client open. It applies locks/unlocks and sends checks every couple of seconds. Kills made while
    it's closed are caught up when it reconnects.
 
+### First seed: choose New Game (once)
+The first time you play (no Archipelago template yet), the game builds the new seed save with a copy of your normal
+character in its first slot, and **Continue** would load that copy. The client then says "This is your vanilla
+character (copied by the game into the new save). Return to the title and choose New Game." and sends nothing.
+
+1. After `/launch`, the client and the overlay say "New seed: at the title screen choose New Game (not Continue)".
+   Choose **New Game**. It creates this seed's Archipelago character in the next empty slot (your normal character
+   is not changed) and the client logs "New AP character accepted".
+2. New Game always starts the game's short tutorial. With `skip_tutorial` on (the default) the client marks the
+   tutorial cleared and asks you to quit to the title from the in-game menu and choose **Continue**, which now loads
+   your new character in the Roundtable Hold. The skip is experimental: if Continue puts you back in the tutorial,
+   play it through. With `skip_tutorial` off, play the tutorial.
+3. Once the character is in the Roundtable Hold, stay a few seconds before your first expedition. The client copies
+   the save to `%LOCALAPPDATA%\NightreignAP\template\` and says "Saved this character as your Archipelago template:
+   future seeds start from it (just press Continue)." It never replaces an existing template. If you leave on an
+   expedition first, it skips the copy (that save would carry the run into later seeds) and the next new seed asks
+   for New Game again.
+
+Every later seed starts from the template: at the title choose **Continue**. Seeds with pinned layouts
+(`pinned_layouts: seeded`) don't use the template, so each of those needs New Game. Use `/maketemplate` (game closed)
+only to replace the template on purpose.
+
 Client commands:
 
 | Command | What it does |
 |---|---|
 | `/launch` | start the game for this seed |
 | `/buildmods` | build local Bazaar dialogue, compass art and the connected slot's reward or shop cleanup events before launch |
-| `/maketemplate` | after your first tutorial, game closed: future seeds start from that save, in the Roundtable |
+| `/maketemplate` | game closed: replace your Archipelago template with this seed's save (the first one is made automatically, see "First seed") |
 | `/map` | open the map page http://127.0.0.1:38302/ |
 | `/layout` | print this run's layout and its check spots |
 | `/mapinfo off\|presence\|category\|check\|full` | how much the map page reveals (this session) |
@@ -198,7 +222,8 @@ map/equipment/status/system menus pause too, set those lines to `true` in
   "Character Skill" / "Ultimate Art" items. If a locked one still works, try `/abilitymode skill max` (or
   `zero`), and the same for `ult`.
 - `ability_locks: per_nightfarer`: each Nightfarer has their own "<Nightfarer>'s Character Skill" / "<Nightfarer>'s Ultimate Art" items, and the lock follows whoever you're playing. `skill_lock_exempt: ["Recluse"]` keeps a Nightfarer's skill always usable.
-- `skip_tutorial`: marks the tutorial cleared on a fresh save. Using a `/maketemplate` save is the reliable way.
+- `skip_tutorial`: after New Game on your first seed, marks the tutorial cleared (then quit to the title and
+  Continue). Experimental; seeds that start from your template have no tutorial.
 - **Pain: Level Unlocks (0.0.115).** `level_unlocks`: you can only level up as far as your "Progressive Level
   Unlock" items allow. Every run starts at level 1, and each unlock raises the highest level you may buy by one
   (2 to 15). The Level Up menu stops at your cap even if you hold confirm. `level_unlock_mercy` (0-14, default 5)

@@ -138,8 +138,8 @@ class StartingExpedition(_Named, Choice):
 
 
 class SkipTutorial(DefaultOnToggle):
-    """On a fresh save, the client marks the tutorial as cleared (then quit to the title and Continue).
-    Experimental. Seeds started from a /maketemplate save skip it anyway."""
+    """After New Game on a seed without your Archipelago template, the client marks the tutorial as cleared (then
+    quit to the title and Continue). Experimental. Seeds that start from the template have no tutorial."""
     display_name = "Skip Tutorial"
 
 

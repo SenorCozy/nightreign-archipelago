@@ -325,6 +325,71 @@ def save_dir() -> Optional[Path]:
     return dirs[0] if len(dirs) == 1 else None
 
 
+# First launch of a seed with no template (fresh PC 2026-11-28, staging/fresh-save-fix/NOTES.md): every save the game
+# creates for a new me3 savefile already holds the account's normal character in its first slot, and Continue loads
+# that copy. New Game writes a fresh character to the next empty slot; Continue loads that one afterwards.
+NEW_SEED_MESSAGE = ("New seed: at the title screen choose New Game (not Continue) to create this seed's Archipelago "
+                    "character.")
+VANILLA_COPY_MESSAGE = ("This is your vanilla character (copied by the game into the new save). Return to the title "
+                        "and choose New Game.")
+TEMPLATE_START_MESSAGE = "New seed: starting from your Archipelago template. At the title screen choose Continue."
+TEMPLATE_SAVED_MESSAGE = ("Saved this character as your Archipelago template: future seeds start from it (just press "
+                          "Continue).")
+TEMPLATE_MISSED_MESSAGE = ("Archipelago template not saved: an expedition started before this character's save was "
+                           "copied. The next new seed asks for New Game again; stay in the Roundtable Hold for a few "
+                           "seconds before your first expedition and the client saves it then.")
+TEMPLATE_QUIET_SECONDS = 5  # the seed save must be unchanged this long (and across two polls) before it is copied
+
+
+def save_signature(src: Path) -> Optional[tuple]:
+    """(size, mtime) of a save and its .bak; None while the main file is missing or unreadable."""
+    sig = []
+    for path in (src, src.with_name(src.name + ".bak")):
+        try:
+            st = path.stat()
+            sig.append((st.st_size, st.st_mtime_ns))
+        except FileNotFoundError:
+            if path == src:
+                return None
+            sig.append(None)
+        except OSError:
+            return None
+    return tuple(sig)
+
+
+def copy_template_from(src: Path, unchanged=lambda: True) -> List[Path]:
+    """Copy a seed save (+ .bak) to TEMPLATE the way /maketemplate does, but never over an existing template.
+    Each file goes to a temp name first; nothing is renamed into place unless unchanged() still holds afterwards."""
+    if TEMPLATE.exists():
+        raise FileExistsError(str(TEMPLATE))
+    TEMPLATE.parent.mkdir(parents=True, exist_ok=True)
+    pairs = [(src, TEMPLATE)]
+    bak = src.with_name(src.name + ".bak")
+    if bak.is_file():
+        pairs.append((bak, TEMPLATE.with_name(TEMPLATE.name + ".bak")))
+    temps = []
+    try:
+        for source, target in pairs:
+            tmp = target.with_name(target.name + ".tmp")
+            shutil.copy2(source, tmp)
+            temps.append((tmp, target))
+        if not unchanged():
+            raise InterruptedError("the save changed while it was being copied")
+        if TEMPLATE.exists():
+            raise FileExistsError(str(TEMPLATE))
+        for tmp, target in reversed(temps):  # .bak first: the main template file appears last
+            os.replace(tmp, target)
+        return [target for _, target in temps]
+    finally:
+        for tmp, _ in temps:
+            try:
+                tmp.unlink()
+            except FileNotFoundError:
+                pass
+            except OSError:
+                pass
+
+
 def game_running() -> bool:
     try:
         out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq nightreign.exe"], capture_output=True, text=True,
@@ -523,21 +588,40 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         existing_plain = bool(existing_dir and (existing_dir / f"{save}.sl2").is_file())
         existing_pinned = bool(existing_dir and (existing_dir / f"{save}.{NRHELPER_EXT}").is_file())
         helper = prepare_nrhelper(ctx.slot_data or {}, seed_id(ctx), ctx.slot, save, sdir)
+        use_template = bool(sdir and not helper and not (sdir / f"{save}.sl2").exists() and TEMPLATE.is_file())
         if not existing_plain and not (helper and existing_pinned):
             journal = load_state(save)
             journal["verify_new_save"] = True
+            journal["template_start"] = use_template
             save_state(save, journal)
             ctx.verify_new_save = True
-        if sdir and not helper and not (sdir / f"{save}.sl2").exists():
-            if TEMPLATE.is_file():
-                shutil.copy2(TEMPLATE, sdir / f"{save}.sl2")
-                bak = TEMPLATE.with_name(TEMPLATE.name + ".bak")
-                if bak.is_file():
-                    shutil.copy2(bak, sdir / f"{save}.sl2.bak")
-                logger.info("New seed: starting from your template save (tutorial already done).")
+        if use_template:
+            shutil.copy2(TEMPLATE, sdir / f"{save}.sl2")
+            bak = TEMPLATE.with_name(TEMPLATE.name + ".bak")
+            if bak.is_file():
+                shutil.copy2(bak, sdir / f"{save}.sl2.bak")
+        if getattr(ctx, "verify_new_save", False):
+            # Still unverified: a new save, or one whose New Game hasn't happened yet (e.g. Continue last time).
+            queue = getattr(ctx, "overlay_queue", None)
+            if load_state(save).get("template_start"):
+                logger.info(f"Nightreign: {TEMPLATE_START_MESSAGE}")
+                if queue is not None:
+                    queue.append((TEMPLATE_START_MESSAGE, "hint"))
             else:
-                logger.info("New seed: no existing seed save was found. Start a new game in this mod profile. "
-                            "The client will check for prior Nightlord clears before syncing.")
+                tutorial = ("New Game starts the game's tutorial. This seed has skip_tutorial on: the client marks "
+                            "it cleared and asks you to quit to the title and choose Continue."
+                            if (ctx.slot_data or {}).get("skip_tutorial") else
+                            "New Game starts the game's tutorial; play it through to reach the Roundtable Hold.")
+                once = ("Seeds with pinned layouts (the layout helper) don't use a template, so each one needs New "
+                        "Game." if helper else
+                        "You only need New Game once: when the new character reaches the Roundtable Hold, the client "
+                        "saves it as your Archipelago template and later seeds start from it.")
+                logger.info(f"Nightreign: {NEW_SEED_MESSAGE} The game copies your normal character into the new "
+                            "save's first slot, and Continue would load that copy (your own NR0000.sl2 is read, "
+                            "never changed). Nothing is sent until a character with no Nightlord clears loads. "
+                            f"{tutorial} {once}")
+                if queue is not None:
+                    queue.append((NEW_SEED_MESSAGE, "hint"))
         profiles = INSTALL_DIR / "profiles"
         profiles.mkdir(parents=True, exist_ok=True)
         profile = profiles / (f"{save}.hero-{trial.nonce}.me3" if trial else f"{save}.me3")
@@ -1167,15 +1251,22 @@ class NightreignContext(CommonContext):
         if await self.dll(q):
             self.minimap_sent = payload
 
+    async def push_overlay_queue(self) -> bool:
+        """Send queued overlay messages; False (queue kept) while the in-game client doesn't accept them."""
+        queue = getattr(self, "overlay_queue", None)
+        while queue:
+            text, kind = queue[0]
+            r = await self.dll(f"/overlay?text={urllib.parse.quote(text)}&kind={kind}")
+            if r is None or '"ok":true' not in r:
+                return False
+            queue.pop(0)
+        return True
+
     async def sync_overlay(self) -> None:
         """Push queued messages, connection status and the progress line to the in-game overlay."""
         q = urllib.parse.quote
-        while self.overlay_queue:
-            text, kind = self.overlay_queue[0]
-            r = await self.dll(f"/overlay?text={q(text)}&kind={kind}")
-            if r is None or '"ok":true' not in r:
-                return  # in-game client not up; keep the queue
-            self.overlay_queue.pop(0)
+        if not await self.push_overlay_queue():
+            return  # in-game client not up; keep the queue
         status = "Connected" if self.slot_data else "Not connected"
         line = None
         if self.slot_data:
@@ -3710,11 +3801,16 @@ class NightreignContext(CommonContext):
         cleared = tuple(f for f in defeats if flags[f] == "1")
         if cleared:
             if getattr(self, "precleared_warning", None) != cleared:
-                logger.warning("Fresh seed sync paused. The loaded character already has Nightlord clears "
-                               "(flags %s). Return to the title and start a new character in the AP profile.", cleared)
+                logger.warning("Fresh seed sync paused. %s Nothing was sent (the loaded character already has "
+                               "Nightlord clears: flags %s). Quit to the title from the in-game menu.",
+                               VANILLA_COPY_MESSAGE, cleared)
+                queue = getattr(self, "overlay_queue", None)
+                if queue is not None:
+                    queue.append((VANILLA_COPY_MESSAGE, "hint"))
                 self.precleared_warning = cleared
             return False
         journal = load_state(save)
+        template_start = bool(journal.pop("template_start", False))
         if status and status.get("flag_man") and isinstance(status.get("changes"), int):
             # Events seen before New Game can belong to the previously loaded character.
             journal["dll_session"] = status["flag_man"]
@@ -3724,8 +3820,95 @@ class NightreignContext(CommonContext):
         journal.pop("verify_new_save", None)
         save_state(save, journal)
         self.verify_new_save = False
-        logger.info("Fresh seed verified: loaded character has zero Nightlord clears. Starting sync.")
+        logger.info("Fresh seed verified: New AP character accepted (zero Nightlord clears). Starting sync.")
+        queue = getattr(self, "overlay_queue", None)
+        if queue is not None:
+            queue.append(("New AP character accepted.", "hint"))
+        self.arm_auto_template(save, template_start)
         return True
+
+    def arm_auto_template(self, save: str, template_start: bool) -> None:
+        """First seed without a template: remember this accepted character's save so sync_auto_template can copy it
+        to the template once it reaches the Roundtable Hold. Never armed over an existing template."""
+        if template_start or TEMPLATE.exists() or getattr(self, "nrhelper_active", False):
+            return
+        folder = save_dir() or legacy_save_directory(save)
+        src = folder / f"{save}.sl2" if folder else None
+        if not src or not src.is_file():
+            return
+        save_state(save + ".template", {"stage": "armed", "save_path": str(src)})
+        self.template_sig = None
+        logger.info("Nightreign: when this character reaches the Roundtable Hold, the client saves it as your "
+                    "Archipelago template (only once; an existing template is never replaced).")
+
+    async def sync_auto_template(self, game_closed: bool = False) -> None:
+        """Copy the first accepted AP character to the template, once, from a quiet save file.
+        armed: accepted, not yet seen in the Hold after the tutorial. hold: seen there, so the save on disk holds
+        a tutorial-cleared character (Continue loaded it, or the tutorial ended there). An expedition before the
+        copy ends it (missed): that save would carry the run's progress into every later seed."""
+        save = context_save(self)
+        st = load_state(save + ".template")
+        stage = st.get("stage")
+        if stage not in ("armed", "hold"):
+            return
+        if TEMPLATE.exists():
+            st["stage"] = "exists"
+            save_state(save + ".template", st)
+            logger.info(f"Nightreign: an Archipelago template already exists ({TEMPLATE}); it was not replaced.")
+            return
+        if game_closed:
+            if stage != "hold":
+                return
+        else:
+            try:
+                player = json.loads(await self.dll("/player") or "null")
+            except ValueError:
+                return
+            if not isinstance(player, dict):
+                return
+            area = player.get("map") or ""
+            if area.startswith("m6"):
+                st["stage"] = "missed"
+                save_state(save + ".template", st)
+                logger.info(f"Nightreign: {TEMPLATE_MISSED_MESSAGE}")
+                return
+            if stage == "armed":
+                if not (area.startswith(("m10_", "m11_")) and player.get("max_hp", 0) > 0
+                        and await self.dll("/flags?ids=101,6011") == "101=1,6011=0"):
+                    return
+                st["stage"] = stage = "hold"
+                save_state(save + ".template", st)
+                self.template_sig = None
+        src = Path(st.get("save_path") or "")
+        sig = save_signature(src)
+        if sig is None:
+            return
+        if not game_closed:
+            quiet = time.time() - max(s[1] for s in sig if s) / 1e9 >= TEMPLATE_QUIET_SECONDS
+            if sig != getattr(self, "template_sig", None) or not quiet:
+                self.template_sig = sig  # copy on a later poll if the file is still unchanged
+                return
+        try:
+            copied = copy_template_from(src, lambda: save_signature(src) == sig)
+        except FileExistsError:
+            st["stage"] = "exists"
+            save_state(save + ".template", st)
+            logger.info(f"Nightreign: an Archipelago template already exists ({TEMPLATE}); it was not replaced.")
+            return
+        except (OSError, InterruptedError) as e:
+            self.template_sig = None
+            if getattr(self, "template_error", None) != str(e):
+                logger.info(f"Nightreign: template copy will be retried ({e}).")
+                self.template_error = str(e)
+            return
+        st.update(stage="done", copied=[str(p) for p in copied], at=time.strftime("%Y-%m-%d %H:%M:%S"))
+        save_state(save + ".template", st)
+        logger.info(f"Nightreign: {TEMPLATE_SAVED_MESSAGE} Copied {src} to {TEMPLATE}"
+                    + (" (with its .bak)." if len(copied) > 1 else ".")
+                    + " Your NR0000.sl2 was not touched. /maketemplate (game closed) replaces it later if you want.")
+        queue = getattr(self, "overlay_queue", None)
+        if queue is not None and not game_closed:
+            queue.append((TEMPLATE_SAVED_MESSAGE, "hint"))
 
     async def sync_once(self) -> None:
         status = await self.dll("/status")
@@ -3733,6 +3916,9 @@ class NightreignContext(CommonContext):
             if getattr(self, "hero_builder", None):
                 self.hero_builder.leave_hold()
             self.lock_fail_since, self.lock_fail_warned = None, False  # new game session = fresh grace period
+            if (self.slot_data and load_state(context_save(self) + ".template").get("stage") == "hold"
+                    and not await asyncio.to_thread(game_running)):
+                await self.sync_auto_template(game_closed=True)  # the game has exited: its save is complete
             if self.dll_ok is not False:
                 logger.info(f"Nightreign: waiting for the in-game client at {DLL_URL} ...")
             self.dll_ok = False
@@ -3759,7 +3945,10 @@ class NightreignContext(CommonContext):
             self.native_cap_sent = self.don_depth_sent = None  # Level Unlocks cap / Deep of Night depth (0.0.115)
         self.dll_ok = True
         if self.slot_data and getattr(self, "verify_new_save", False) and not await self.verify_fresh_start(info):
+            await self.push_overlay_queue()  # the New Game / vanilla-copy prompts must show while sync is paused
             return
+        if self.slot_data:
+            await self.sync_auto_template()
         await self.sync_overlay()
         await self.sync_minimap()
         if not self.slot_data:
@@ -3808,9 +3997,12 @@ class NightreignContext(CommonContext):
                 await self.dll("/set?id=101&v=1")
                 await self.dll("/set?id=6011&v=0")
                 self.tutorial_skip_done = True
-                logger.info("Nightreign: tutorial marked as cleared. Quit to the title screen and choose "
-                            "Continue to load into the Roundtable Hold. (Experimental: if it doesn't work, "
-                            "just play the tutorial.)")
+                logger.info("Nightreign: tutorial marked as cleared. Quit to the title screen from the in-game "
+                            "menu and choose Continue: Continue now loads your new AP character, in the Roundtable "
+                            "Hold. (Experimental: if Continue puts you back in the tutorial, just play it through.)")
+                if getattr(self, "overlay_queue", None) is not None:
+                    self.overlay_queue.append(("Tutorial marked as cleared: quit to the title and choose Continue "
+                                               "(it now loads your new AP character).", "hint"))
 
         # Unlocks that are plain save flags: enforced both ways, so vanilla progression (or a template save)
         # can't unlock them without the item.

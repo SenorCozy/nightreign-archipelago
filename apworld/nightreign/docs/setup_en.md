@@ -39,6 +39,12 @@
 
 1. Launcher → **Nightreign Client** → enter the server address, then your slot name.
 2. Type `/launch`. Nightreign starts through me3 with a save just for this seed.
+   - **First seed only: choose New Game, not Continue.** The game copies your normal character into the first slot of
+     every new seed save (nothing writes to your own `NR0000.sl2`), and Continue would load that copy; the client
+     then pauses and asks you to return to the title. New Game makes this seed's character and starts the tutorial.
+     With `skip_tutorial` on, the client marks it cleared: quit to the title and choose Continue. When the character
+     reaches the Roundtable Hold the client saves it as your Archipelago template, so later seeds start from it and
+     you just press Continue. (Seeds with pinned layouts don't use the template and need New Game each time.)
 3. Keep the client open while you play. It applies unlocks and sends checks every couple of seconds. Kills made
    while it's closed are caught up when it reconnects.
 
