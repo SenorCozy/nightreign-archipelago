@@ -133,6 +133,27 @@ def desired_rows(rows: List[int], loadout: Dict[str, int], main_hand: bool,
     return out
 
 
+def goods_hint(written, loadouts: Dict[int, Dict[str, int]], hero_names: Dict[int, str]) -> Optional[str]:
+    """Live 2026-11-27 (0.0.117, Executor): a talisman picked in the Hold reached the expedition, Spark Aromatic did
+    not. The game packs CharaInitParam goods (item_XX / itemNum_XX) when the Roundtable Hold loads
+    (Reset_forEnterLobby, Astra 24), while equipment is read again at departure. So goods written while the Hold is
+    already loaded wait for the next Hold load. `written` = the (row, field) pairs just written. Returns the
+    player hint when a goods slot changed and some loadout still holds goods, else None."""
+    if not any(field.startswith("item") for _row, field in written):
+        return None
+    picks = []
+    for hero, lo in sorted(loadouts.items()):
+        for key, _f, kind, _l in SLOTS:
+            gid = lo.get(key)
+            if kind == "goods" and gid:
+                picks.append(f"{ARMORY_GOODS.get(gid, (f'item {gid}',))[0]} ({hero_names.get(hero, hero)})")
+    if not picks:
+        return None
+    return (f"Armory: items ({', '.join(picks)}) are packed when the Roundtable Hold loads, so they join the "
+            "expedition after the next Hold load: return from an expedition, or quit to the title screen and "
+            "Continue, before departing. Weapons and talismans apply on departure.")
+
+
 class Armory:
     def __init__(self, received_names: Callable[[], List[str]], slot_data: Callable[[], dict],
                  load_state: Callable[[], dict], save_state: Callable[[dict], None],
