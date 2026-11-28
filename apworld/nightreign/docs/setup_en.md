@@ -45,6 +45,10 @@
      With `skip_tutorial` on, the client marks it cleared: quit to the title and choose Continue. When the character
      reaches the Roundtable Hold the client saves it as your Archipelago template, so later seeds start from it and
      you just press Continue. (Seeds with pinned layouts don't use the template and need New Game each time.)
+   - **Every later seed: just Continue.** With the game closed, the client removes the copy of your normal character
+     from the template and from each new seed save made from it (verified, with a `.pre-clean` backup; on any
+     problem the save is left as it was). `/cleansaves off` (or `clean_seed_saves = 0` in
+     `%LOCALAPPDATA%\NightreignAP\companion.ini`) turns this off.
 3. Keep the client open while you play. It applies unlocks and sends checks every couple of seconds. Kills made
    while it's closed are caught up when it reconnects.
 

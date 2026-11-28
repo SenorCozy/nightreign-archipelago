@@ -1,6 +1,6 @@
 # Nightreign Archipelago
 
-A Windows Archipelago world and in-game client for Elden Ring Nightreign. Earn checks during expeditions, receive unlocks in game and play on a separate modded save. The current player baseline is **0.0.119, solo alpha**. A fresh-PC install and a complete campaign on that installation are still awaiting player verification.
+A Windows Archipelago world and in-game client for Elden Ring Nightreign. Earn checks during expeditions, receive unlocks in game and play on a separate modded save. The current player baseline is **0.0.120, solo alpha**. A fresh-PC install and a complete campaign on that installation are still awaiting player verification.
 
 ## Play
 

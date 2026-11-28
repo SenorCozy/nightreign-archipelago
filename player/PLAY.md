@@ -34,8 +34,9 @@ Uninstall: **Uninstall.bat** (your seed saves are kept and listed; add `-All` to
 
 **Safety:** nothing in the game folder is modified, and nothing writes to your vanilla save (`NR0000.sl2`). The game
 itself reads it when it creates a new seed save: it copies your normal character into that save's first slot (see
-"First seed: choose New Game" below). Seed saves and the template therefore contain a copy of your normal character;
-keep them private. The mod only loads when you start the game with `/launch` (me3, offline, no EAC, matchmaking blocked). Start from
+"First seed: choose New Game" below). Seed saves therefore start with a copy of your normal character. From 0.0.120 the client removes that copy
+from the template and from each new seed save made from it (game closed, see "Every later seed" below); the first
+seed save and the `.pre-clean` backups still hold it, so keep them private. The mod only loads when you start the game with `/launch` (me3, offline, no EAC, matchmaking blocked). Start from
 Steam as usual for vanilla and online play.
 
 ## Optional helpers (not included; everything else works without them)
@@ -81,9 +82,23 @@ character (copied by the game into the new save). Return to the title and choose
    expedition first, it skips the copy (that save would carry the run into later seeds) and the next new seed asks
    for New Game again.
 
-Every later seed starts from the template: at the title choose **Continue**. Seeds with pinned layouts
-(`pinned_layouts: seeded`) don't use the template, so each of those needs New Game. Use `/maketemplate` (game closed)
-only to replace the template on purpose.
+### Every later seed: just Continue
+Every later seed starts from the template: at the title choose **Continue**. With the game closed, the client
+removes the copy of your normal character from the template (when the game closes after the template was saved) and
+from each new seed save it makes from the template (at `/launch`, before the game starts), so Load Game lists only
+your Archipelago character. It logs "Removed the copy of your normal character from this seed's save". Each edited
+file is checked by reading it back (it decrypts, its checksums are valid, the Archipelago character and your Steam
+account ID are unchanged); the untouched file is kept next to it as `<name>.pre-clean` (the last three). If any
+check fails, the file is put back exactly as it was and the client says so: Continue still loads your Archipelago
+character, and Load Game also lists the copy of your normal character (don't pick it; nothing is sent for it).
+The client never edits a save while Nightreign is running, and never opens `NR0000.sl2`.
+
+To turn this off (for example if a save ever fails to load), type `/cleansaves off` in the client, or put
+`clean_seed_saves = 0` in `%LOCALAPPDATA%\NightreignAP\companion.ini`. `/cleansaves on` turns it back on. To undo
+one edit, close the game and rename `<name>.pre-clean` back to `<name>`.
+
+Seeds with pinned layouts (`pinned_layouts: seeded`) don't use the template, so each of those needs New Game. Use
+`/maketemplate` (game closed) only to replace the template on purpose.
 
 Client commands:
 
@@ -92,6 +107,7 @@ Client commands:
 | `/launch` | start the game for this seed |
 | `/buildmods` | build local Bazaar dialogue, compass art and the connected slot's reward or shop cleanup events before launch |
 | `/maketemplate` | game closed: replace your Archipelago template with this seed's save (the first one is made automatically, see "First seed") |
+| `/cleansaves on\|off` | remove the copy of your normal character from new seed saves made from the template (default on; saved in `companion.ini`) |
 | `/map` | open the map page http://127.0.0.1:38302/ |
 | `/layout` | print this run's layout and its check spots |
 | `/mapinfo off\|presence\|category\|check\|full` | how much the map page reveals (this session) |
