@@ -998,7 +998,11 @@ class NightreignContext(CommonContext):
                 slot_data=lambda: self.slot_data,
                 load_state=lambda: load_state(save),
                 save_state=lambda st: save_state(save, st),
-                dll_get=_get)
+                dll_get=_get,
+                # Own file: the sync loop saves its whole state dict and would undo a craft made meanwhile.
+                load_journal=lambda: load_state(save + ".relics"),
+                save_journal=lambda st: save_state(save + ".relics", st),
+                dll_request=relics.http_request(DLL_URL))
             mappage.ARMORY_API = armory.Armory(
                 received_names=lambda: [ID_TO_ITEM.get(i.item, "") for i in self.items_received],
                 slot_data=lambda: self.slot_data,

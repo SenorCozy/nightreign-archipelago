@@ -9,11 +9,19 @@ thread, so state changes are guarded by a lock and persisted in the per-seed sta
   The page offers one Deep relic per colour; the craft picks the game's Deep shell from the colour, the number of
   effects, the number of curses and the DLC (DEEP_SHELLS). Rules: a bearing effect needs a curse. Free: optional.
   Super Free: any curse anywhere.
+- Token journal (relic lab, 2026-11-25): the build counters live in their own file when the client passes
+  load_journal / save_journal, so the sync loop's whole-state saves can't undo a craft or a purchase (and a craft
+  can't undo the sync loop's cursor). A craft reserves its build and records a pending entry BEFORE asking the game;
+  a definite refusal refunds it, a lost answer keeps it reserved until the player says whether the relic arrived
+  (resolve). A purchase whose answer is lost is settled from the Murk balance when it can be, else the same way.
 """
 from __future__ import annotations
 
 import json
 import threading
+import time
+import urllib.error
+import urllib.request
 from typing import Callable, Dict, List, Optional
 
 from itertools import permutations
@@ -96,18 +104,85 @@ def roll_sorted(pairs: List[tuple]) -> List[tuple]:
 
 RELIC_BUILD = "Relic Build"
 GROUP_PREFIX = "Relic Effects: "
+JOURNAL_KEYS = ("relic_builds_used", "relic_builds_bought", "relic_history")
+UNANSWERED = ("The game didn't answer, so it may or may not have made the relic. Your build stays reserved: look at "
+              "your relics in the Roundtable, then press 'It arrived' or 'It did not arrive' on this page.")
+
+
+def http_request(base: str, timeout: float = 3.0) -> Callable[[str], tuple]:
+    """DLL call that says what happened: ("answer", HTTP status, body) when the in-game client replied,
+    ("refused", None, None) when nothing reached it, ("unknown", None, None) when the answer was lost."""
+    def call(path: str) -> tuple:
+        try:
+            with urllib.request.urlopen(base + path, timeout=timeout) as r:
+                return "answer", r.status, r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            try:
+                body = e.read().decode("utf-8", "replace")
+            except Exception:
+                body = ""
+            return "answer", e.code, body
+        except urllib.error.URLError:
+            # urllib raises URLError only while connecting / sending the request (a refused or timed-out connect;
+            # Windows takes ~2 s to refuse a closed localhost port): the DLL never got it. Errors while waiting for
+            # the reply (read timeout, reset, disconnect) come through raw and land below as "unknown".
+            return "refused", None, None
+        except Exception:
+            return "unknown", None, None
+    return call
+
+
+def _outcome(reply: tuple) -> tuple:
+    """("done", json) / ("failed", text) / ("unknown", None) for a DLL reply that should be JSON with "ok"."""
+    kind, status, body = reply
+    if kind == "refused":
+        return "failed", "in-game client not reachable"
+    if kind != "answer":
+        return "unknown", None
+    try:
+        res = json.loads(body) if body else None
+    except ValueError:
+        res = None
+    if status == 200 and isinstance(res, dict) and res.get("ok"):
+        return "done", res
+    if status != 200:
+        return "failed", (res.get("error") if isinstance(res, dict) and res.get("error") else body) or f"HTTP {status}"
+    if isinstance(res, dict):
+        return "failed", res.get("error") or body
+    return "unknown", None  # a 200 we can't read: the action may have happened
 
 
 class RelicBuilder:
     def __init__(self, received_names: Callable[[], List[str]], slot_data: Callable[[], dict],
                  load_state: Callable[[], dict], save_state: Callable[[dict], None],
-                 dll_get: Callable[[str], Optional[str]]):
+                 dll_get: Callable[[str], Optional[str]], load_journal: Optional[Callable[[], dict]] = None,
+                 save_journal: Optional[Callable[[dict], None]] = None,
+                 dll_request: Optional[Callable[[str], tuple]] = None):
         self.received_names = received_names  # every received item name, with repeats
         self.slot_data = slot_data
         self.load_state = load_state
         self.save_state = save_state
         self.dll_get = dll_get
-        self.lock = threading.Lock()
+        self.load_journal, self.save_journal = load_journal, save_journal
+        # Without dll_request a None answer counts as "not reachable" (the behaviour before the journal).
+        self.dll_request = dll_request or (lambda p: ("answer", 200, r) if (r := dll_get(p)) is not None
+                                           else ("refused", None, None))
+        self.lock = threading.RLock()
+
+    def journal(self) -> dict:
+        """The build counters. A separate journal copies them from the old shared state on first use."""
+        if self.load_journal is None:
+            return self.load_state()
+        with self.lock:
+            j = self.load_journal()
+            if not j.get("migrated"):
+                main = self.load_state()
+                j = {**{k: main[k] for k in JOURNAL_KEYS if k in main}, **j, "migrated": True}
+                self.save_journal(j)
+            return j
+
+    def commit(self, j: dict) -> None:
+        (self.save_journal or self.save_state)(j)
 
     # ------------------------------------------------------------------ state
     def enabled(self) -> bool:
@@ -144,7 +219,7 @@ class RelicBuilder:
             return None
 
     def snapshot(self, with_murk: bool = True) -> dict:
-        st = self.load_state()
+        st = self.journal()
         groups = self.unlocked_groups()
         dlc = bool((self.slot_data() or {}).get("forsaken_hollows", True))
         w = 2 if dlc else 1
@@ -186,6 +261,7 @@ class RelicBuilder:
             "curse_bearing": sorted(CURSE_BEARING),
             "deep_pool": dpool,
             "history": st.get("relic_history", [])[-10:],
+            "pending": st.get("relic_pending"),
         }
 
     # ------------------------------------------------------------------ actions
@@ -267,26 +343,51 @@ class RelicBuilder:
             err = self.validate(shell, effect_ids, curse_ids)
             if err:
                 return {"ok": False, "error": err}
-            st = self.load_state()
+            st = self.journal()
+            if st.get("relic_pending"):
+                return {"ok": False, "pending": st["relic_pending"], "error": UNANSWERED}
             if self.counts(st)["available"] <= 0:
                 return {"ok": False, "error": "No Relic Builds left (receive one, or buy one with Murk)."}
             pairs = self.pairs(effect_ids, curse_ids)
             ids = [e if e else -1 for e, _c in pairs]
             cs = [c if c else -1 for _e, c in pairs]  # c[i] is the curse of e[i] (same roll order)
-            r = self.dll_get(f"/give_relic?id={self.shell_id(shell, pairs)}&e={ids[0]},{ids[1]},{ids[2]}"
-                             f"&c={cs[0]},{cs[1]},{cs[2]}")
-            try:
-                res = json.loads(r) if r else None
-            except ValueError:
-                res = None
-            if not res or not res.get("ok"):
-                return {"ok": False, "error": f"The game didn't accept it: {r or 'in-game client not reachable'}"}
+            entry = {"shell": SHELL_ALIASES[shell], "effects": [RELIC_EFFECTS[e][0] for e in ids if e > 0]
+                     + [f"(curse) {CURSES[c]}" for c in cs if c > 0]}
+            # Reserve first: whatever happens to the answer, this build can't make a second relic.
             st["relic_builds_used"] = st.get("relic_builds_used", 0) + 1
-            st.setdefault("relic_history", []).append(
-                {"shell": SHELL_ALIASES[shell], "effects": [RELIC_EFFECTS[e][0] for e in ids if e > 0]
-                 + [f"(curse) {CURSES[c]}" for c in cs if c > 0]})
-            self.save_state(st)
+            st["relic_pending"] = {"kind": "craft", "entry": entry, "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+            self.commit(st)
+            what, res = _outcome(self.dll_request(f"/give_relic?id={self.shell_id(shell, pairs)}"
+                                                  f"&e={ids[0]},{ids[1]},{ids[2]}&c={cs[0]},{cs[1]},{cs[2]}"))
+            st = self.journal()
+            if what == "unknown":
+                return {"ok": False, "pending": st["relic_pending"], "error": UNANSWERED}
+            st["relic_pending"] = None
+            if what == "failed":
+                st["relic_builds_used"] -= 1
+                self.commit(st)
+                return {"ok": False, "error": f"The game didn't accept it: {res}"}
+            st.setdefault("relic_history", []).append(entry)
+            self.commit(st)
             return {"ok": True, "result": res, "counts": self.counts(st)}
+
+    def resolve(self, arrived: bool) -> dict:
+        """The player's answer for a craft or purchase whose reply was lost: did the relic / the build happen?"""
+        with self.lock:
+            st = self.journal()
+            p = st.get("relic_pending")
+            if not p:
+                return {"ok": False, "error": "Nothing is waiting for an answer."}
+            if p["kind"] == "craft":
+                if arrived:
+                    st.setdefault("relic_history", []).append(p["entry"])
+                else:
+                    st["relic_builds_used"] = st.get("relic_builds_used", 0) - 1
+            elif arrived:
+                st["relic_builds_bought"] = st.get("relic_builds_bought", 0) + 1
+            st["relic_pending"] = None
+            self.commit(st)
+            return {"ok": True, "counts": self.counts(st)}
 
     def buy(self) -> dict:
         with self.lock:
@@ -296,16 +397,30 @@ class RelicBuilder:
             limit = self.purchase_limit()
             if cost <= 0 or limit == 0:
                 return {"ok": False, "error": "Buying Relic Builds is off for this seed."}
-            if limit is not None and self.load_state().get("relic_builds_bought", 0) >= limit:
+            st = self.journal()
+            if st.get("relic_pending"):
+                return {"ok": False, "pending": st["relic_pending"], "error": UNANSWERED}
+            if limit is not None and st.get("relic_builds_bought", 0) >= limit:
                 return {"ok": False, "error": f"Purchase limit reached ({limit} for this seed)."}
-            r = self.dll_get(f"/murk?spend={cost}")
-            try:
-                res = json.loads(r) if r else None
-            except ValueError:
-                res = None
-            if not res or not res.get("ok"):
-                return {"ok": False, "error": (res or {}).get("error") or f"Couldn't spend Murk: {r or 'game not reachable'}"}
-            st = self.load_state()
+            before = self.murk()
+            st["relic_pending"] = {"kind": "buy", "cost": cost, "murk_before": before,
+                                   "time": time.strftime("%Y-%m-%d %H:%M:%S")}
+            self.commit(st)
+            what, res = _outcome(self.dll_request(f"/murk?spend={cost}"))
+            if what == "unknown":  # settle it from the balance when that is unambiguous
+                after = self.murk()
+                if before is not None and after is not None and after in (before, before - cost):
+                    what, res = (("done", {"ok": True, "murk": after}) if after == before - cost
+                                 else ("failed", "The game didn't take the Murk."))
+            st = self.journal()
+            if what == "unknown":
+                return {"ok": False, "pending": st["relic_pending"],
+                        "error": "The game didn't answer and the Murk balance doesn't settle it. If your Murk went "
+                                 f"down by {cost}, press 'It arrived'; otherwise 'It did not arrive'."}
+            st["relic_pending"] = None
+            if what == "failed":
+                self.commit(st)
+                return {"ok": False, "error": res or "Couldn't spend Murk."}
             st["relic_builds_bought"] = st.get("relic_builds_bought", 0) + 1
-            self.save_state(st)
+            self.commit(st)
             return {"ok": True, "murk": res.get("murk"), "counts": self.counts(st)}

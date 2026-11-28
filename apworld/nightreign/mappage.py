@@ -286,7 +286,9 @@ button.primary:hover:not(:disabled){box-shadow:0 0 0 1px rgba(0,0,0,.4) inset,0 
 <div class="pv" id="preview"></div></div>
 <div class="craftrow"><button class="primary" id="craft">Craft relic</button>
 <small>Uses one Relic Build. The relic appears in your relic list (at the Roundtable, outside an expedition, is safest).</small></div>
-<div class="msg" id="result"></div></section>
+<div class="msg" id="result"></div>
+<div id="pending" hidden class="msg bad"><span id="ptext"></span><br>
+<button id="arrived">It arrived</button> <button id="missing">It did not arrive</button></div></section>
 </div><aside class="col side">
 <section><h2>Effect groups<span class="sub" id="groupCount"></span></h2><div class="groups" id="groups"></div>
 <small id="groupHint">Locked groups unlock when you receive their "Relic Effects: …" item.</small></section>
@@ -295,6 +297,7 @@ button.primary:hover:not(:disabled){box-shadow:0 0 0 1px rgba(0,0,0,.4) inset,0 
 <script>
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 let S = null, shell = null, picks = [0, 0, 0], curses = [0, 0, 0];
+let busy = false;  // one request at a time: a double click must not send a second craft or purchase
 const socketColours = {Burning:'red', Drizzly:'blue', Luminous:'yellow', Tranquil:'green'};
 const clean = s => String(s).replace(/\s+/g, ' ').trim();
 const gemSvg = '<svg class="gem" viewBox="0 0 100 120" aria-hidden="true"><use href="#gem"/></svg>';
@@ -342,6 +345,13 @@ async function load(){
       return `<div class="${cur?'cur':''}">${esc(clean(cur ? e.slice(8) : e))}</div>`;
     }).join('') + '</div>';
   }).join('') : '<small>Nothing yet.</small>';
+  // A craft or purchase whose answer was lost: the player says whether it happened (relic token journal).
+  const p = S.pending, pd = document.getElementById('pending');
+  pd.hidden = !p;
+  if(p) document.getElementById('ptext').textContent = p.kind === 'craft'
+    ? `Waiting for your answer: did "${p.entry.shell}: ${p.entry.effects.join(' · ')}" appear in your relics?`
+    : `Waiting for your answer: did a Relic Build purchase take ${p.cost} Murk?`;
+  if(p || busy) buy.disabled = true;
   if(!document.activeElement.closest('.picker')) renderSlots();
 }
 function pickerFields(){
@@ -525,14 +535,22 @@ function check(){
   const slots = S.shells[shell].slots;
   const missing = S.rules && ((!S.shells[shell].deep && picks.includes(0)) || slots.some((s,i) => curseShown(i) && !curses[i]));
   document.getElementById('warn').textContent = missing && picks.some(Boolean) ? 'Fill each effect and required curse slot.' : '';
-  document.getElementById('craft').disabled = !S.enabled || !picks.some(Boolean) || missing || S.counts.available <= 0;
+  document.getElementById('craft').disabled = busy || !S.enabled || !picks.some(Boolean) || missing || S.counts.available <= 0 || !!S.pending;
   document.querySelectorAll('#slots .slot').forEach((el,i) => el.classList.toggle('filled', !!picks[i]));
   document.getElementById('st2').classList.toggle('done', picks.some(Boolean) && !missing);
   document.getElementById('st3').classList.toggle('done', !document.getElementById('craft').disabled);
   preview();
 }
+for(const [id, v] of [['arrived', 1], ['missing', 0]]) document.getElementById(id).onclick = async () => {
+  const r = await (await fetch(`/relics/resolve?arrived=${v}`, {cache:'no-store'})).json();
+  const el = document.getElementById('result'); el.className = 'msg ' + (r.ok ? 'ok' : 'bad');
+  el.textContent = r.ok ? (v ? 'Recorded: it arrived.' : 'Recorded: it did not arrive (build returned).') : r.error; load();
+};
 document.getElementById('craft').onclick = async () => {
-  const r = await (await fetch(`/relics/craft?shell=${encodeURIComponent(shell)}&e=${picks.join(',')}&c=${curses.join(',')}`, {cache:'no-store'})).json();
+  if(busy) return; busy = true; document.getElementById('craft').disabled = true;
+  let r;
+  try { r = await (await fetch(`/relics/craft?shell=${encodeURIComponent(shell)}&e=${picks.join(',')}&c=${curses.join(',')}`, {cache:'no-store'})).json(); }
+  finally { busy = false; }
   const el = document.getElementById('result');
   el.className = 'msg ' + (r.ok ? 'ok' : 'bad');
   el.textContent = r.ok ? `Crafted! Check your relics. (read back: ${JSON.stringify(r.result.read_back)})` : r.error;
@@ -540,7 +558,9 @@ document.getElementById('craft').onclick = async () => {
   load();
 };
 document.getElementById('buy').onclick = async () => {
-  const r = await (await fetch('/relics/buy', {cache:'no-store'})).json();
+  if(busy) return; busy = true; document.getElementById('buy').disabled = true;
+  let r;
+  try { r = await (await fetch('/relics/buy', {cache:'no-store'})).json(); } finally { busy = false; }
   const el = document.getElementById('result'); el.className = 'msg ' + (r.ok ? 'ok' : 'bad');
   el.textContent = r.ok ? 'Bought a Relic Build.' : r.error; load();
 };
@@ -892,6 +912,8 @@ class _Handler(BaseHTTPRequestHandler):
                 "application/json"
         elif url.path == "/relics/buy":
             body, ctype = json.dumps(RELIC_API.buy()).encode(), "application/json"
+        elif url.path == "/relics/resolve" and q.get("arrived", [""])[0] in ("0", "1"):
+            body, ctype = json.dumps(RELIC_API.resolve(q["arrived"][0] == "1")).encode(), "application/json"
         elif url.path == "/armory":
             body, ctype = ARMORY_PAGE.encode(), "text/html; charset=utf-8"
         elif url.path.startswith("/armory/") and ARMORY_API is None:
