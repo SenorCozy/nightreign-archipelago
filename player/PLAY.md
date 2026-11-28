@@ -109,6 +109,11 @@ build each Nightfarer's **starting loadout** from what you've unlocked:
 - `armory_loadout_reset` (default on): every loadout clears when you come back from an expedition, so you pick
   again for each run
 
+Items (goods) are packed when the Roundtable Hold loads, while weapons and talismans apply on departure. An item
+picked while you are already in the Hold joins the expedition after the next Hold load: come back from an
+expedition, or quit to the title screen and Continue, before departing. The companion says so when it happens
+(0.0.118).
+
 Save, and your next expedition starts with that loadout. Each Nightfarer keeps their own. Clear it to go back to
 vanilla.
 
@@ -149,6 +154,10 @@ map/equipment/status/system menus pause too, set those lines to `true` in
 - **Relic vessels.** `chalice_unlocks: ap_items`: every Urn / Goblet / Chalice / Grail except each Nightfarer's starting Urn is an item ("Chalice: Raider's Goblet"); buying it or its Remembrance no longer unlocks it.
 - **Relic builder rules.** The builder makes standard relics (any colour, chalice slots 1-3) and Deep of Night relics (slots 4-6) with 1-3 effects; a curse goes with each curse-bearing (☠) Deep effect. `relic_mode: relic_builder` = no rules: any unlocked effects in any slot, curses optional on ☠ effects. `relic_builder_rules` = only relics the game itself could roll: standard relics fill all three slots from each slot's own effect list, Deep relics take 1-3 Deep effects with a curse on each ☠ effect, no two effects that exclude each other; effects are put in the game's roll order automatically. Curses never need unlocking. Chalice-wide rules (stacking across relics, slot colours) are the game's own when you equip. The page marks effects that don't stack with themselves with ⊘ (a second relic with the same effect adds nothing).
 - `orb_ap_scale_merchant`: the Scale-Bearing Merchant's talisman orb (also Libra's) offers the AP card too.
+- `scarab_check` (0.0.118, EXPERIMENTAL, default off): one extra check, "Scarab: Talisman Pickup". The first scarab
+  talisman you pick up sends it, once per seed; the talisman stays in your inventory as normal. Killing a scarab or
+  letting it escape sends nothing, and afterwards scarab drops are back to normal. Scarabs aren't on every route,
+  so this check only holds filler. It passed a lab test; scarabs that drop several items are untested.
 - `orb_ap_items: 0-10`: Archipelago cards in dormant power orbs. The next field-boss orb you open offers a card named "<item> for <player>" in place of one normal choice. Choosing it sends the check; it works like a passive (no slot to pick, nothing in your inventory). Skip it and it comes back on a later orb; once every AP card is taken, orbs are normal again. `orb_ap_progression` (default on) lets them hold progression.
 - `merchant_ap_items: 0-3` / `bazaar_ap_items: 0-3` (experimental): Archipelago items for sale. The castle and Spirit Shelter merchants (for runes) and the Small Jar Bazaar in the Roundtable Hold (for Murk) each sell that many, listed as "<item> for <player>". Buying one sends the check. Prices: `merchant_ap_price`, `bazaar_ap_price`. `wandering_merchant_ap_items: 0-3` (price `wandering_merchant_ap_price`) does the same at the Wandering Merchant, the field merchant who only shows up on some maps (huts on a raft on the map), so his slots only hold filler/useful items. Nothing in the game files changes: the client borrows a hidden shop entry while the game runs.
 - **In-game Archipelago menu (optional, build it once with `/buildmods`; see FEATURES.md for what it needs):** talk to the Small Jar Bazaar in the Roundtable Hold. With the Armory on (or Bazaar AP items in the seed) it offers "Archipelago Armory" (pages for Weapons / Talismans / Items: take an unlocked entry to add it to your current Nightfarer's starting loadout, take it again to remove it), "Archipelago Shop" (the Bazaar AP items, for Murk) and "Change Nightfarer" (the game's Character Selection). Without the Armory or Bazaar AP items it's the normal Bazaar. (From player candidate 0.0.109, /buildmods also builds the compass artwork for AP item tiles and details.) If you load into the Roundtable as a Nightfarer you haven't unlocked, the client switches you to an unlocked one; if the model still shows the old one, use "Change Nightfarer".
@@ -188,6 +197,9 @@ map/equipment/status/system menus pause too, set those lines to `true` in
   DLC Nightlords and maps if you own the DLC. Known gaps: after a Deep of Night run the results show "An error has
   occurred. Closing results." on the Deep of Night Progress page (your rewards are already given), and the
   Journal's Result History is unavailable offline.
+- **Deep of Night info card (0.0.118, not yet tested in game).** Offline, the game hides the info card beside the
+  Deep of Night row. The in-game client now shows it, as it is online, whenever it opens Deep of Night offline;
+  it should show the companion's "next run at Depth N" description.
 - **Result history and depth choice (0.0.116).** The companion keeps its own result history for every seed:
   type `/results` (or `/results 30`) or see "Result history" on the map page (win or loss, day, enemies felled,
   Deep of Night depth, target Nightlord and map when the in-game client reports them). With Deep of Night
@@ -202,7 +214,7 @@ map/equipment/status/system menus pause too, set those lines to `true` in
 
 ## Known gaps (alpha)
 
-The Hero Builder development trial has a Hold editor under F5. Draft the whole recipe, then choose **Apply Build** or **Discard**. A token seed gives the first changed build free and shows the cost of later changes before Apply. Cross-hero actions, body and stat changes use the matched developer checkout and a fresh `/launch hero-trial`. The regular game launch can be used for the initial Hold visit. Passive suppression and cross-hero passive swaps currently support Guardian, Duchess and Ironeye as movement actors. The native portraits, guide text and icons can still follow the movement actor.
+The Hero Builder development trial has a Hold editor under F5. Draft the whole recipe, then choose **Apply Build** or **Discard**. From 0.0.118 an Empty slot keeps the Nightfarer's own stock passive, skill or ultimate instead of removing it; the stock skill and ultimate still stay locked until their Hero Builder item arrives. A token seed gives the first changed build free and shows the cost of later changes before Apply. Cross-hero actions, body and stat changes use the matched developer checkout and a fresh `/launch hero-trial`. The regular game launch can be used for the initial Hold visit. Passive suppression and cross-hero passive swaps currently support Guardian, Duchess and Ironeye as movement actors. The native portraits, guide text and icons can still follow the movement actor.
 
 If the expedition overlay says it is locating you, move into open terrain until the player marker returns before taking a church flask. If a pickup already triggered the unknown-position message, its named check stays available on a later expedition. For AP shop placeholders, run `/buildmods` with the game closed and then `/launch` to load the cleanup events.
 
