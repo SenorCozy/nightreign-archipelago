@@ -6,6 +6,8 @@ tools you download yourself; we can't bundle them (their licenses don't allow it
 
 ## Solo alpha test notes
 
+0.0.118: an Empty Hero Builder slot keeps the stock ability (so a build with one unlocked ultimate and the other slots Empty can be applied); the in-game client shows the Deep of Night info card offline (not yet tested in game); the EXPERIMENTAL opt-in `scarab_check` (first scarab talisman pickup is a check; passed a lab test); and an Armory note when an item pick has to wait for the next Hold load.
+
 0.0.117 redesigns the relic builder page (per-slot fragment search, legal-completion filtering in rules mode, live preview), adds the EXPERIMENTAL `relic_mode: relic_builder_super_free` (not yet tested in game), and lets the companion accept the current in-game Hero Builder panel (header version 4), which had been read-only.
 
 0.0.116 adds a Deep of Night companion: a result history of your finished expeditions (map page and `/results`), a depth choice for the next runs (`/depth` or the map page), the Deep of Night menu row re-opened right after a save reload, and the next depth and score on that menu row. These passed a lab session on 2026-11-27 (the menu row text was checked offline only). `deep_of_night: only` with its goals and Nightlord checklist is new and EXPERIMENTAL: not yet tested in game.
