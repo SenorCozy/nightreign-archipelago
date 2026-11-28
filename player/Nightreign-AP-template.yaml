@@ -154,4 +154,9 @@ Elden Ring Nightreign:
   deep_of_night_check_types: [depth_wins, wins]  # depth_wins, reach_depth (ap_rating), wins
   deep_of_night_win_checks: 3
   deep_of_night_loss_penalty: vanilla            # ap_rating: vanilla | gentle | none
+  # deep_of_night: only (0.0.116, EXPERIMENTAL, not yet tested in game)
+  deep_of_night_goal: wins                       # wins | depth | nightlords
+  deep_of_night_goal_wins: 5                     # 1-30
+  deep_of_night_goal_depth: 3                    # 1-5
+  deep_of_night_checklist: off                   # off | nightlords | nightlords_and_everdark
   death_link: false

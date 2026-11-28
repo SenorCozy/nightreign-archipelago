@@ -31,7 +31,7 @@ from NetUtils import ClientStatus
 
 from . import GAME, ITEM_TABLE, LOCATION_TABLE, everdark_item, expedition_item
 from . import armory, currency, exppool, layout, mappage, relics, orbap, seedpaths, setpieces, shopap, talkmenu, tier_data
-from . import player_icons
+from . import deepnight, player_icons
 from .hero_session import HOLD_MAP, HeroSession, edit_area
 from .shifted_data import EARTH_NAMES, PATTERN_EARTH, SHIFTED_POIS
 from .armory_data import KIT_FIELDS
@@ -858,6 +858,45 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         logger.info("\n".join(lines))
         return True
 
+    def _cmd_depth(self, value: str = "") -> bool:
+        """Deep of Night depth: '/depth' shows the unlocked range, '/depth N' plays depth N from the next departure,
+        '/depth max' follows the highest unlocked depth (the default)."""
+        ctx = self.ctx
+        dn = (ctx.slot_data or {}).get("deep_of_night")
+        if not dn:
+            logger.info("This seed has no Deep of Night options.")
+            return False
+        lo, hi = ctx.depth_range()
+        pending = getattr(ctx, "don_choice_pending", None)
+        cur = pending if pending is not None else load_state(context_save(ctx)).get("don_choice")
+        if not value:
+            logger.info(f"Deep of Night ({dn.get('depth_model')}): depths {lo}-{hi} unlocked (limit "
+                        f"{dn['depth_limit']}). Next run: Depth {deepnight.chosen_depth(lo, hi, cur)} "
+                        f"({'highest unlocked' if cur in (None, 'max') else 'your choice'}). "
+                        + ("/depth N or /depth max to change." if lo < hi else "Nothing to choose yet."))
+            return True
+        choice, err = deepnight.parse_choice(value, lo, hi)
+        if err:
+            logger.info(err)
+            return False
+        ctx.don_choice_pending = choice
+        logger.info("Deep of Night: next runs at "
+                    + ("the highest unlocked depth" if choice == "max" else f"Depth {choice}")
+                    + ". It applies before your next departure (a run in progress keeps its depth).")
+        return True
+
+    def _cmd_results(self, count: str = "10") -> bool:
+        """Show the last finished expeditions of this seed (AP-side result history); '/results 30' shows more."""
+        hist = load_state(context_save(self.ctx)).get(deepnight.HISTORY_KEY, [])
+        if not hist:
+            logger.info("No finished expeditions recorded for this seed yet.")
+            return True
+        n = int(count) if count.isdigit() else 10
+        sm = deepnight.summary(hist)
+        logger.info("\n".join([f"Results: {sm['runs']} runs, {sm['wins']} wins (Deep of Night {sm['don_wins']}/"
+                                f"{sm['don_runs']})"] + ["  " + deepnight.describe(e) for e in hist[-n:][::-1]]))
+        return True
+
     def _cmd_layout(self) -> bool:
         """Print the detected map layout and its boss POIs."""
         logger.info(layout.text_summary(mappage.STATE))
@@ -912,6 +951,10 @@ class NightreignContext(CommonContext):
         self.armory_session: Optional[str] = None   # DLL session the Armory cache below belongs to
         self.armory_written: Dict[tuple, int] = {}   # (CharaInitParam row, field) -> value currently in the game
         self.armory_applied: Optional[tuple] = None  # (session, armory version, unlock count) last fully applied
+        self.don_choice_pending = None  # /depth or map-page choice, stored into the seed state by sync_stats
+        self.don_range: Optional[tuple] = None
+        self.last_layout_label: Optional[str] = None
+        mappage.DEPTH_SET = self.set_depth_choice
 
     async def server_auth(self, password_requested: bool = False) -> None:
         if password_requested and not self.password:
@@ -1225,7 +1268,8 @@ class NightreignContext(CommonContext):
         sets = {int(k): v for k, v in sd.get("location_flag_sets", {}).items()}
         counts = {int(k): v for k, v in sd.get("count_locations", {}).items()}
         field = sorted(sd.get("field_flags", []))
-        if not sets and not counts and not sd.get("church_locations") and not sd.get("exp_pool"):
+        if not sets and not counts and not sd.get("church_locations") and not sd.get("exp_pool") \
+                and not sd.get("deep_of_night"):
             return
         night = (7502, 7507)
         gaol_bits = (8145, 8146, 8147, 8148)
@@ -1462,9 +1506,9 @@ class NightreignContext(CommonContext):
                 for _ in range(replace_takes):
                     state["flask_op_seq"] = int(state.get("flask_op_seq", 0)) + 1
                     ops.append({"op": state["flask_op_seq"], "session": getattr(self, "shop_session", None)})
-        if sd.get("deep_of_night") or any(key == "kills" for key, _n in counts.values()):
-            # Day of the run from the in-run night-boss flags: 7502 = Day 1 night boss down, 7507 = Day 2's
-            await self.sync_stats(state, c, sd.get("deep_of_night"), 3 if 7507 in on else 2 if 7502 in on else 1)
+        # Every seed: the result history needs /stats too (one read-only request per pass).
+        # Day of the run from the in-run night-boss flags: 7502 = Day 1 night boss down, 7507 = Day 2's
+        new += await self.sync_stats(state, c, sd.get("deep_of_night"), 3 if 7507 in on else 2 if 7502 in on else 1)
         save_state(save_name, state)  # change-log cursor, counters, church checks and flask debt: one commit
         if replace:
             await self.apply_flask_replace(save_name)
@@ -1472,27 +1516,38 @@ class NightreignContext(CommonContext):
         if new:
             await self.send_msgs([{"cmd": "LocationChecks", "locations": new}])
 
-    async def sync_stats(self, state: dict, c: dict, dn: Optional[dict], day: int = 1) -> None:
-        """Enemies felled milestones and Deep of Night (staged prototype, Opus Nov 27). Reads the DLL's read-only
-        /stats (seeds/kill-count-research/NOTES.md). Kills: the per-run counter with the count_up rule (add increases,
-        follow resets), plus a lifetime backstop (normal + Depths totals minus the total seen on the first loaded sync)
-        that recovers whole runs played while the companion was closed and never subtracts.
-        Deep of Night: an expedition ended when the total-expeditions counter rises; the session's Depths marker
-        (S+0x3d == 2) says it was a Deep of Night run, and a rise in total wins (or S+0x3c) that it was won. The depth
-        that run used is the one written before it departed. Then the next depth is written with /deepnight."""
+    async def sync_stats(self, state: dict, c: dict, dn: Optional[dict], day: int = 1) -> List[int]:
+        """Enemies felled milestones, the AP-side result history and Deep of Night (staged prototype, Opus Nov 27).
+        Reads the DLL's read-only /stats (seeds/kill-count-research/NOTES.md). Kills: the per-run counter with the
+        count_up rule (add increases, follow resets), plus a lifetime backstop (normal + Depths totals minus the total
+        seen on the first loaded sync) that recovers whole runs played while the companion was closed and never
+        subtracts.
+        Run end: the total-expeditions counter rises. It goes into the result history (state["results"], one entry
+        per expedition number). The session's Depths marker (S+0x3d == 2) says it was a Deep of Night run, and a rise
+        in total wins (or S+0x3c) that it was won. The run's depth is /stats "depth" (S+0x54) when the DLL reports
+        it, else the depth written before it departed. Then the next depth (the player's /depth choice clamped to the
+        unlocked range, default the highest) is written with /deepnight.
+        Returns Deep of Night checklist locations found this pass (already journalled in state["pending_locs"])."""
+        found: List[int] = []
         r = await self.dll("/stats")
         try:
             st = json.loads(r) if r else None
         except ValueError:
             st = None
         if not st or not st.get("ok"):
-            return
-        kills = int(st.get("kills", -1))
+            return found
+        kills, great = int(st.get("kills", -1)), int(st.get("great_kills", -1))
         if kills >= 0:
             previous = int(state.get("kills_value", 0))
             if kills > previous:
                 c["kills"] = c.get("kills", 0) + kills - previous
+            # this run's peak (the session counter resets when the next run starts): for the result history
+            state["run_kills_peak"] = kills if kills < previous else max(int(state.get("run_kills_peak", 0)), kills)
             state["kills_value"] = kills
+        if great >= 0:
+            previous = int(state.get("great_value", 0))
+            state["run_great_peak"] = great if great < previous else max(int(state.get("run_great_peak", 0)), great)
+            state["great_value"] = great
         life = [int(st.get(k, -1)) for k in ("life_kills", "life_kills_depths")]
         if min(life) >= 0 and int(st.get("expeditions", -1)) >= 0:
             # Only once a save is loaded (the title screen may read zeros, then the save's totals)
@@ -1503,32 +1558,54 @@ class NightreignContext(CommonContext):
                 if sum(life) < base:  # a different / restored save: re-baseline, never subtract
                     state["kills_life_base"] = base = sum(life)
                 c["kills"] = max(c.get("kills", 0), sum(life) - base)
-        if not dn:
-            return
         exped, wins = int(st.get("expeditions", -1)), int(st.get("wins", -1))
         mode, won_byte = int(st.get("session_mode", -1)), int(st.get("session_won", -1))
-        rating = int(state.get("don_rating", dn["ratings"][dn["start_depth"] - 1]))
+        try:
+            # S+0x54 (live-verified Nov 27): "session_depth" in the 0.0.115+ in-game client
+            live_depth = int(st.get("depth", st.get("session_depth", 0)) or 0)
+        except (TypeError, ValueError):
+            live_depth = 0
+        if mode == 2 and 1 <= live_depth <= 5:
+            state["don_actual_depth"] = live_depth
+        start = int(dn["start_depth"]) if dn else 1
+        rating = int(state.get("don_rating", dn["ratings"][start - 1])) if dn else 0
+        checklist = (dn or {}).get("checklist") or {}
+        ended_don = False
         if exped >= 0 and wins >= 0:
             last = state.get("don_expeditions")
             if last is None or exped < last:
                 state["don_expeditions"], state["don_wins_seen"] = exped, wins
             elif exped > last:
                 won = wins > int(state.get("don_wins_seen", wins)) or won_byte > 0
-                run_depth = int(state.get("don_run_depth", dn["start_depth"]))
-                if 1 <= int(st.get("session_depth", -1)) <= 5:  # the game's own record of the run's depth (S+0x54)
-                    run_depth = int(st["session_depth"])
+                is_don = mode == 2
+                run_depth = int(state.pop("don_actual_depth", 0) or 0) or \
+                    int(state.get("don_run_depth", start)) if is_don else None
+                # (don_run_day: pre-history key; a stale 3 from an older win leaked into a Day 1 loss, live Nov 27)
+                state.pop("don_run_day", None)
+                run_day = max(int(state.pop("run_day", 1)), 1)
+                state["run_day_hold"] = True  # ignore stale night flags until they read Day 1 again
                 logger.info(f"Nightreign: expedition ended (won={won}, session mode {mode}, Deep of Night depth "
-                            f"{run_depth if mode == 2 else '-'}).")
-                if mode == 2:
-                    run_day = int(state.pop("don_run_day", 1))
+                            f"{run_depth if is_don else '-'}).")
+                entry = deepnight.make_entry(
+                    exped, won, is_don, run_depth, run_day, max(kills, int(state.get("run_kills_peak", 0))),
+                    max(great, int(state.get("run_great_peak", 0))),
+                    st.get("target_name") or (st.get("target") if isinstance(st.get("target"), str) else None),
+                    st.get("map"),
+                    getattr(self, "last_layout_label", None) or None, missed=exped - last - 1)
+                if deepnight.record_result(state, entry):
+                    logger.info("Nightreign: result " + deepnight.describe(entry))
+                if is_don and dn:
+                    ended_don = True
                     if won:
                         c["don_wins"] = c.get("don_wins", 0) + 1
                         c["don_depth_won"] = max(c.get("don_depth_won", 0), run_depth)
                         rating += 200
+                        found += deepnight.checklist_match(
+                            checklist, st.get("target_row", st.get("target")))
                     else:
                         loss = {"vanilla": 1.0, "gentle": 0.5}.get(dn.get("loss_penalty"), 0.0)
                         # vanilla Day 1 / 2 / 3 loss: Depth 2 200/100/0 ... Depth 5 800/700/600 (3-4 interpolated)
-                        base_loss = (0, 0, 200, 400, 600, 800)[run_depth]
+                        base_loss = (0, 0, 200, 400, 600, 800)[max(0, min(5, run_depth))]
                         rating -= int(loss * (max(0, base_loss - 100 * (run_day - 1)) if base_loss else 0))
                     logger.info(f"Nightreign: Deep of Night run on Day {run_day}"
                                 + (f"; rating now {max(rating, 0)}." if dn.get("depth_model") == "ap_rating" else "."))
@@ -1536,20 +1613,34 @@ class NightreignContext(CommonContext):
                     rating = max(rating, floor)
                     state["don_rating"] = rating
                 state["don_expeditions"], state["don_wins_seen"] = exped, wins
-        start, limit = dn["start_depth"], dn["depth_limit"]
-        model = dn.get("depth_model")
-        if model == "progressive_items":
-            depth = start + sum(1 for i in self.items_received if i.item == dn["depth_item"])
-        elif model == "ap_rating":
-            depth = max(start, sum(1 for v in dn["ratings"] if rating >= v))
+        # the furthest day seen in this run (flags may clear before the results are read)
+        if "run_day" not in state and "run_day_hold" not in state:
+            state["run_day_hold"] = True  # new state: night flags may be left over from the last run
+        if state.get("run_day_hold"):
+            if day <= 1:
+                state.pop("run_day_hold", None)
+                state["run_day"] = 1
         else:
-            depth = start
-        depth = max(1, min(limit, depth))
-        c["don_depth"] = max(c.get("don_depth", 0), depth)
+            state["run_day"] = max(int(state.get("run_day", 1)), day)
+        if not dn:
+            return found
+        if checklist:
+            in_run = mode == 2 or ended_don
+            if in_run or "don_lord_base" not in state:
+                # the first read of each run re-baselines: only flags that turn on during the run count
+                found += await self.sync_don_checklist(state, checklist, in_run and bool(state.get("don_lord_run")))
+            state["don_lord_run"] = mode == 2
+        items = sum(1 for i in self.items_received if i.item == dn["depth_item"])
+        lo, hi = deepnight.unlocked_range(dn, items, rating)
+        self.don_range = (lo, hi)
+        c["don_depth"] = max(c.get("don_depth", 0), hi)
+        pick = getattr(self, "don_choice_pending", None)
+        if pick is not None:  # /depth or the map page (applied here so the state file has one writer)
+            self.don_choice_pending = None
+            state["don_choice"] = pick
+        depth = deepnight.chosen_depth(lo, hi, state.get("don_choice"))
         if mode != 2:  # not inside (or on the results of) a Deep of Night run: this is the next run's depth
             state["don_run_depth"] = depth
-        else:  # the furthest day seen in this run (flags may clear before the results are read)
-            state["don_run_day"] = max(int(state.get("don_run_day", 1)), day)
         if depth != getattr(self, "don_depth_sent", None):
             res = await self.dll(f"/deepnight?bypass=1&depth={depth}")
             if res and '"ok":true' in res:
@@ -1560,6 +1651,65 @@ class NightreignContext(CommonContext):
                 self.don_warned = True
                 logger.warning("Nightreign: this in-game client can't open Deep of Night offline (no /deepnight "
                                f"bypass): {res.strip() if res else 'no answer'}")
+        await self.sync_don_menu_text(dn, lo, hi, depth, c, rating, state)
+        if found:
+            state["pending_locs"] = sorted({int(x) for x in state.get("pending_locs", [])} | set(found))
+            names = ", ".join(checklist.get(str(f), {}).get("name", str(f)) for f in found)
+            logger.info(f"Nightreign: Deep of Night checklist: {names}.")
+        if dn.get("goal") and not self.goal_sent:
+            done = set(self.checked_locations) | set(found) | {int(x) for x in state.get("pending_locs", [])}
+            met, text = deepnight.goal_status(dn, c, done)
+            if met:
+                await self.send_msgs([{"cmd": "StatusUpdate", "status": ClientStatus.CLIENT_GOAL}])
+                self.goal_sent = True
+                logger.info(f"Nightreign: goal complete! ({text})")
+        return found
+
+    async def sync_don_menu_text(self, dn: dict, lo: int, hi: int, depth: int, c: dict, rating: int,
+                                 state: dict) -> None:
+        """Show the next run's depth and the score on the Expeditions menu's Deep of Night row (in-memory text only).
+        Written when it changes, and re-written about once a minute in case the game reloaded its text."""
+        goal_text = None
+        if dn.get("goal"):
+            done = set(self.checked_locations) | {int(x) for x in state.get("pending_locs", [])}
+            goal_text = deepnight.goal_status(dn, c, done)[1]
+        texts = deepnight.menu_text(dn, lo, hi, depth, c, rating, goal_text)
+        now = time.monotonic()
+        if texts == getattr(self, "don_menu_sent", None) and now - getattr(self, "don_menu_at", 0.0) < 60:
+            return
+        gc, sc = deepnight.MENU_FMG
+        ok = True
+        for mid, text in zip((deepnight.MENU_NAME_ID, deepnight.MENU_DESC_ID), texts):
+            r = await self.dll(f"/text?gc={gc}&sc={sc}&id={mid}&set={urllib.parse.quote(text, safe='')}")
+            ok &= bool(r) and '"ok":true' in r
+        self.don_menu_at = now
+        if ok:
+            if texts != getattr(self, "don_menu_sent", None):
+                logger.info(f"Nightreign: Deep of Night menu row now shows Depth {depth}.")
+            self.don_menu_sent = texts
+        elif not getattr(self, "don_menu_warned", False):
+            self.don_menu_warned = True
+            logger.warning("Nightreign: couldn't write the Deep of Night menu text (the overlay still shows the depth).")
+
+    async def sync_don_checklist(self, state: dict, checklist: dict, counting: bool) -> List[int]:
+        """Deep of Night Nightlord checklist (only mode): a Nightlord / Everdark defeat flag that turns on during a Deep
+        of Night run checks that entry. The flags are assumed shared with normal runs (to verify live). Read only
+        inside Deep of Night runs; the first read of a run (counting False) merges whatever is already on into the
+        baseline, so flags from the template save or from outside Deep of Night never count."""
+        flags = sorted({f for e in checklist.values() for f in e.get("flags", [])})
+        vals = await self.read_flags(flags) if flags else None
+        if vals is None:
+            return []
+        on = {f for f, v in vals.items() if v == "1"}
+        if "don_lord_base" not in state:
+            state["don_lord_base"] = sorted(on)
+            return []
+        base = set(state["don_lord_base"])
+        if not counting:
+            state["don_lord_base"] = sorted(base | on)  # already on when the run started: not this run's kill
+            return []
+        return [int(loc) for loc, e in checklist.items()
+                if int(loc) not in self.checked_locations and any(f in on and f not in base for f in e.get("flags", []))]
 
     async def apply_flask_replace(self, save_name: str) -> None:
         """church_flask_reward: replace: the church's flask charge becomes the AP item. One /flask?take=1&op=N per
@@ -1734,6 +1884,9 @@ class NightreignContext(CommonContext):
                 self._shop_map_scout = connection
         state["shops"] = mappage.shop_inventory(self, level)
         state["progress"] = self.progress()
+        state["deep_night"] = self.deep_night_page()
+        if cands and state.get("label"):
+            self.last_layout_label = state["label"]  # for the result history (the run's map)
         mappage.STATE = state
         key = (tuple(cands), how)
         if key != self.layout_key:
@@ -2558,6 +2711,64 @@ class NightreignContext(CommonContext):
                         self.pin_weights[sid] = int(before)
         self.pin_se_zeroed = not active
 
+    def depth_range(self) -> tuple:
+        """(lowest, highest) Deep of Night depth the player may choose now."""
+        dn = (self.slot_data or {}).get("deep_of_night")
+        if not dn:
+            return 1, 1
+        state = load_state(context_save(self))
+        rating = int(state.get("don_rating", dn["ratings"][int(dn["start_depth"]) - 1]))
+        items = sum(1 for i in self.items_received if i.item == dn["depth_item"])
+        return deepnight.unlocked_range(dn, items, rating)
+
+    def set_depth_choice(self, value: str) -> dict:
+        """Map page: choose the depth for the next runs (same rules as /depth). Runs on the page's thread, so it
+        only sets don_choice_pending; sync_stats stores it in the seed state."""
+        if not (self.slot_data or {}).get("deep_of_night"):
+            return {"ok": False, "error": "This seed has no Deep of Night options."}
+        lo, hi = self.depth_range()
+        choice, err = deepnight.parse_choice(value, lo, hi)
+        if err:
+            return {"ok": False, "error": err}
+        self.don_choice_pending = choice
+        logger.info("Deep of Night (map page): next runs at "
+                    + ("the highest unlocked depth." if choice == "max" else f"Depth {choice}."))
+        return {"ok": True, "choice": choice}
+
+    def deep_night_page(self) -> dict:
+        """Map page block: the result history (every seed) and the Deep of Night depth picker."""
+        state = load_state(context_save(self))
+        hist = state.get(deepnight.HISTORY_KEY, [])
+        out = {"history": [deepnight.describe(e) for e in hist[-25:][::-1]], "summary": deepnight.summary(hist)}
+        dn = (self.slot_data or {}).get("deep_of_night")
+        if dn:
+            lo, hi = self.depth_range()
+            pending = getattr(self, "don_choice_pending", None)
+            cur = pending if pending is not None else state.get("don_choice")
+            out.update(enabled=True, lo=lo, hi=hi, limit=dn["depth_limit"], model=dn.get("depth_model"),
+                       choice=cur if cur is not None else "max", next=deepnight.chosen_depth(lo, hi, cur),
+                       goal=deepnight.goal_status(dn, state.get("counters", {}),
+                                                  set(self.checked_locations))[1] if dn.get("goal") else "")
+        return out
+
+    async def watch_deep_night(self) -> None:
+        """Re-open the Deep of Night row quickly after a save (re)load. Quit-to-title reloads the save's flags and
+        clears 130 until sync_once's full pass sets it again (live Nov 27: the row was missing for a few seconds).
+        One small /flags read every 0.5 s, and only while the slot owns Deep of Night."""
+        item = ITEM_TABLE["Deep of Night"]
+        want = f"{SAVE_LOADED_FLAG}=1,{DEEP_OF_NIGHT_FLAG}=0"
+        while not self.exit_event.is_set():
+            try:
+                if self.slot_data and self.dll_ok and not getattr(self, "wrong_process", None) \
+                        and any(i.item == item for i in self.items_received):
+                    r = await self.dll(f"/flags?ids={SAVE_LOADED_FLAG},{DEEP_OF_NIGHT_FLAG}")
+                    if r == want:
+                        await self.dll(f"/set?id={DEEP_OF_NIGHT_FLAG}&v=1")
+                        logger.info("Nightreign: Deep of Night row re-opened after a save load.")
+            except Exception:  # noqa: BLE001 (best effort; the full pass enforces it too)
+                pass
+            await asyncio.sleep(0.5)
+
     def progress(self) -> dict:
         """Checks done/total per category (from the server's checked/missing lists) plus counter values."""
         cats = [("Nightlords", ("Defeat Gladius", "Defeat Adel", "Defeat Gnoster", "Defeat Maris", "Defeat Libra",
@@ -3239,6 +3450,11 @@ class NightreignContext(CommonContext):
         writes = []
         start = (self.slot_data or {}).get("start_expedition", FREE_EXPEDITION)
         vanilla_free = start == FREE_EXPEDITION  # else Tricephalos is an item like the rest (experimental)
+        # deep_of_night: only: every normal expedition row (Tricephalos and the Everdark rows too) stays locked; the
+        # slot has no expedition items, so `have` never opens one. Deep of Night itself is flag 130 (sync_once).
+        don_only = ((self.slot_data or {}).get("deep_of_night") or {}).get("mode") == "only"
+        if don_only:
+            vanilla_free = False
         for nl in NIGHTLORDS:
             if nl.expedition == FREE_EXPEDITION and vanilla_free:
                 continue
@@ -3254,7 +3470,9 @@ class NightreignContext(CommonContext):
         for nl in NIGHTLORDS:
             if nl.everdark_row is None:
                 continue
-            if separate:
+            if don_only:
+                flag = FLAG_ALWAYS_OFF
+            elif separate:
                 flag = FLAG_ALWAYS_ON if everdark_item(nl) in have else FLAG_ALWAYS_OFF
             else:
                 owned = (nl.expedition == FREE_EXPEDITION and vanilla_free) or expedition_item(nl) in have
@@ -3515,8 +3733,8 @@ class NightreignContext(CommonContext):
         if new_checks:
             await self.send_msgs([{"cmd": "LocationChecks", "locations": new_checks}])
 
-        # Goal.
-        if not self.goal_sent:
+        # Goal (a Deep of Night goal is judged in sync_stats instead).
+        if not self.goal_sent and not (self.slot_data.get("deep_of_night") or {}).get("goal"):
             goal = int(self.slot_data.get("goal", 2))
             if goal == 4:  # boss_count: any N of the slot's boss defeat flags
                 goal_flags = self.slot_data.get("boss_flags", [])
@@ -3532,12 +3750,16 @@ class NightreignContext(CommonContext):
 
 
 async def game_loop(ctx: NightreignContext) -> None:
-    while not ctx.exit_event.is_set():
-        try:
-            await ctx.sync_once()
-        except Exception as e:  # keep the loop alive; report and retry
-            logger.exception(f"Nightreign sync error: {e}")
-        await asyncio.sleep(2)
+    watcher = asyncio.create_task(ctx.watch_deep_night(), name="deep night watch")
+    try:
+        while not ctx.exit_event.is_set():
+            try:
+                await ctx.sync_once()
+            except Exception as e:  # keep the loop alive; report and retry
+                logger.exception(f"Nightreign sync error: {e}")
+            await asyncio.sleep(2)
+    finally:
+        watcher.cancel()
 
 
 def launch(*args: str) -> None:

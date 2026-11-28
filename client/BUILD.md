@@ -20,4 +20,11 @@ Lab-accepted on 2026-11-27 and promoted to the player DLL:
 - `/stats`: read-only Enemies felled, win and Deep of Night markers, and the run's depth.
 - Overlay performance: `prepare_hudhook.py` also copies `patches/hudhook-0.8.3/renderer/backend/dx12.rs`, `renderer/pipeline.rs` and `util.rs`. The DX12 renderer keeps three frames in flight instead of waiting on the GPU every Present, and skips submission when there is nothing to draw. The mini-map caches its layout and samples the player position at 10 Hz. The boot message-table scan skips uncached and write-combined pages.
 
-The player DLL was built with `RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=<home>=C:uild"`. Nine wide ImGui source-path prefixes in diagnostic strings were then rewritten to a same-length neutral user name.
+The player DLL was built with `RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=<home>=C:\build"`. Nine wide ImGui source-path prefixes in diagnostic strings were then rewritten to a same-length neutral user name.
+
+## 0.0.116 native additions
+
+- `/stats` also reports the run's target Nightlord (`target`, `target_row`, `target_name`, from GameDataMan+0xDF/+0xE0), `gdm_mode`, `session_target` (S+0x3e), `session_rating` (S+0x54 >> 8) and `map` (the Shifting Earth terrain flag 7601-7606 that is on). Read-only. Seen live in the Deep of Night lab on 2026-11-27.
+- Not included: the lab's Deep of Night results-page patch (`/deepnight?results=`), which is untested in game.
+
+Built the same way as 0.0.115 (`RUSTFLAGS="-C target-feature=+crt-static --remap-path-prefix=<home>=C:\build"`, then the nine wide `C:\Users\<name>\` ImGui prefixes rewritten to `C:\Users\xx\`). Rebuilding the 0.0.115 source this way reproduces the 0.0.115 DLL except for the link timestamp and PDB GUID (28 bytes).

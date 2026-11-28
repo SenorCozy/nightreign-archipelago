@@ -13,6 +13,7 @@ STATE: dict = {"in_expedition": False}
 RELIC_API = None  # set by the client: relics.RelicBuilder (snapshot / craft / buy)
 ARMORY_API = None  # set by the client: armory.Armory (snapshot / save)
 HERO_API = None  # set only for a connected Hero Builder seed
+DEPTH_SET = None  # set by the client: NightreignContext.set_depth_choice (Deep of Night depth picker)
 _server: Optional[ThreadingHTTPServer] = None
 
 
@@ -370,7 +371,10 @@ svg text{font-size:11px;fill:var(--fg);paint-order:stroke;stroke:#000;stroke-wid
 <div id="prog" style="padding:8px 16px;color:var(--dim);font-size:13px"></div>
 <div class="kits"><section id="shops" hidden><h2>Archipelago shops &amp; orbs</h2>
 <div id="offers"></div></section>
-<section id="kits" hidden><h2>Armory · next expedition</h2><div id="loadouts"></div></section></div>
+<section id="kits" hidden><h2>Armory · next expedition</h2><div id="loadouts"></div></section>
+<section id="dn" hidden><h2>Deep of Night</h2><div id="dninfo"></div>
+<label>Next runs: <select id="dnpick"></select></label> <small id="dnmsg"></small></section>
+<section id="results" hidden><h2>Result history</h2><div id="reslist"></div></section></div>
 <div id="positionStatus" role="status" style="padding:0 16px"></div>
 <main><svg id="map" viewBox="0 0 1000 1000"></svg><div id="list"></div></main>
 <script>
@@ -378,6 +382,31 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 function kind(p){ if(p.killed) return 'killed'; if(p.open_checks.length) return 'check'; if(p.done_checks.length) return 'killed'; if(p.bosses.length) return 'boss'; return 'poi'; }
 const color = {check:'var(--check)', killed:'var(--killed)', boss:'var(--boss)', poi:'var(--poi)'};
 let placePlayer = null, missingSince = 0, fieldSeen = false;
+function renderDeepNight(d){
+  const hist = d.history || [], sm = d.summary || {};
+  document.getElementById('results').hidden = !hist.length;
+  document.getElementById('reslist').textContent = hist.length
+    ? `${sm.runs} runs, ${sm.wins} wins · Deep of Night ${sm.don_wins}/${sm.don_runs}\n` + hist.join('\n') : '';
+  document.getElementById('dn').hidden = !d.enabled;
+  if(!d.enabled) return;
+  document.getElementById('dninfo').textContent = `Depths ${d.lo}-${d.hi} unlocked (limit ${d.limit}, ${d.model}). `
+    + `Next run: Depth ${d.next}.` + (d.goal ? ` Goal: ${d.goal}.` : '');
+  const sel = document.getElementById('dnpick');
+  if(document.activeElement === sel) return;
+  const opts = [['max', `Highest unlocked (${d.hi})`]];
+  for(let n = d.lo; n <= d.hi; n++) opts.push([String(n), `Depth ${n}`]);
+  sel.innerHTML = opts.map(([v,l]) => `<option value="${v}" ${String(d.choice)===v?'selected':''}>${esc(l)}</option>`).join('');
+  sel.disabled = d.lo === d.hi;
+}
+document.addEventListener('change', async ev => {
+  if(ev.target.id !== 'dnpick') return;
+  const msg = document.getElementById('dnmsg');
+  try {
+    const r = await (await fetch('/depth?d=' + encodeURIComponent(ev.target.value), {cache:'no-store'})).json();
+    msg.textContent = r.ok ? 'Saved. It applies before your next departure.' : r.error;
+  } catch(e) { msg.textContent = 'Companion not reachable.'; }
+  ev.target.blur();
+});
 async function followPlayer(){
   let status = 'inactive';
   try {
@@ -409,7 +438,7 @@ async function tick(){
   } catch(e) {
     placePlayer = null; fieldSeen = false; missingSince = 0;
     for (const id of ['prog','positionStatus','map','list']) document.getElementById(id).replaceChildren();
-    for (const id of ['shops','kits']) document.getElementById(id).hidden = true;
+    for (const id of ['shops','kits','dn','results']) document.getElementById(id).hidden = true;
     document.getElementById('title').textContent = 'Nightreign AP Map';
     sub.textContent = 'Companion disconnected. Waiting to reconnect.';
     return;
@@ -421,6 +450,7 @@ async function tick(){
   const loadouts = s.armory_loadouts || [];
   document.getElementById('kits').hidden = !loadouts.length;
   document.getElementById('loadouts').textContent = loadouts.join('\n');
+  renderDeepNight(s.deep_night || {});
   const CN = {field:'Field bosses', night:'Night bosses', evergaol:'Evergaols', flask:'Flask charges', rise:"Sorcerer's Rises"};
   document.getElementById('prog').innerHTML = pr ? `<b style="color:var(--fg)">Checks ${pr.done}/${pr.total}</b> · `
     + Object.entries(pr.checks).sort().map(([c,[d,t]]) => `${esc(c)} ${d}/${t}`).join(' · ')
@@ -556,6 +586,9 @@ class _Handler(BaseHTTPRequestHandler):
             from .client import _get
             body = json.dumps(live_map_player(STATE, _get)).encode()
             ctype = "application/json"
+        elif url.path == "/depth":
+            res = DEPTH_SET(q.get("d", [""])[0]) if DEPTH_SET else {"ok": False, "error": "client not connected"}
+            body, ctype = json.dumps(res).encode(), "application/json"
         elif url.path in ("/", "/index.html"):
             body, ctype = PAGE.encode(), "text/html; charset=utf-8"
         elif url.path == "/relics":

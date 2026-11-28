@@ -169,7 +169,7 @@ map/equipment/status/system menus pause too, set those lines to `true` in
 - **Deep of Night offline (0.0.115, experimental).** The in-game client lets you depart on The Deep of Night
   offline (solo) and sets its depth. `deep_of_night: off | mixed | only` (off = the "Deep of Night" item only
   unlocks the menu row, as before; mixed = Deep of Night has its own checks and the item unlocks them; only =
-  you start with it, the normal expeditions aren't locked yet). `deep_of_night_depth_model`:
+  you start with it and the normal expeditions stay locked; EXPERIMENTAL, not yet tested in game, see below). `deep_of_night_depth_model`:
   `progressive_items` ("Progressive Depth" items raise the depth by one each, from `deep_of_night_start_depth`
   up to `deep_of_night_depth_limit`), `ap_rating` (a vanilla-style rating: +200 per win, losses by depth and the
   day you fell, `deep_of_night_loss_penalty`, `deep_of_night_depth_floor`), or `fixed`. Checks
@@ -178,6 +178,17 @@ map/equipment/status/system menus pause too, set those lines to `true` in
   DLC Nightlords and maps if you own the DLC. Known gaps: after a Deep of Night run the results show "An error has
   occurred. Closing results." on the Deep of Night Progress page (your rewards are already given), and the
   Journal's Result History is unavailable offline.
+- **Result history and depth choice (0.0.116).** The companion keeps its own result history for every seed:
+  type `/results` (or `/results 30`) or see "Result history" on the map page (win or loss, day, enemies felled,
+  Deep of Night depth, target Nightlord and map when the in-game client reports them). With Deep of Night
+  options, `/depth` shows the unlocked depths, `/depth N` plays depth N from your next departure and
+  `/depth max` follows the highest unlocked depth (the default); the map page has the same picker. The Deep
+  of Night menu row shows the next depth and your wins.
+- **`deep_of_night: only` (0.0.116, EXPERIMENTAL, not yet tested in game).** No expedition items; every normal
+  expedition row stays locked. `deep_of_night_goal`: `wins` (`deep_of_night_goal_wins` wins), `depth` (win
+  once at `deep_of_night_goal_depth` or deeper) or `nightlords` (every checklist entry).
+  `deep_of_night_checklist: off | nightlords | nightlords_and_everdark` adds one "Deep of Night: Defeat
+  <Nightlord>" check per Nightlord Deep of Night can roll.
 
 ## Known gaps (alpha)
 
