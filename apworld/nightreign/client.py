@@ -2245,9 +2245,16 @@ class NightreignContext(CommonContext):
         if not area:
             return
         in_hold = area.startswith(("m10_", "m11_"))
-        was = getattr(self, "loadout_area_hold", None)
         self.loadout_area_hold = in_hold
-        if was is False and in_hold and await asyncio.to_thread(api.clear_all):
+        # Only a real expedition counts (live 2026-11-28, smoke-117): quit to title + Continue and the first save
+        # load after /launch also pass through a non-Hold area, and clearing there wiped a pick made in the Hold
+        # before the player departed. Expeditions run on the m6x field maps (Limveld m60).
+        if area.startswith("m6"):
+            self.loadout_saw_expedition = True
+        if not in_hold or not getattr(self, "loadout_saw_expedition", False):
+            return
+        self.loadout_saw_expedition = False
+        if await asyncio.to_thread(api.clear_all):
             msg = "Armory: loadouts cleared after the expedition (armory_loadout_reset). Pick again before the next run."
             logger.info(f"Nightreign: {msg}")
             self.overlay_queue.append((msg, "info"))
