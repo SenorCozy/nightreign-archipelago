@@ -36,6 +36,20 @@ Uninstall: **Uninstall.bat** (your seed saves are kept and listed; add `-All` to
 mod only loads when you start the game with `/launch` (me3, offline, no EAC, matchmaking blocked). Start from
 Steam as usual for vanilla and online play.
 
+## Optional helpers (not included; everything else works without them)
+Two optional features use tools by thefifthmatt. They have their own licences, so this release doesn't include
+them. Get them from their authors only if you want the feature. The client says when a feature is skipped because
+its helper is missing.
+
+| Helper | What it adds | Without it | Where to get it, where it goes |
+|---|---|---|---|
+| **esdtool** (ESDLang) | `/buildmods` builds the in-game Archipelago menu at the Small Jar Bazaar (Armory pages, the Bazaar AP shop, Change Nightfarer), the Level Unlocks grace prompt, and the Crater anvil reward change (seeds that replace it need esdtool for their reward-change build) | `/buildmods` skips those parts. Use `/armory` (web page) for Armory picks. Bazaar AP listings (`bazaar_ap_items`) can't be bought, so leave that option at 0 | https://github.com/thefifthmatt/ESDLang (Releases). Unzip to `%LOCALAPPDATA%\Programs\esdtool\`. It also needs `oo2core_6_win64.dll` next to it, which `/buildmods` copies from an Elden Ring install if it finds one |
+| **NightreignRandomizerHelper.dll** (from "Nightreign Randomizer and Derandomizer") | `pinned_layouts: seeded`: each expedition always rolls the same map layout | Layouts are random every run (`pinned_layouts: unseeded`, the default) | Nexus Mods, Elden Ring Nightreign mod 277. Put `NightreignRandomizerHelper.dll` in `%LOCALAPPDATA%\NightreignAP\nrhelper\` |
+
+`/buildmods` itself is optional. Without esdtool it still builds the AP compass icons and this seed's
+reward-change and shop-cleanup events (those need only your game files, except the Crater anvil change). Run it with the game closed and the client
+connected to your slot.
+
 ## Make a game (one person)
 1. In Archipelago Launcher open **Options Creator**, select **Elden Ring Nightreign**, enter a slot name, choose options and export your YAML into **Players**. Alternatively, edit the bundled example YAML.
 2. All YAMLs (any games) go in Archipelago's `Players` folder → Launcher → **Generate**. Custom worlds generate
@@ -43,7 +57,7 @@ Steam as usual for vanilla and online play.
 
 ## Play
 1. Launcher → **Nightreign Client** → connect (address, then slot name at the bottom).
-2. With the game closed and the client connected to your slot, run **`/buildmods`** on a new PC if you want the native Bazaar menu or AP compass artwork. Also run it when the client says this seed needs replacement rewards or AP shop placeholder cleanup. Wait for the build results, then type **`/launch`**. Later launches of the same setup can go straight to **`/launch`**. An ordinary run without those features can skip the build. A cleanup-only warning means purchases still send their checks but can leave an "Archipelago Item" in inventory. A room with zero Bazaar listings and Armory off has the ordinary Bazaar even with the menu built. Nightreign starts through me3 with a save just for this seed (`NR_AP_<seed>_<slot>.sl2`).
+2. Optional: with the game closed and the client connected to your slot, run **`/buildmods`** on a new PC if you want the native Bazaar menu (needs esdtool, see "Optional helpers") or AP compass artwork. Also run it when the client says this seed needs replacement rewards or AP shop placeholder cleanup. Wait for the build results, then type **`/launch`**. Later launches of the same setup can go straight to **`/launch`**. An ordinary run without those features can skip the build. A cleanup-only warning means purchases still send their checks but can leave an "Archipelago Item" in inventory. A room with zero Bazaar listings and Armory off has the ordinary Bazaar even with the menu built. Nightreign starts through me3 with a save just for this seed (`NR_AP_<seed>_<slot>.sl2`).
 3. Keep the client open. It applies locks/unlocks and sends checks every couple of seconds. Kills made while
    it's closed are caught up when it reconnects.
 

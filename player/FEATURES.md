@@ -43,8 +43,8 @@ On a normal offline AP launch, the companion prepares the Everdark target list i
 The Small Jar Bazaar gets **Archipelago Armory** (pick your loadout in game), **Archipelago Shop** (the
 `bazaar_ap_items` slots, for Murk) and **Change Nightfarer**.
 - With no native menu build, use the web page for Armory picks. Buying seeded Bazaar AP listings requires the native menu. A slot with Armory off and zero Bazaar AP listings shows the ordinary Bazaar.
-- Needs: **esdtool** (ESDLang by thefifthmatt, https://github.com/thefifthmatt/ESDLang; no license file, so we
-  don't bundle it). Unzip it to `%LOCALAPPDATA%\Programs\esdtool`. It needs **oo2core_6_win64.dll** next to it;
+- Needs: **esdtool** (ESDLang by thefifthmatt, https://github.com/thefifthmatt/ESDLang; it has its own terms, so
+  this release doesn't include it). Unzip it to `%LOCALAPPDATA%\Programs\esdtool`. It needs **oo2core_6_win64.dll** next to it;
   `/buildmods` copies it from your Elden Ring folder if you own Elden Ring, otherwise copy it there yourself.
 - Then, with the game closed: `/buildmods` in the Nightreign client (about a minute), then `/launch`.
 
@@ -54,7 +54,7 @@ Connect to the intended room and slot before using `/buildmods`. A seed that rep
 
 ## Optional: pinned layouts (`pinned_layouts: seeded`)
 Fixed map layouts per seed use thefifthmatt's Nightreign Randomizer helper (`NightreignRandomizerHelper.dll`,
-Nexus Mods 277). It isn't ours to redistribute: download it yourself and put it in
+Nexus Mods, Elden Ring Nightreign mod 277). This release doesn't include it: download it yourself and put it in
 `%LOCALAPPDATA%\NightreignAP\nrhelper\`. Without it, layouts are random as in vanilla (the mod still detects them).
 
 ## AP compass icons

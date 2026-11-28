@@ -83,7 +83,8 @@ if ($me3) {
 
 Write-Host ""
 Write-Host "Done. Restart Archipelago Launcher, open 'Nightreign Client' and connect to your hosted slot." -ForegroundColor Green
-Write-Host "For the Bazaar menu, compass art or seed reward changes, close Nightreign and run /buildmods in the client first."
+Write-Host "Optional: /buildmods (game closed, client connected) adds the Bazaar menu, compass art and seed reward changes."
+Write-Host "The Bazaar menu also needs esdtool, which is not included. See 'Optional helpers' in PLAY.md."
 if ($me3) { Write-Host "Type /launch to play. See PLAY.md for optional dependencies and shop cleanup." }
 else { Write-Host "Install me3 before using /launch. See PLAY.md for the install path." -ForegroundColor Yellow }
 Write-Host "Your normal Steam game and your vanilla save are untouched; launch from Steam to play vanilla/online."
