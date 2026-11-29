@@ -318,11 +318,37 @@ def seed_id(ctx) -> str:
 TEMPLATE = INSTALL_DIR / "template" / "NR_AP_template.sl2"
 
 
-def save_dir() -> Optional[Path]:
-    """The game's save folder: %APPDATA%\\Nightreign\\<steamid>\\ (the one holding NR0000.sl2)."""
+STEAM_ID64_BASE = 0x0110000100000000  # individual-account SteamID64 = this + the 32-bit account id
+
+
+def steam_active_account() -> Optional[int]:
+    """SteamID64 of the account the running Steam client is logged into (HKCU ActiveProcess\\ActiveUser), else None.
+    me3 starts the game under that account, so its save folder is the one the game will use."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam\ActiveProcess") as key:
+            account = int(winreg.QueryValueEx(key, "ActiveUser")[0])
+    except (ImportError, OSError, ValueError, TypeError):
+        return None
+    return STEAM_ID64_BASE + account if account else None
+
+
+def save_folders() -> List[Path]:
+    """Every %APPDATA%\\Nightreign\\<steamid> folder that holds an NR0000.sl2 (one per Steam account on this PC)."""
     root = Path(os.environ.get("APPDATA", "")) / "Nightreign"
-    dirs = [d for d in root.glob("*") if d.is_dir() and (d / "NR0000.sl2").exists()] if root.exists() else []
-    return dirs[0] if len(dirs) == 1 else None
+    return sorted(d for d in root.glob("*") if d.is_dir() and (d / "NR0000.sl2").exists()) if root.exists() else []
+
+
+def save_dir() -> Optional[Path]:
+    """The game's save folder: %APPDATA%\\Nightreign\\<steamid>\\ (the one holding NR0000.sl2). With several Steam
+    accounts on this PC (0.0.123: JP's main + a spare test account), the one Steam is logged into; None if that can't
+    be told (Steam not running): then /launch can't prepare the seed save and the New Game path applies."""
+    dirs = save_folders()
+    if len(dirs) == 1:
+        return dirs[0]
+    active = steam_active_account() if dirs else None
+    match = [d for d in dirs if active and d.name == str(active)]
+    return match[0] if len(match) == 1 else None
 
 
 # First launch of a seed with no template (fresh PC 2026-11-28, staging/fresh-save-fix/NOTES.md): every save the game
@@ -388,6 +414,30 @@ def copy_template_from(src: Path, unchanged=lambda: True) -> List[Path]:
                 pass
             except OSError:
                 pass
+
+
+def copy_template_to_seed(target: Path) -> bool:
+    """Copy the template (+ .bak) to a new seed save. False (nothing left behind) if the copy fails: the seed then
+    takes the New Game path and /launch says so, instead of a Continue prompt for a save that isn't there."""
+    pairs = [(TEMPLATE, target)]
+    bak = TEMPLATE.with_name(TEMPLATE.name + ".bak")
+    if bak.is_file():
+        pairs.append((bak, target.with_name(target.name + ".bak")))
+    done = []
+    try:
+        for source, dest in pairs:
+            shutil.copy2(source, dest)
+            done.append(dest)
+        return True
+    except OSError as e:
+        for dest in done:
+            try:
+                dest.unlink()
+            except OSError:
+                pass
+        logger.warning(f"Nightreign: couldn't copy your Archipelago template to this seed's save ({e}); choose New "
+                       "Game at the title screen.")
+        return False
 
 
 def game_running() -> bool:
@@ -680,19 +730,22 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         existing_plain = bool(existing_dir and (existing_dir / f"{save}.sl2").is_file())
         existing_pinned = bool(existing_dir and (existing_dir / f"{save}.{NRHELPER_EXT}").is_file())
         helper = prepare_nrhelper(ctx.slot_data or {}, seed_id(ctx), ctx.slot, save, sdir)
+        if sdir is None and len(save_folders()) > 1 and TEMPLATE.is_file() and not helper:
+            logger.warning("Nightreign: this PC has Nightreign saves for several Steam accounts and Steam doesn't say "
+                           "which one is logged in, so this seed's save can't start from your Archipelago template. "
+                           "Start Steam with the account you play on, close the game, and /launch again; otherwise "
+                           "choose New Game at the title screen.")
         use_template = bool(sdir and not helper and not (sdir / f"{save}.sl2").exists() and TEMPLATE.is_file())
+        cleaned = None
+        if use_template:
+            use_template = copy_template_to_seed(sdir / f"{save}.sl2")
         if not existing_plain and not (helper and existing_pinned):
             journal = load_state(save)
             journal["verify_new_save"] = True
-            journal["template_start"] = use_template
+            journal["template_start"] = use_template  # what /launch says: Continue (template) or New Game
             save_state(save, journal)
             ctx.verify_new_save = True
-        cleaned = None
         if use_template:
-            shutil.copy2(TEMPLATE, sdir / f"{save}.sl2")
-            bak = TEMPLATE.with_name(TEMPLATE.name + ".bak")
-            if bak.is_file():
-                shutil.copy2(bak, sdir / f"{save}.sl2.bak")
             # Option A: the new seed save only, before me3 starts (the game is closed: checked above and again here).
             cleaned = clean_copied_character(sdir / f"{save}.sl2", "this seed's save")
         if getattr(ctx, "verify_new_save", False):
