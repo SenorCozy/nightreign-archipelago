@@ -6,6 +6,8 @@ tools you download yourself; we don't bundle them (they're game data, or their l
 
 ## Solo alpha test notes
 
+0.0.121: generation no longer fails with "Not enough filler items for excluded locations" when a YAML has more Armory/relic/sigil items than guaranteed checks: the generator lets just enough filler-only checks (field bosses first, then Evergaols, night bosses, churches, ...) hold useful items, never progression, and logs a warning with the count. Your own exclude_locations and the unverified DLC Remembrance steps stay filler-only.
+
 0.0.120: after the first seed on a PC (one New Game, which creates your Archipelago template), every new seed is just Continue: with the game closed the companion removes the game's copy of your normal character from the template and from each new seed save made from it (checked by reading it back, `.pre-clean` backup, left unchanged on any problem; `/cleansaves off` turns it off). Not yet tested in game.
 
 0.0.119: setup fixes from the first fresh-PC test. Install.bat and `/launch` find me3 from its official installer; `/launch` without `/buildmods` prints a plain line instead of an error; the optional helpers (esdtool, NightreignRandomizerHelper.dll) are explained in PLAY.md; the Options Creator shows readable choice names and Pinned Map Layouts sits near the top; the Armory no longer clears a pick on quit to title + Continue, and Armory items (goods) are given by the companion once the expedition has loaded (untested live); the in-game client log no longer fills up while the game window is minimised; the PopTracker pack is rebuilt for the current checks.
