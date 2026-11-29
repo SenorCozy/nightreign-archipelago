@@ -1129,8 +1129,9 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             return True
         n = int(count) if count.isdigit() else 10
         sm = deepnight.summary(hist)
-        logger.info("\n".join([f"Results: {sm['runs']} runs, {sm['wins']} wins (Deep of Night {sm['don_wins']}/"
-                                f"{sm['don_runs']})"] + ["  " + deepnight.describe(e) for e in hist[-n:][::-1]]))
+        head = (f"Results: {sm['runs']} runs, {sm['wins']} wins (Deep of Night {sm['don_wins']}/{sm['don_runs']})"
+                + (f", {sm['quits']} quit out" if sm.get("quits") else ""))
+        logger.info("\n".join([head] + ["  " + deepnight.describe(e) for e in hist[-n:][::-1]]))
         return True
 
     def _cmd_layout(self) -> bool:
@@ -1865,6 +1866,7 @@ class NightreignContext(CommonContext):
                     rating = max(rating, floor)
                     state["don_rating"] = rating
                 state["don_expeditions"], state["don_wins_seen"] = exped, wins
+        await self.track_quit_out(state, st, exped, mode)
         # the furthest day seen in this run (flags may clear before the results are read)
         if "run_day" not in state and "run_day_hold" not in state:
             state["run_day_hold"] = True  # new state: night flags may be left over from the last run
@@ -1916,6 +1918,67 @@ class NightreignContext(CommonContext):
                 self.goal_sent = True
                 logger.info(f"Nightreign: goal complete! ({text})")
         return found
+
+    async def track_quit_out(self, state: dict, st: dict, exped: int, mode: int) -> Optional[dict]:
+        """Quit-outs (0.0.123, JP Nov 28): the game counts no expedition when the player quits to the title or the
+        desktop mid-run (live 0.0.122, smoke-122: expeditions stayed 0). A run is open once the player is on an m6x
+        field map after this seed's character has been in the Roundtable Hold (the New Game tutorial is an m6 map
+        too). Seeing the Hold again with the expedition counter unchanged, on two passes in a row, records
+        "quit out (Day N, kills)". A quit to desktop is recorded when the Hold is next seen (the next launch).
+        A normal end raises the counter and is recorded by sync_stats instead. Returns the quit entry, if any."""
+        run = state.get("quit_run")
+        if exped < 0:
+            return None
+        if exped != state.get("quit_exped"):
+            if "quit_exped" in state:  # a run just ended (results screen on the field map): the next one starts
+                state["quit_hold_seen"] = False  # from the Hold
+            state["quit_exped"] = exped
+        if run and exped != int(run.get("exped", exped)):
+            state.pop("quit_run", None)  # the run ended normally (or another save): nothing to record
+            state.pop("quit_seen", None)
+            run = None
+        r = await self.dll("/player")
+        try:
+            player = json.loads(r) if r else None
+        except ValueError:
+            player = None
+        if not isinstance(player, dict) or int(player.get("max_hp", 0) or 0) <= 0:
+            return None
+        area = player.get("map") or ""
+        if area.startswith(("m10_", "m11_")):
+            state["quit_hold_seen"] = True
+            if not run:
+                return None
+            if int(state.get("quit_seen", 0)) < 1:
+                state["quit_seen"] = 1  # confirm on the next pass: the counter may rise as the results close
+                return None
+            state.pop("quit_run", None)
+            state.pop("quit_seen", None)
+            q = int(state.get("quit_seq", 0)) + 1
+            state["quit_seq"] = q
+            don = bool(run.get("don"))
+            depth = (int(state.pop("don_actual_depth", 0) or 0) or int(run.get("depth") or 0) or None) if don else None
+            day = max(int(state.pop("run_day", 1)), int(run.get("day", 1)), 1)
+            state["run_day_hold"] = True  # ignore stale night flags until they read Day 1 again
+            entry = deepnight.make_quit_entry(
+                q, don, depth, day, int(state.get("run_kills_peak", 0)), int(state.get("run_great_peak", 0)),
+                run.get("target"), run.get("map"), getattr(self, "last_layout_label", None) or None)
+            if deepnight.record_result(state, entry):
+                logger.info("Nightreign: result " + deepnight.describe(entry))
+            return entry
+        if area.startswith("m6") and state.get("quit_hold_seen"):
+            if not run:
+                run = state["quit_run"] = {"exped": exped}
+            state.pop("quit_seen", None)
+            run["don"] = bool(run.get("don")) or mode == 2
+            if mode == 2:
+                run["depth"] = int(state.get("don_actual_depth") or state.get("don_run_depth") or 0) or None
+            run["day"] = max(int(run.get("day", 1)), int(state.get("run_day", 1)))
+            target = st.get("target_name") or (st.get("target") if isinstance(st.get("target"), str) else None)
+            for key, value in (("target", target), ("map", st.get("map"))):
+                if value not in (None, "", -1):
+                    run[key] = value
+        return None
 
     async def sync_don_menu_text(self, dn: dict, lo: int, hi: int, depth: int, c: dict, rating: int,
                                  state: dict) -> None:

@@ -693,7 +693,7 @@ function renderDeepNight(d){
   const hist = d.history || [], sm = d.summary || {};
   document.getElementById('results').hidden = !hist.length;
   document.getElementById('reslist').textContent = hist.length
-    ? `${sm.runs} runs, ${sm.wins} wins · Deep of Night ${sm.don_wins}/${sm.don_runs}\n` + hist.join('\n') : '';
+    ? `${sm.runs} runs, ${sm.wins} wins${sm.quits ? `, ${sm.quits} quit out` : ''} · Deep of Night ${sm.don_wins}/${sm.don_runs}\n` + hist.join('\n') : '';
   document.getElementById('dn').hidden = !d.enabled;
   if(!d.enabled) return;
   document.getElementById('dninfo').textContent = `Depths ${d.lo}-${d.hi} unlocked (limit ${d.limit}, ${d.model}). `
