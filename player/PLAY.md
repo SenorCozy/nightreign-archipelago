@@ -289,7 +289,11 @@ map/equipment/status/system menus pause too, set those lines to `true` in
   it should show the companion's "next run at Depth N" description.
 - **Result history and depth choice (0.0.116).** The companion keeps its own result history for every seed:
   type `/results` (or `/results 30`) or see "Result history" on the map page (win or loss, day, enemies felled,
-  Deep of Night depth, target Nightlord and map when the in-game client reports them). With Deep of Night
+  Deep of Night depth, target Nightlord and map when the in-game client reports them). From 0.0.123 a run you
+  quit (to the title, or to the desktop) is listed too, as "Q1 ... quit out (Day 2, 37 felled / 2 great)": the game
+  itself never counts it. It is recorded when the companion next sees you in the Roundtable Hold (after a quit to
+  the desktop: at your next launch). With the Deep of Night `ap_rating` model a quit-out lowers the rating like a
+  loss on that day. With Deep of Night
   options, `/depth` shows the unlocked depths, `/depth N` plays depth N from your next departure and
   `/depth max` follows the highest unlocked depth (the default); the map page has the same picker. The Deep
   of Night menu row shows the next depth and your wins.
