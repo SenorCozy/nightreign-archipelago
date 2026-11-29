@@ -44,3 +44,8 @@ Built the same way as 0.0.116 (target directory `C:\t\nrap118`).
 - `/kit/pouch_cap` (read-only probe): the kit reader's pouch capacity 0x1F2370 (`PouchCapacity` pattern, unique in the exe copy 9545e873...).
 
 Built the same way as 0.0.116 (target directory `C:\t\nrap119`).
+
+## 0.0.122 native changes
+
+- Overlay: the progress line ("Checks N/M ...") is pinned at the top of the Archipelago window; only the messages below it scroll (a child region, `##nrap_lines`). Right-click for the options still works over the message area.
+- Hero Builder panel: the Empty entry for passive/skill/ultimate reads "Empty (keeps own)". The companion now lists the Nightfarer's own entry ("Own: ...") and selects it when a slot is Empty, so the panel opens pre-filled; the snapshot format is unchanged.

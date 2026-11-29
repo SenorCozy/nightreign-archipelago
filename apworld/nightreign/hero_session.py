@@ -68,6 +68,7 @@ class HeroSession:
         self.token_count = 0
         self.status = {}
         self.draft = {}  # Changed slots only. The sync loop reads the committed selection.
+        self.own_hero = None  # the Nightfarer being played (sync loop, DLL /hero); None = the seed's base
         self.budget = {}
         initial = rules.blank_selection(version)
         paths = [(self.path, initial)]
@@ -141,6 +142,19 @@ class HeroSession:
                 raise StaleSelection("The location, seed or inventory changed. Refresh the builder.")
             yield
 
+    def own(self):
+        """Whose own passive/skill/ultimate/loadout an Empty slot keeps."""
+        hero = self.own_hero
+        return hero if hero in self.config["eligible"] else self.config["base"]
+
+    def _own_to_empty(self, part, donor):
+        # The pre-filled "Own" entry is the Empty slot under another name, so choosing it never needs an item
+        # and applying it unchanged is a no-op. A received component for the same hero stays an explicit choice.
+        if (part in rules.OWN_PARTS and donor is not None and donor == self.own()
+                and donor not in rules.available(self.config, self.received)[part]):
+            return None
+        return donor
+
     def _check_donor(self, part, donor):
         if part not in self.config["parts"]:
             raise ValueError("This category is disabled for this seed.")
@@ -161,6 +175,7 @@ class HeroSession:
         with self._editing(scope, revision):
             if self.config["version"] >= 3 or self.config.get("rebuild_cost") == "token" or self.draft:
                 raise ValueError("Use the matched Hero Builder overlay with Apply Build.")
+            donor = self._own_to_empty(part, donor)
             self._check_donor(part, donor)
             if donor != self.saved[part]:
                 self._commit({**self.saved, part: donor})
@@ -168,6 +183,7 @@ class HeroSession:
 
     def edit_draft(self, scope, revision, part, donor):
         with self._editing(scope, revision):
+            donor = self._own_to_empty(part, donor)
             self._check_donor(part, donor)
             if donor != self.draft.get(part, self.saved[part]):
                 if donor == self.saved[part]:
@@ -224,6 +240,7 @@ class HeroSession:
             selected = self.selection()
             choices = rules.available(self.config, self.received)
             editing = {**selected, **self.draft} if editor else selected
+            own = self.own()
             if editor:
                 lines.append(("draft", "changed" if self.draft else "clean"))
                 if cost := hero_budget.summary(self.config, self.token_count, self.budget):
@@ -247,7 +264,10 @@ class HeroSession:
                 status = self.status.get(part, default)
                 if editor and part in self.draft:
                     current = selected[part]
-                    default_name = "Base" if part in (*rules.EXTRA_PARTS, "loadout") else "Empty"
+                    if part in rules.OWN_PARTS:
+                        default_name = f"{own}'s own ({rules.ability_label(part, own)})"
+                    else:
+                        default_name = "Base"
                     active = rules.ability_label(part, current) if current else default_name
                     status = f"Draft change. Applied selection: {active}"
                     if editing[part] is not None and editing[part] not in choices[part]:
@@ -255,6 +275,17 @@ class HeroSession:
                 elif part == "movement":
                     status = rules.movement_trial_blocker(self.config, editing, self.received) or status
                 lines.append(("part_status", part, status))
+                if part in rules.OWN_PARTS:
+                    # Pre-filled: the panel opens on the current Nightfarer's own entry instead of a blank slot
+                    # (0.0.122). It is listed even before any AP item for it, and it stands for Empty.
+                    rows = [own] + [donor for donor in choices[part] if donor != own]
+                    shown = editing[part] if editing[part] is not None else own
+                    if shown in rows:
+                        lines.append(("selected", part, shown))
+                    for donor in rows:
+                        label = rules.ability_label(part, donor)
+                        lines.append(("choice", part, donor, f"Own: {label}" if donor == own else label))
+                    continue
                 if editing[part] in choices[part]:
                     lines.append(("selected", part, editing[part]))
                 for donor in choices[part]:

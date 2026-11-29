@@ -6,6 +6,8 @@ tools you download yourself; we don't bundle them (they're game data, or their l
 
 ## Solo alpha test notes
 
+0.0.122: an Empty Hero Builder skill or ultimate slot keeps the Nightfarer's own one instead of disabling it (PC 2: Wylder had no skill or ultimate with `ability_locks: off`); the Builder opens pre-filled with the Nightfarer's own parts; only Ability Locks / Skill and Ultimate Unlocks can lock an ability, and the client says when a lock is set or released; with `skip_tutorial` the Archipelago template is now saved once the new character reaches the Roundtable Hold (it was given up during the tutorial); the overlay's progress line stays pinned at the top (DLL); the Starting Expedition help says the default is a fixed Tricephalos; the PopTracker pack is named for this version.
+
 0.0.121: generation no longer fails with "Not enough filler items for excluded locations" when a YAML has more Armory/relic/sigil items than guaranteed checks: the generator lets just enough filler-only checks (field bosses first, then Evergaols, night bosses, churches, ...) hold useful items, never progression, and logs a warning with the count. Your own exclude_locations and the unverified DLC Remembrance steps stay filler-only.
 
 0.0.120: after the first seed on a PC (one New Game, which creates your Archipelago template), every new seed is just Continue: with the game closed the companion removes the game's copy of your normal character from the template and from each new seed save made from it (checked by reading it back, `.pre-clean` backup, left unchanged on any problem; `/cleansaves off` turns it off). Not yet tested in game.

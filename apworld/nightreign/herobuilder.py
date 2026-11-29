@@ -113,6 +113,25 @@ def ability_allowed(part, donor, gates, received_names, skill_exempt=()):
     return item is None or item in received_names
 
 
+OWN_PARTS = ("passive", "skill", "ultimate", "loadout")
+
+
+def native_ability_item(config, part, hero, slot_gates, skill_exempt=()):
+    """The AP item that gates a Nightfarer's OWN skill or art in a Builder-controlled slot, or None.
+
+    Only the seed's ability locks (ability_locks / skill_unlocks / ultimate_unlocks) can lock it. The Hero Builder
+    itself never holds an ability: an Empty slot means the Nightfarer's own one (0.0.122, JP decision)."""
+    if (slot_gates or {}).get(part, "off") == "off":
+        return None
+    if part == "skill" and (hero in skill_exempt or hero in config.get("skill_exempt", ())):
+        return None
+    gates = config.get("ability_gates") if config.get("version") == 3 else None
+    if gates and gates.get(part, "off") != "off":
+        return ability_item(part, gates[part], hero)
+    # Legacy Builder seeds ceded the seed's ability locks to the per-Nightfarer component receipts.
+    return component_item(part, hero)
+
+
 def _required_items(config, part, donor):
     """Playable donor and AP items needed for one choice. Also used to construct the seed's pool."""
     access = config.get("access", "legacy")

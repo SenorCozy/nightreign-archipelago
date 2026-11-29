@@ -2841,7 +2841,7 @@ class NightreignContext(CommonContext):
                     statuses[part] = "Using the base Nightfarer's native trait"
         if api and "passive" in parts:
             if not selected.get("passive"):
-                statuses["passive"] = "Empty; stock passive remains active"
+                statuses["passive"] = f"Empty: {api.own()}'s own passive remains active"
             elif trial_matches and "passive" in ticket.applied_parts:
                 statuses["passive"] = "Passive action-script trial requested at launch; verify behavior in-game"
             elif in_trial_process or ticket:
@@ -2857,6 +2857,7 @@ class NightreignContext(CommonContext):
         from . import herobuilder
         exempt = set(sd.get("skill_lock_exempt", []))
         hero_name = None
+        tracked_locks = any(gates.get(p, "off") != "off" for p in tracks)
         if "per_nightfarer" in gates.values() or exempt or tracks:
             # The lock follows the current Nightfarer (PlayerGameData + 0xC7, DLL /hero).
             r = await self.dll("/hero")
@@ -2864,46 +2865,76 @@ class NightreignContext(CommonContext):
                 hero = int(json.loads(r).get("hero", -1)) if r else -1
             except ValueError:
                 hero = -1
-            if not 1 <= hero <= len(NIGHTFARERS) and not tracks:
+            if not 1 <= hero <= len(NIGHTFARERS) and (not tracks or tracked_locks):
                 return  # not loaded yet: keep the current hold
             if 1 <= hero <= len(NIGHTFARERS):
                 hero_name = NIGHTFARERS[hero - 1].name
+                if api:
+                    api.own_hero = hero_name
+        config = sd.get("hero_builder") or {}
+        own = api.own() if api else (hero_name or config.get("base") or "The Nightfarer")
         want = []
+        locked_by = {}  # part -> the AP item its lock waits for
         for part, mode in (("skill", "skill"), ("ultimate", "ult")):
             if part in tracks:
+                # 0.0.122 (JP): the Hero Builder never holds an ability by itself. An Empty slot, or any choice
+                # the running game can't apply, keeps the Nightfarer's own skill/art, and only the seed's
+                # ability locks can lock that one (the same item rules as without the Builder).
                 donor = selected.get(part)
                 scripted = bool(trial_matches and hero_name == trial_actor and part in ticket.applied_parts)
-                # A script package may redirect even the base hero's own actions. Only release old holds
-                # when this exact selection accompanied this process, or the game is running its stock script.
-                native = donor is not None and donor == hero_name and not (ticket or in_trial_process)
-                want.append("off" if native or (scripted and donor) else ABILITY_HOLD_DEFAULT[mode])
+                item = herobuilder.native_ability_item(config, part, own, gates, skill_exempt=exempt)
+                allowed = item is None or item in have
+                want.append("off" if allowed or (scripted and donor) else modes[mode])
+                if not (allowed or (scripted and donor)):
+                    locked_by[part] = item
+                title = herobuilder.ability_label(part, own) if own in herobuilder.ABILITY_TITLES else ""
+                kept = (f"{own}'s own {herobuilder.PART_NAMES[part]}" + (f" ({title})" if title else "")
+                        + (" is active" if allowed else f" stays locked until you receive {item}"))
                 if scripted and donor:
                     statuses[part] = f"{donor} trial requested at launch; native hold released for testing"
-                elif native:
-                    statuses[part] = f"{donor}'s native ability is enabled"
-                elif trial_matches and hero_name != trial_actor and donor:
-                    statuses[part] = f"Choose {trial_actor} in Character Selection to test this recipe"
-                elif donor:
-                    statuses[part] = f"{donor} selected; cross-hero action pending, native ability held"
+                elif donor is None:
+                    statuses[part] = f"Empty: {kept}"
+                elif donor == hero_name and not (ticket or in_trial_process):
+                    statuses[part] = kept
+                elif trial_matches and hero_name != trial_actor:
+                    statuses[part] = f"Choose {trial_actor} in Character Selection to test this recipe. {kept}"
+                elif ticket or in_trial_process:
+                    statuses[part] = f"Current trial differs or is unconfirmed; relaunch for this selection. {kept}"
                 else:
-                    statuses[part] = "Empty; stock ability kept but held until a donor is equipped"
+                    statuses[part] = f"{donor} selected; a cross-hero action needs a trial launch. {kept}"
             else:
                 allowed = herobuilder.ability_allowed(part, hero_name, gates, have, skill_exempt=exempt)
                 want.append("off" if allowed else modes[mode])
+                if not allowed:
+                    locked_by[part] = herobuilder.ability_item(part, gates[part], hero_name)
         want = tuple(want)
         if want != self.ability_sent:
             r = await self.dll(f"/abilities?skill_lock={want[0]}&ult_lock={want[1]}")
             if r and '"ok":true' in r:
-                if self.ability_sent is not None and not tracks:
-                    for name, w, old in (("Character Skill", want[0], self.ability_sent[0]),
-                                         ("Ultimate Art", want[1], self.ability_sent[1])):
-                        if w == "off" and old != "off":
-                            logger.info(f"Nightreign: {name} unlocked.")
+                self.announce_ability_holds(self.ability_sent, want, locked_by, hero_name or own)
                 self.ability_sent = want
         if self.ability_sent == want:
             self.builder_holds_active = bool(tracks or native_locks)
             if api:
                 api.applied(selected, statuses)
+
+    def announce_ability_holds(self, before, want, locked_by, hero) -> None:
+        """Client log + overlay line whenever a skill/ultimate hold is set or released (0.0.122)."""
+        whose = f"{hero}'s " if hero in {nf.name for nf in NIGHTFARERS} else ""
+        for i, (part, name) in enumerate((("skill", "Character Skill"), ("ultimate", "Ultimate Art"))):
+            old = before[i] if before is not None else "off"
+            if (want[i] == "off") == (old == "off"):
+                continue
+            if want[i] == "off":
+                text = f"Ability lock: {whose}{name} released"
+            else:
+                item = locked_by.get(part)
+                text = f"Ability lock: {whose}{name} locked" + (f" until you receive {item}" if item else "")
+            logger.info(f"Nightreign: {text}.")
+            queue = getattr(self, "overlay_queue", None)
+            if queue is not None:
+                queue.append((text, "hint"))
+                del queue[:-30]
 
     async def sync_pool(self, cands: Optional[list], field_on: Set[int], flags_on: Set[int],
                         *, in_hold: bool = False) -> Dict[int, dict]:
@@ -4064,7 +4095,11 @@ class NightreignContext(CommonContext):
         """Copy the first accepted AP character to the template, once, from a quiet save file.
         armed: accepted, not yet seen in the Hold after the tutorial. hold: seen there, so the save on disk holds
         a tutorial-cleared character (Continue loaded it, or the tutorial ended there). An expedition before the
-        copy ends it (missed): that save would carry the run's progress into every later seed."""
+        copy ends it (missed): that save would carry the run's progress into every later seed.
+        Only an expedition after the Hold counts (0.0.122): a New Game character can't start a real expedition
+        without passing through the Hold, so any field map while still armed is the game's tutorial (PC 2,
+        skip_tutorial: New Game put the character on an m6 map and the template was given up 33 ms after
+        acceptance, before it ever reached the Hold)."""
         if getattr(self, "auto_template_stage", None) not in ("armed", "hold"):
             return  # the usual case: no file read per poll
         save = context_save(self)
@@ -4089,7 +4124,7 @@ class NightreignContext(CommonContext):
             if not isinstance(player, dict):
                 return
             area = player.get("map") or ""
-            if area.startswith("m6"):
+            if area.startswith("m6") and stage == "hold":
                 st["stage"] = "missed"
                 save_state(save + ".template", st)
                 self.auto_template_stage = st["stage"]
