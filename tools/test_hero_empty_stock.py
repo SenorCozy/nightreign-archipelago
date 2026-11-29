@@ -139,13 +139,16 @@ class EmptyKeepsStock(unittest.TestCase):
                               received_names=lambda: {ULT}, ability_sent=None, builder_holds_active=False,
                               server_seed_name=SEED, team=0, slot=1)
         ctx.trial_for_process = lambda nonce: None
+        ctx.overlay_queue = []
+        ctx.announce_ability_holds = lambda *a: client.NightreignContext.announce_ability_holds(ctx, *a)
         with patch.object(client, "INSTALL_DIR", Path(self.tmp)):
             asyncio.run(client.NightreignContext.sync_abilities(ctx))
-        hold = client.ABILITY_HOLD_DEFAULT
-        self.assertEqual(sent[-1], f"/abilities?skill_lock={hold['skill']}&ult_lock=off")
-        self.assertEqual(api.status["passive"], "Empty; stock passive remains active")
-        self.assertEqual(api.status["ultimate"], "Executor's native ability is enabled")
-        self.assertIn("held", api.status["skill"])  # unearned skill stays held: no progression change
+        # 0.0.122 (JP): no ability locks on this seed, so the Builder holds nothing; Empty keeps the own skill.
+        self.assertEqual(sent[-1], "/abilities?skill_lock=off&ult_lock=off")
+        self.assertEqual(api.status["passive"], "Empty: Executor's own passive remains active")
+        self.assertEqual(api.status["ultimate"],
+                         "Executor's own Ultimate Art (Aspects of the Crucible: Beast) is active")
+        self.assertEqual(api.status["skill"], "Empty: Executor's own Character Skill (Cursed Sword) is active")
 
 
 if __name__ == "__main__":

@@ -433,32 +433,36 @@ impl ImguiRenderLoop for Overlay {
             .bg_alpha(ALPHA_X100.load(Ordering::Relaxed).min(100) as f32 / 100.0)
             .collapsible(true)
             .build(|| {
-                // stay pinned to the newest line unless the player scrolled up (user request 2026-11-22)
-                let stick = ui.scroll_y() >= ui.scroll_max_y() - 2.0;
                 let (p, s) = (ui.window_pos(), ui.window_size());
                 *CUR_MAIN.lock().unwrap() = Some([p[0], p[1], s[0], s[1]]);
-                if ui.is_window_hovered() && ui.is_mouse_clicked(imgui::MouseButton::Right) {
+                if ui.is_window_hovered_with_flags(imgui::WindowHoveredFlags::CHILD_WINDOWS)
+                    && ui.is_mouse_clicked(imgui::MouseButton::Right) {
                     OPTIONS_OPEN.fetch_xor(true, Ordering::SeqCst); // right-click either window: options
                 }
+                // 0.0.122 (JP): the progress line stays pinned at the top; only the messages below it scroll.
                 if show_progress {
                     let _wrap = ui.push_text_wrap_pos();
                     ui.text_colored([0.84, 0.81, 0.72, 1.0], &st.progress);
                     ui.separator();
                 }
-                for line in shown.iter().rev() {
-                    let color = match line.kind.as_str() {
-                        "item" => [0.45, 0.85, 0.50, 1.0],  // received
-                        "found" => [0.95, 0.80, 0.35, 1.0], // our check sent
-                        "hint" => [0.55, 0.70, 1.00, 1.0],
-                        "goal" => [1.00, 0.55, 0.85, 1.0],
-                        _ => [0.90, 0.90, 0.90, 1.0],
-                    };
-                    let _wrap = ui.push_text_wrap_pos();
-                    ui.text_colored(color, &line.text);
-                }
-                if stick {
-                    ui.set_scroll_here_y_with_ratio(1.0);
-                }
+                ui.child_window("##nrap_lines").build(|| {
+                    // stay pinned to the newest line unless the player scrolled up (user request 2026-11-22)
+                    let stick = ui.scroll_y() >= ui.scroll_max_y() - 2.0;
+                    for line in shown.iter().rev() {
+                        let color = match line.kind.as_str() {
+                            "item" => [0.45, 0.85, 0.50, 1.0],  // received
+                            "found" => [0.95, 0.80, 0.35, 1.0], // our check sent
+                            "hint" => [0.55, 0.70, 1.00, 1.0],
+                            "goal" => [1.00, 0.55, 0.85, 1.0],
+                            _ => [0.90, 0.90, 0.90, 1.0],
+                        };
+                        let _wrap = ui.push_text_wrap_pos();
+                        ui.text_colored(color, &line.text);
+                    }
+                    if stick {
+                        ui.set_scroll_here_y_with_ratio(1.0);
+                    }
+                });
             });
     }
 }

@@ -39,7 +39,7 @@ impl Slot {
             "movement" => "Base movement and dodge",
             "stats" => "Base stats and growth",
             "loadout" => "Base equipment",
-            _ => "Empty",
+            _ => "Empty (keeps own)", // 0.0.122: an Empty slot is the Nightfarer's own ability
         }
     }
 }

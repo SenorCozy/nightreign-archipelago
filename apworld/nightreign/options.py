@@ -113,6 +113,8 @@ class StartingNightfarer(_Named, Choice):
 
 class StartingExpedition(_Named, Choice):
     """EXPERIMENTAL. Which expedition is open from the start.
+    The default is a FIXED Tricephalos (vanilla), even when the Starting Nightfarer is random: a random Nightfarer
+    does not randomise the expedition. To randomise it, pick "Random base expedition" or "Random (any expedition)".
     tricephalos: vanilla. random_base: one of the base expeditions (not Night Aspect).
     random_any: also the DLC ones if enabled. Or name one (balancers/dreglord need the DLC options).
     When it isn't Tricephalos, Tricephalos becomes an item (the client hides it until you receive it)."""
@@ -1045,7 +1047,9 @@ class CondemnedCountChecks(Range):
 
 class HeroBuilder(Toggle):
     """Roll an eligible base Nightfarer and customize its selected categories in the Roundtable Hold.
-    Controlled ability slots begin empty. Hero Builder Donor Access determines how parts are earned.
+    Every slot starts on the Nightfarer's own passive, skill, ultimate and loadout ("Own: ..."; an Empty slot means
+    the same). The Hero Builder never disables an ability: only Ability Locks / Skill and Ultimate Unlocks can.
+    Hero Builder Donor Access determines how other Nightfarers' parts are earned.
     Scholar and Undertaker require both DLC options. Enabling Hero Builder overrides Starting Nightfarer.
     Mixed action and movement trials require the compatible development client."""
     display_name = "Hero Builder"
