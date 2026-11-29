@@ -1856,17 +1856,23 @@ class NightreignContext(CommonContext):
                         found += deepnight.checklist_match(
                             checklist, st.get("target_row", st.get("target")))
                     else:
-                        loss = {"vanilla": 1.0, "gentle": 0.5}.get(dn.get("loss_penalty"), 0.0)
-                        # vanilla Day 1 / 2 / 3 loss: Depth 2 200/100/0 ... Depth 5 800/700/600 (3-4 interpolated)
-                        base_loss = (0, 0, 200, 400, 600, 800)[max(0, min(5, run_depth))]
-                        rating -= int(loss * (max(0, base_loss - 100 * (run_day - 1)) if base_loss else 0))
+                        rating -= deepnight.loss_points(dn, run_depth, run_day)
                     logger.info(f"Nightreign: Deep of Night run on Day {run_day}"
                                 + (f"; rating now {max(rating, 0)}." if dn.get("depth_model") == "ap_rating" else "."))
                     floor = dn["ratings"][1] if dn.get("depth_floor") and c.get("don_depth", 0) >= 2 else 0
                     rating = max(rating, floor)
                     state["don_rating"] = rating
                 state["don_expeditions"], state["don_wins_seen"] = exped, wins
-        await self.track_quit_out(state, st, exped, mode)
+        quit_entry = await self.track_quit_out(state, st, exped, mode)
+        if quit_entry and quit_entry.get("don") and dn:
+            # JP (Nov 28): the game never counts a quit-out, but the rating treats it as a loss at that day.
+            q_depth, q_day = int(quit_entry.get("depth") or start), int(quit_entry.get("day", 1))
+            rating -= deepnight.loss_points(dn, q_depth, q_day)
+            floor = dn["ratings"][1] if dn.get("depth_floor") and c.get("don_depth", 0) >= 2 else 0
+            rating = max(rating, floor)
+            state["don_rating"] = rating
+            logger.info(f"Nightreign: Deep of Night quit-out at Depth {q_depth} on Day {q_day} counts as a loss"
+                        + (f"; rating now {max(rating, 0)}." if dn.get("depth_model") == "ap_rating" else "."))
         # the furthest day seen in this run (flags may clear before the results are read)
         if "run_day" not in state and "run_day_hold" not in state:
             state["run_day_hold"] = True  # new state: night flags may be left over from the last run
