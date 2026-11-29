@@ -57,6 +57,14 @@ def _entry_key(e: dict):
     return ("quit", e["quit"]) if e.get("quit") else ("n", e.get("n"))
 
 
+def loss_points(dn: dict, depth: int, day: int) -> int:
+    """Rating lost for a Deep of Night loss (or quit-out, 0.0.123) at depth on day. vanilla Day 1 / 2 / 3 loss:
+    Depth 2 200/100/0 ... Depth 5 800/700/600 (3-4 interpolated); gentle halves it; none = 0."""
+    loss = {"vanilla": 1.0, "gentle": 0.5}.get(dn.get("loss_penalty"), 0.0)
+    base_loss = (0, 0, 200, 400, 600, 800)[max(0, min(5, int(depth or 0)))]
+    return int(loss * (max(0, base_loss - 100 * (max(1, int(day)) - 1)) if base_loss else 0))
+
+
 def record_result(state: dict, entry: dict, cap: int = HISTORY_CAP) -> bool:
     """Append a finished expedition (or a quit-out) to the per-seed history unless it is already there."""
     hist = state.setdefault(HISTORY_KEY, [])

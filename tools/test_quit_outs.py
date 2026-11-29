@@ -202,6 +202,59 @@ class QuitOutTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(e.get("quit"), e["don"], e.get("depth"), e["day"]) for e in h], [(1, True, 3, 2)])
         self.assertIn("Deep of Night D3: quit out (Day 2", deepnight.describe(h[0]))
 
+    # ---------------------------------------------------------------- item 2: rating
+    def seed_rating(self, rating):
+        name = client.context_save(self.ctx)
+        client.save_state(name, dict(client.load_state(name), don_rating=rating))
+
+    async def test_ap_rating_quit_counts_as_a_loss_at_that_day(self):
+        self.ctx = self.new_ctx(DN)
+        self.seed_rating(2000)
+        self.fake.stats["depth"] = 3
+        await self.run_then(HOLD, day=2, kills=50, dn=DN, mode=2)
+        await self.sync(dn=DN)
+        with self.assertLogs(client.logger, "INFO") as logs:
+            state = await self.sync(dn=DN)
+        self.assertEqual(state["don_rating"], 2000 - 300)  # Depth 3 vanilla: 400 - 100 per day survived
+        self.assertIn("quit-out at Depth 3 on Day 2 counts as a loss; rating now 1700", "\n".join(logs.output))
+        for _ in range(2):  # recorded once
+            state = await self.sync(dn=DN)
+        self.assertEqual(state["don_rating"], 1700)
+        self.assertEqual(self.ctx.don_range, (1, 2))  # 1700: Depths 1-2 (ratings 0, 1000)
+
+    async def test_quit_rating_matches_a_real_loss_and_the_penalty_setting(self):
+        for penalty, expect in (("vanilla", 1800), ("gentle", 1900), ("none", 2000)):
+            dn = dict(DN, loss_penalty=penalty)
+            self.dir = Path(tempfile.mkdtemp(prefix="nrquit-"))
+            with patch.object(client, "INSTALL_DIR", self.dir):
+                self.fake = Fake()
+                self.ctx = self.new_ctx(dn)
+                self.seed_rating(2000)
+                self.fake.stats["depth"] = 2
+                await self.run_then(HOLD, day=1, kills=5, dn=dn, mode=2)
+                await self.sync(dn=dn)
+                state = await self.sync(dn=dn)
+            self.assertEqual(state["don_rating"], expect, penalty)
+
+    async def test_normal_expedition_quit_leaves_the_rating(self):
+        self.ctx = self.new_ctx(DN)
+        self.seed_rating(2000)
+        await self.run_then(HOLD, day=3, dn=DN, mode=0)
+        await self.sync(dn=DN)
+        state = await self.sync(dn=DN)
+        self.assertEqual(len(self.history()), 1)
+        self.assertEqual(state["don_rating"], 2000)
+
+    def test_loss_points_equal_the_previous_inline_formula(self):
+        for penalty in ("vanilla", "gentle", "none", None):
+            dn = {"loss_penalty": penalty}
+            for depth in range(0, 7):
+                for day in range(1, 4):
+                    loss = {"vanilla": 1.0, "gentle": 0.5}.get(penalty, 0.0)
+                    base = (0, 0, 200, 400, 600, 800)[max(0, min(5, depth))]
+                    old = int(loss * (max(0, base - 100 * (day - 1)) if base else 0))
+                    self.assertEqual(deepnight.loss_points(dn, depth, day), old, (penalty, depth, day))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)
