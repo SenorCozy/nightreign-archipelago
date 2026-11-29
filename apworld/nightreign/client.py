@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import urllib.parse
 import os
@@ -316,6 +317,13 @@ def seed_id(ctx) -> str:
     """Seed name as reported by the server (Archipelago 0.6.8 keeps it in server_seed_name)."""
     return getattr(ctx, "server_seed_name", None) or getattr(ctx, "seed_name", None) or ""
 TEMPLATE = INSTALL_DIR / "template" / "NR_AP_template.sl2"
+# 0.0.123 (staging/shippable-template, live PASS Nov 28): the release ships one game-created save from a never-used
+# Steam account (one fresh "Nightfarer" in the Roundtable Hold, tutorial done, SteamID replaced by a placeholder).
+# install.ps1 copies it to INSTALL_DIR\template-base; on the first /launch without a template the companion writes the
+# player's SteamID64 into it (nr_save.rebind) and installs it as TEMPLATE, so no player ever needs New Game.
+BASE_TEMPLATE_NAME = "base_template.sl2"
+BASE_TEMPLATE_SHA256 = "a3358d40a2cc22662761d86efecdefe3e51db054a897c982fe7e3d6b735e698c"
+SHIPPED_TEMPLATE_KEY = "shipped_template"
 
 
 STEAM_ID64_BASE = 0x0110000100000000  # individual-account SteamID64 = this + the 32-bit account id
@@ -437,6 +445,116 @@ def copy_template_to_seed(target: Path) -> bool:
                 pass
         logger.warning(f"Nightreign: couldn't copy your Archipelago template to this seed's save ({e}); choose New "
                        "Game at the title screen.")
+        return False
+
+
+def base_template_path() -> Path:
+    return INSTALL_DIR / "template-base" / BASE_TEMPLATE_NAME
+
+
+def template_origin_path() -> Path:
+    """Marker written next to a template installed from the shipped base: its sha256 and SteamID."""
+    return TEMPLATE.with_name(TEMPLATE.stem + ".origin.json")
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def shipped_template_steamid() -> Optional[int]:
+    """SteamID64 the template was bound to, if TEMPLATE is still the untouched copy installed from the shipped base
+    (the marker's sha256 matches the file); None for a player's own template (/maketemplate or the auto-template)."""
+    try:
+        origin = json.loads(template_origin_path().read_text(encoding="utf-8"))
+        if origin.get("source") == "base_template" and origin.get("sha256") == _sha256(TEMPLATE):
+            return int(origin["steamid"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def folder_steamid(folder: Optional[Path]) -> Optional[int]:
+    """The SteamID64 a %APPDATA%\\Nightreign\\<steamid64> save folder belongs to (its name), else None."""
+    name = folder.name if folder else ""
+    if re.fullmatch(r"7656\d{13}", name) and STEAM_ID64_BASE < int(name) < STEAM_ID64_BASE + (1 << 32):
+        return int(name)
+    return None
+
+
+def _remove_quietly(*paths: Path) -> None:
+    for p in paths:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
+def install_base_template(sdir: Path) -> bool:
+    """First /launch without a template (0.0.123): bind the shipped base template to this save folder's Steam account
+    and install it as TEMPLATE (+ .bak). Only if no template exists; verified from disk (the file must unbind to the
+    shipped base byte for byte). Any failure removes what was written and returns False: the New Game path applies."""
+    base = base_template_path()
+    if TEMPLATE.exists() or not base.is_file():
+        return False
+    if not companion_setting(SHIPPED_TEMPLATE_KEY, "NIGHTREIGN_AP_SHIPPED_TEMPLATE"):
+        logger.info(f"Nightreign: {SHIPPED_TEMPLATE_KEY} is off, so the shipped Archipelago template is not installed.")
+        return False
+    sid = folder_steamid(sdir)
+    if sid is None:
+        logger.warning(f"Nightreign: can't tell the Steam account of {sdir}, so the shipped Archipelago template is "
+                       "not installed; choose New Game at the title screen.")
+        return False
+    bak = TEMPLATE.with_name(TEMPLATE.name + ".bak")
+    created = False
+    try:
+        from . import nr_save
+        base_raw = base.read_bytes()
+        if hashlib.sha256(base_raw).hexdigest() != BASE_TEMPLATE_SHA256:
+            raise nr_save.SaveError(f"{base} is not the shipped base template (sha256 differs); reinstall")
+        TEMPLATE.parent.mkdir(parents=True, exist_ok=True)
+        result = nr_save.rebind(base, sid, TEMPLATE)
+        if result.status != "written":
+            raise nr_save.SaveError(f"{result.status}: {result.detail}")
+        created = True
+        raw = TEMPLATE.read_bytes()
+        if bak.read_bytes() != raw or nr_save.Save(raw, TEMPLATE.name).steamid() != sid \
+                or not nr_save.is_rebound_base(raw, base_raw):
+            raise nr_save.SaveError("the installed template did not verify")
+        template_origin_path().write_text(json.dumps({
+            "source": "base_template", "base_sha256": BASE_TEMPLATE_SHA256, "sha256": _sha256(TEMPLATE),
+            "steamid": sid, "at": time.strftime("%Y-%m-%d %H:%M:%S")}), encoding="utf-8")
+        if shipped_template_steamid() != sid:
+            raise nr_save.SaveError("the template marker did not verify")
+    except Exception as e:  # never half a template: the auto-template (New Game) path stays available
+        if created:
+            _remove_quietly(TEMPLATE, bak, template_origin_path())
+        logger.warning(f"Nightreign: couldn't install the shipped Archipelago template ({type(e).__name__}: {e}); "
+                       "choose New Game at the title screen.")
+        return False
+    logger.info(f"Nightreign: installed the Archipelago template for Steam account {sid} ({TEMPLATE}): every new seed "
+                "starts from it, so just choose Continue at the title screen. Your NR0000.sl2 was not touched.")
+    return True
+
+
+def seed_from_base(target: Path, sid: int) -> bool:
+    """A seed save for another Steam account than the installed shipped template's (several accounts on one PC):
+    bind the shipped base to this account directly (target + .bak). False (nothing left behind) on any failure."""
+    try:
+        from . import nr_save
+        base = base_template_path()
+        if _sha256(base) != BASE_TEMPLATE_SHA256:
+            raise nr_save.SaveError("the shipped base template is missing or changed")
+        result = nr_save.rebind(base, sid, target)
+        if result.status != "written":
+            raise nr_save.SaveError(f"{result.status}: {result.detail}")
+        return True
+    except Exception as e:
+        logger.warning(f"Nightreign: couldn't build this seed's save for Steam account {sid} ({type(e).__name__}: {e});"
+                       " choose New Game at the title screen.")
         return False
 
 
@@ -790,24 +908,38 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         existing_plain = bool(existing_dir and (existing_dir / f"{save}.sl2").is_file())
         existing_pinned = bool(existing_dir and (existing_dir / f"{save}.{NRHELPER_EXT}").is_file())
         helper = prepare_nrhelper(ctx.slot_data or {}, seed_id(ctx), ctx.slot, save, sdir)
-        if sdir is None and len(save_folders()) > 1 and TEMPLATE.is_file() and not helper:
+        new_seed_save = bool(sdir and not helper and not (sdir / f"{save}.sl2").exists())
+        if sdir is None and len(save_folders()) > 1 and not helper and (TEMPLATE.is_file()
+                                                                        or base_template_path().is_file()):
             logger.warning("Nightreign: this PC has Nightreign saves for several Steam accounts and Steam doesn't say "
                            "which one is logged in, so this seed's save can't start from your Archipelago template. "
                            "Start Steam with the account you play on, close the game, and /launch again; otherwise "
                            "choose New Game at the title screen.")
-        use_template = bool(sdir and not helper and not (sdir / f"{save}.sl2").exists() and TEMPLATE.is_file())
+        if new_seed_save and mode == "" and not TEMPLATE.exists():
+            install_base_template(sdir)  # 0.0.123: the shipped template, bound to this account (once)
+        use_template = bool(new_seed_save and TEMPLATE.is_file())
         cleaned = None
+        shipped = shipped_template_steamid() if use_template else None
         if use_template:
-            use_template = copy_template_to_seed(sdir / f"{save}.sl2")
+            here = folder_steamid(sdir)
+            if shipped is not None and here is not None and here != shipped:
+                use_template = seed_from_base(sdir / f"{save}.sl2", here)  # another account on this PC
+            else:
+                use_template = copy_template_to_seed(sdir / f"{save}.sl2")
         if not existing_plain and not (helper and existing_pinned):
             journal = load_state(save)
             journal["verify_new_save"] = True
             journal["template_start"] = use_template  # what /launch says: Continue (template) or New Game
             save_state(save, journal)
             ctx.verify_new_save = True
-        if use_template:
+        if use_template and shipped is not None:
+            # The shipped template holds one character, the Archipelago one: nothing for Option A to remove.
+            logger.info("Nightreign: this seed's save starts from the shipped Archipelago template (one character, no "
+                        "copy of your normal character).")
+        elif use_template:
             # Option A: the new seed save only, before me3 starts (the game is closed: checked above and again here).
             cleaned = clean_copied_character(sdir / f"{save}.sl2", "this seed's save")
+        if use_template:
             # 0.0.123: then the seed's starting Nightfarer (and their default kit), with the same game-closed rules.
             set_seed_hero(sdir / f"{save}.sl2", ctx.slot_data or {})
         if getattr(ctx, "verify_new_save", False):
