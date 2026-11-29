@@ -13,6 +13,8 @@ staging/
 *.pfx
 *.key
 *.sl2*
+# The shippable base template (AGENTS.md exception, 2026-11-28); make_release checks its sha256.
+!/player/template-base/base_template.sl2
 *.apsave*
 *.archipelago
 AP_*.zip

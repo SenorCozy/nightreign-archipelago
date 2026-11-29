@@ -46,6 +46,24 @@ if (-not (Test-Path -LiteralPath (Join-Path $np "nrpause.ini"))) {
 }
 Write-Host "  Pause mod (F9)  -> $np"
 
+# 2b. The shipped Archipelago base template (one fresh "Nightfarer", no personal data; 0.0.123). It is copied as is;
+#     on the first /launch without a template the companion binds it to your Steam account and installs it as
+#     template\NR_AP_template.sl2 (an existing template is never replaced). If this step fails, the companion falls
+#     back to the New Game step.
+$tb = Join-Path $dst "template-base"
+$shippedTemplate = Join-Path $here "template-base\base_template.sl2"
+if (Test-Path -LiteralPath $shippedTemplate -PathType Leaf) {
+    New-Item -ItemType Directory -Force $tb | Out-Null
+    $installedTemplate = Join-Path $tb "base_template.sl2"
+    Copy-Item -LiteralPath $shippedTemplate -Destination $installedTemplate -Force
+    if ((Get-FileHash -LiteralPath $installedTemplate).Hash -ne (Get-FileHash -LiteralPath $shippedTemplate).Hash) {
+        Remove-Item -LiteralPath $installedTemplate -Force
+        Write-Host "  Base template could not be verified; new seeds will ask for New Game once." -ForegroundColor Yellow
+    } else {
+        Write-Host "  Base template   -> $tb"
+    }
+}
+
 # 3. apworld into Archipelago's custom_worlds.
 if ($ArchipelagoDir) {
     $cw = Join-Path $ArchipelagoDir "custom_worlds"

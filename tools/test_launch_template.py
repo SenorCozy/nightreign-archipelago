@@ -153,5 +153,168 @@ class SaveFolderAndMessageTests(LaunchTemplateBase):
         self.assertEqual((main / "NR_AP_fixture.sl2").read_bytes(), b"template")
 
 
+BASE = ROOT / "player" / "template-base" / "base_template.sl2"
+
+
+class ShippedTemplateTests(LaunchTemplateBase):
+    """0.0.123: the shipped base template, bound to the player's SteamID on the first /launch (live PASS Nov 28:
+    the rebound template loaded as "Nightfarer" on JP's main account)."""
+
+    @classmethod
+    def setUpClass(cls):
+        from worlds.nightreign import nr_save
+        cls.N = nr_save
+        cls.base = BASE.read_bytes()
+        assert client.BASE_TEMPLATE_SHA256 == __import__("hashlib").sha256(cls.base).hexdigest()
+
+    def setUp(self):
+        super().setUp()
+        tb = self.install / "template-base"
+        tb.mkdir()
+        shutil.copyfile(BASE, tb / "base_template.sl2")  # what install.ps1 puts there
+
+    def seed(self, folder):
+        return folder / "NR_AP_fixture.sl2"
+
+    def test_fresh_player_gets_a_bound_template_and_continue_as_the_starter(self):
+        main = self.account(MAIN)
+        vanilla = (main / "NR0000.sl2").read_bytes()
+        ctx, log = self.launch({"skip_tutorial": 1, "starting_nightfarer": "Recluse"})
+        N = self.N
+        t = self.template.read_bytes()
+        self.assertEqual(t, N.rebind_bytes(self.base, MAIN))
+        self.assertEqual(self.template.with_name(self.template.name + ".bak").read_bytes(), t)
+        self.assertEqual(client.shipped_template_steamid(), MAIN)
+        self.assertIn(f"installed the Archipelago template for Steam account {MAIN}", log)
+        seed = N.Save(self.seed(main).read_bytes())
+        self.assertEqual(seed.steamid(), MAIN)
+        cur = N.current_hero(seed)
+        self.assertEqual((cur["slot"], cur["hero"], cur["row"]), (0, 7, 50600))
+        self.assertEqual(N.slot_name(seed, 0).decode("utf-16le"), "Nightfarer")
+        for k, want in N.default_kit(7).items():
+            self.assertEqual(N.current_kit(seed)[k][0], want, k)
+        self.assertEqual(N.unbind_bytes((main / "NR_AP_fixture.sl2.pre-hero").read_bytes()), self.base)
+        self.assertIn("this seed's save starts as Recluse", log)
+        self.assertIn("one character, no copy of your normal character", log)
+        self.assertNotIn("left as it was", log)  # Option A is not run on it (it would refuse: only one character)
+        self.assertIn(client.TEMPLATE_START_MESSAGE, log)
+        self.assertNotIn(client.NEW_SEED_MESSAGE, log)
+        self.assertEqual(ctx.overlay_queue, [(client.TEMPLATE_START_MESSAGE, "hint")])
+        self.assertTrue(client.load_state("NR_AP_fixture")["template_start"])
+        self.assertEqual((main / "NR0000.sl2").read_bytes(), vanilla)
+        self.assertEqual(sorted(p.name for p in main.iterdir()),
+                         sorted(["NR0000.sl2", "NR_AP_fixture.sl2", "NR_AP_fixture.sl2.bak", "NR_AP_fixture.sl2.pre-hero",
+                                 "NR_AP_fixture.sl2.bak.pre-hero"]))
+        self.assertFalse(any(".pre-clean" in p.name for p in main.iterdir()))
+
+    def test_next_seed_copies_the_installed_template(self):
+        main = self.account(MAIN)
+        self.launch({"starting_nightfarer": "Wylder"})
+        first = self.seed(main).read_bytes()
+        self.assertEqual(first, self.template.read_bytes())  # Wylder: nothing to change
+        for p in list(main.iterdir()):
+            if p.name.startswith("NR_AP_"):
+                p.unlink()
+        before = self.template.read_bytes()
+        ctx, log = self.launch({"starting_nightfarer": "Guardian"})
+        self.assertNotIn("installed the Archipelago template", log)
+        self.assertEqual(self.template.read_bytes(), before)
+        self.assertEqual(self.N.current_hero(self.N.Save(self.seed(main).read_bytes()))["hero"], 2)
+
+    def test_existing_template_is_never_replaced(self):
+        main = self.account(MAIN)
+        self.template.parent.mkdir(parents=True)
+        self.template.write_bytes(b"JP's own template")
+        ctx, log = self.launch({"starting_nightfarer": "Recluse"})
+        self.assertEqual(self.template.read_bytes(), b"JP's own template")
+        self.assertFalse(client.template_origin_path().exists())
+        self.assertEqual(self.seed(main).read_bytes(), b"JP's own template")
+        self.assertNotIn("installed the Archipelago template", log)
+
+    def test_starter_whose_kit_cannot_follow_keeps_wylder(self):
+        main = self.account(MAIN)
+        for start in ("Executor", "Ironeye", "Revenant"):
+            for p in list(main.iterdir()):
+                if p.name.startswith("NR_AP_"):
+                    p.unlink()
+            ctx, log = self.launch({"starting_nightfarer": start})
+            self.assertEqual(self.seed(main).read_bytes(), self.template.read_bytes(), start)
+            self.assertIn(f"can't be switched to {start}'s", log)
+            self.assertIn(client.TEMPLATE_START_MESSAGE, log)
+
+    def test_ambiguous_accounts_install_nothing(self):
+        main, spare = self.account(MAIN), self.account(SPARE)
+        ctx, log = self.launch({"starting_nightfarer": "Recluse"})
+        self.assertFalse(self.template.exists())
+        self.assertIn("several Steam accounts", log)
+        self.assertIn(client.NEW_SEED_MESSAGE, log)
+        self.active = SPARE  # Steam running: the logged-in account gets the template
+        ctx, log = self.launch({"starting_nightfarer": "Recluse"})
+        self.assertEqual(self.N.Save(self.template.read_bytes()).steamid(), SPARE)
+        self.assertTrue(self.seed(spare).is_file())
+        self.assertFalse(self.seed(main).exists())
+
+    def test_other_account_on_the_same_pc_gets_its_own_binding(self):
+        main, spare = self.account(MAIN), self.account(SPARE)
+        self.active = MAIN
+        self.launch({"starting_nightfarer": "Wylder"})
+        template = self.template.read_bytes()
+        self.active = SPARE
+        ctx, log = self.launch({"starting_nightfarer": "Wylder"})
+        self.assertEqual(self.template.read_bytes(), template)  # still bound to MAIN, never replaced
+        self.assertEqual(self.seed(spare).read_bytes(), self.N.rebind_bytes(self.base, SPARE))
+        self.assertIn(client.TEMPLATE_START_MESSAGE, log)
+
+    def test_failures_fall_back_to_new_game_and_leave_nothing(self):
+        main = self.account(MAIN)
+        cases = {
+            "tampered base": lambda: (self.install / "template-base" / "base_template.sl2").write_bytes(
+                self.base[:-1] + bytes([self.base[-1] ^ 1])),
+            "missing base": lambda: (self.install / "template-base" / "base_template.sl2").unlink(),
+        }
+        for label, breaker in cases.items():
+            self.setUp_base()
+            breaker()
+            ctx, log = self.launch({"starting_nightfarer": "Recluse"})
+            self.assertFalse(self.template.exists(), label)
+            self.assertFalse(client.template_origin_path().exists(), label)
+            self.assertIn(client.NEW_SEED_MESSAGE, log, label)
+            if label == "tampered base":
+                self.assertIn("couldn't install the shipped Archipelago template", log)
+            self.assertFalse(self.seed(main).exists(), label)
+        self.setUp_base()
+        with patch.object(self.N, "is_rebound_base", return_value=False):  # read-back verification fails
+            ctx, log = self.launch({"starting_nightfarer": "Recluse"})
+        self.assertIn("did not verify", log)
+        self.assertFalse(self.template.exists() or self.template.with_name(self.template.name + ".bak").exists())
+        self.assertIn(client.NEW_SEED_MESSAGE, log)
+        self.setUp_base()
+        with patch.dict(os.environ, {"NIGHTREIGN_AP_SHIPPED_TEMPLATE": "0"}):
+            ctx, log = self.launch({"starting_nightfarer": "Recluse"})
+        self.assertIn("shipped_template is off", log)
+        self.assertFalse(self.template.exists())
+
+    def setUp_base(self):
+        shutil.copyfile(BASE, self.install / "template-base" / "base_template.sl2")
+        for p in (self.appdata / "Nightreign" / str(MAIN)).iterdir():
+            if p.name.startswith("NR_AP_"):
+                p.unlink()
+
+    def test_unknown_folder_name_installs_nothing(self):
+        d = self.appdata / "Nightreign" / "not-a-steamid"
+        d.mkdir(parents=True)
+        (d / "NR0000.sl2").write_bytes(b"x")
+        ctx, log = self.launch({"starting_nightfarer": "Recluse"})
+        self.assertIn("can't tell the Steam account", log)
+        self.assertFalse(self.template.exists())
+
+    def test_marker_follows_the_file(self):
+        self.account(MAIN)
+        self.launch({"starting_nightfarer": "Wylder"})
+        self.assertEqual(client.shipped_template_steamid(), MAIN)
+        self.template.write_bytes(self.template.read_bytes()[:-1] + b"\0")  # e.g. /maketemplate replaced it
+        self.assertIsNone(client.shipped_template_steamid())
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

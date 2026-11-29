@@ -21,6 +21,8 @@ For Everdark targets, connect the Nightreign Client to your room, use `/launch` 
 3. Unzip this release anywhere, close Nightreign, and double-click **Install.bat**. It copies:
    - the in-game client + settings to `%LOCALAPPDATA%\NightreignAP\`
    - the pause mod to `%LOCALAPPDATA%\NightreignAP\nrpause\`
+   - the Archipelago base template (a fresh character save, see "Your first seed" below) to
+     `%LOCALAPPDATA%\NightreignAP\template-base\`
    - `nightreign.apworld` to Archipelago's `custom_worlds`
 4. Restart the Archipelago Launcher.
 
@@ -32,9 +34,10 @@ If it reports missing me3, install me3 (step 2) and restart the Archipelago Laun
 
 Uninstall: **Uninstall.bat** (your seed saves are kept and listed; add `-All` to also remove templates/state).
 
-**Safety:** nothing in the game folder is modified, and nothing writes to your vanilla save (`NR0000.sl2`). The game
-itself reads it when it creates a new seed save: it copies your normal character into that save's first slot (see
-"First seed: choose New Game" below). Seed saves therefore start with a copy of your normal character. From 0.0.120 the client removes that copy
+**Safety:** nothing in the game folder is modified, and nothing writes to your vanilla save (`NR0000.sl2`). Seed
+saves normally start from the shipped base template, which holds only a fresh character ("Your first seed" below).
+Without a template the game itself reads `NR0000.sl2` when it creates a new seed save: it copies your normal
+character into that save's first slot (see "No template: choose New Game" below). Seed saves therefore start with a copy of your normal character. From 0.0.120 the client removes that copy
 from the template and from each new seed save made from it (game closed, see "Every later seed" below); the first
 seed save and the `.pre-clean` backups still hold it, so keep them private. The mod only loads when you start the game with `/launch` (me3, offline, no EAC, matchmaking blocked). Start from
 Steam as usual for vanilla and online play.
@@ -64,8 +67,27 @@ connected to your slot.
 3. Keep the client open. It applies locks/unlocks and sends checks every couple of seconds. Kills made while
    it's closed are caught up when it reconnects.
 
-### First seed: choose New Game (once)
-The first time you play (no Archipelago template yet), the game builds the new seed save with a copy of your normal
+### Your first seed: just Continue
+From 0.0.123 the release includes a base template: a save with one brand-new character named **Nightfarer**, already
+past the tutorial and standing in the Roundtable Hold. It was made on an unused Steam account and holds no personal
+data. On your first `/launch` without a template, the client writes your Steam account ID into a copy of it (the
+`%APPDATA%\Nightreign\<your SteamID64>` folder name; the game won't load a save made for another account) and
+installs it as `%LOCALAPPDATA%\NightreignAP\template\NR_AP_template.sl2`. It logs "installed the Archipelago template
+for Steam account ...". An existing template (yours, from an earlier version) is never replaced.
+
+At the title screen choose **Continue**: it loads straight into the Roundtable Hold, as the seed's starting
+Nightfarer ("this seed's save starts as Recluse"). For Ironeye, Revenant and Executor the save can't be switched yet
+(their equipment slots differ), so the client switches you to them as before and the Hold model updates after
+Character Selection. The character's name is shown as "Nightfarer" (Load Game) until you change your player name in
+game: **System > Network > Player Name**. This needs no New Game, ever.
+
+If the template can't be installed (several Steam accounts on the PC and Steam not running, or a check fails), the
+client says why and the seed takes the New Game step below. To skip the shipped template, put
+`shipped_template = 0` in `%LOCALAPPDATA%\NightreignAP\companion.ini`; `seed_save_hero = 0` keeps the template's
+Nightfarer in new seed saves.
+
+### No template: choose New Game (once)
+Without an Archipelago template, the game builds the new seed save with a copy of your normal
 character in its first slot, and **Continue** would load that copy. The client then says "This is your vanilla
 character (copied by the game into the new save). Return to the title and choose New Game." and sends nothing.
 
@@ -83,8 +105,8 @@ character (copied by the game into the new save). Return to the title and choose
    for New Game again.
 
 ### Every later seed: just Continue
-Every later seed starts from the template: at the title choose **Continue**. With the game closed, the client
-removes the copy of your normal character from the template (when the game closes after the template was saved) and
+Every later seed starts from the template: at the title choose **Continue**. A template made with New Game holds
+a copy of your normal character; with the game closed, the client removes the copy of your normal character from the template (when the game closes after the template was saved) and
 from each new seed save it makes from the template (at `/launch`, before the game starts), so Load Game lists only
 your Archipelago character. It logs "Removed the copy of your normal character from this seed's save". Each edited
 file is checked by reading it back (it decrypts, its checksums are valid, the Archipelago character and your Steam
@@ -106,7 +128,7 @@ Client commands:
 |---|---|
 | `/launch` | start the game for this seed |
 | `/buildmods` | build local Bazaar dialogue, compass art and the connected slot's reward or shop cleanup events before launch |
-| `/maketemplate` | game closed: replace your Archipelago template with this seed's save (the first one is made automatically, see "First seed") |
+| `/maketemplate` | game closed: replace your Archipelago template with this seed's save (the first one is installed or made automatically, see "Your first seed") |
 | `/cleansaves on\|off` | remove the copy of your normal character from new seed saves made from the template (default on; saved in `companion.ini`) |
 | `/map` | open the map page http://127.0.0.1:38302/ |
 | `/layout` | print this run's layout and its check spots |

@@ -14,7 +14,7 @@ if ($ArchipelagoDir -and -not (Test-Path -LiteralPath $ArchipelagoDir -PathType 
     Write-Host "Specified Archipelago folder does not exist: $ArchipelagoDir" -ForegroundColor Yellow
     exit 1
 }
-foreach ($p in "nr_ap_client.dll", "nr_ap_client.ini", "nr_ap_client.ini.bak", "nr_ap_client.log", "nrpause", "profiles") {
+foreach ($p in "nr_ap_client.dll", "nr_ap_client.ini", "nr_ap_client.ini.bak", "nr_ap_client.log", "nrpause", "profiles", "template-base") {
     $t = Join-Path $dst $p
     if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Recurse -Force; Write-Host "  removed $t" }
 }

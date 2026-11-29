@@ -16,10 +16,13 @@
 # decrypted files); checksum verification; container validation; slot bookkeeping (active flags, profile summaries,
 # last slot: our own findings, see staging/save-format/FORMAT.md); clean_vanilla_slot with path guard, game-running
 # refusal, verification and restore; pluggable AES backend (cryptography, pycryptodome, or OpenSSL libcrypto via
-# ctypes, which the frozen Archipelago build ships). The SteamID rebind of the original is not included.
+# ctypes, which the frozen Archipelago build ships).
 # Addition (0.0.123, from staging/save-hero-field, live PASS 2026-11-28: Recluse shown in the Hold after Continue):
 # set_current_hero, which makes a seed save start as the seed's starting Nightfarer (CharaInitParam row and the
 # equipped default kit in the saved PlayerGameData; the project's own finding).
+# Addition (0.0.123, from staging/shippable-template, live PASS 2026-11-28: the rebound template loaded as
+# "Nightfarer" on JP's main account): the shippable base template (SteamID placeholder, neutral name) and rebind(),
+# which writes the player's SteamID64 into every location, as EonaCat's transfer does.
 #
 # SAFETY: this module never opens a file whose name starts with NR0000 (the vanilla save). clean_vanilla_slot only
 # edits NR_AP*.sl2 / NR_AP*.sl2.bak files directly inside the folders it is given, and never while the game runs.
@@ -895,6 +898,259 @@ def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], he
                       previous=previous, files=[str(f) for f, _s, _r, e in plans if e is not None], backups=made)
 
 
+# ---------------------------------------------------------------- shippable template + rebind (0.0.123, shippable-template)
+# The base template is a game-created save from a never-used Steam account (one fresh character in slot 0, tutorial
+# skipped, quit in the Roundtable Hold). Its account SteamID64 is replaced by PLACEHOLDER_SID everywhere (UD10+0x08
+# and one record inside the character slot), and rebind() writes the player's own SteamID64 there. The placeholder is
+# the individual-account SteamID64 with account number 0, which no Steam account has.
+PLACEHOLDER_SID = 0x0110000100000000          # 76561197960265728 (account id 0)
+STEAM_BASE = PLACEHOLDER_SID
+TEMPLATE_NAME = "Nightfarer"
+REBIND_BACKUP_SUFFIX = ".pre-rebind"
+
+
+def is_individual_sid(sid: int) -> bool:
+    return PLACEHOLDER_SID < int(sid) < 0x0110000200000000
+
+
+def set_name(s: Save, slot: int, name: str) -> list:
+    """Rename slot's character: the profile-summary name (UD10) and the name at PGD+0x9C of every PlayerGameData copy.
+    Returns the edited (entry, offset) list. Max 16 UTF-16 characters (0x22-byte field with terminator)."""
+    enc = name.encode("utf-16le")
+    if not name or len(enc) > NAME_LEN - 2:
+        raise ValueError(f"name must be 1..{(NAME_LEN - 2) // 2} characters")
+    field_bytes = enc + bytes(NAME_LEN - len(enc))
+    pgds = find_pgd(s, slot)
+    if not pgds:
+        raise SaveError(f"slot {slot}: PlayerGameData not found")
+    edits = []
+    for p in pgds:
+        o = p + PGD_NAME_OFF
+        s.entries[slot].plain[o:o + NAME_LEN] = field_bytes
+        edits.append((slot, o))
+    o = _summary_off(slot)
+    s._ud(USER_DATA_INDEX)[o:o + NAME_LEN] = field_bytes
+    edits.append((USER_DATA_INDEX, o))
+    return edits
+
+
+def replace_sid(s: Save, old: int, new: int) -> list:
+    """Byte-replace every 8-byte LE occurrence of old with new in every decrypted entry (EonaCat's rebind)."""
+    hits = s.steamid_locations(old)
+    nb = struct.pack("<Q", new)
+    for idx, off in hits:
+        s.entries[idx].plain[off:off + 8] = nb
+    return hits
+
+
+def check_template_shape(s: Save) -> int:
+    """A base template: valid MD5s, exactly one character (active flags agree, Continue points at it), the placeholder
+    SteamID at UD10+0x08 and inside that slot, no other SteamID64. Returns the character's slot."""
+    s.validate()
+    occ = s.occupancy()
+    used = [i for i in CHAR_SLOTS if occ[i]]
+    if len(used) != 1 or s.active_slots() != occ or s.last_slot() != used[0]:
+        raise SaveError(f"not a one-character template (slots {occ}, flags {s.active_slots()}, last {s.last_slot()})")
+    slot = used[0]
+    if s.steamid() != PLACEHOLDER_SID:
+        raise SaveError(f"template SteamID is {s.steamid()}, not the placeholder")
+    locs = s.steamid_locations(PLACEHOLDER_SID)
+    if (USER_DATA_INDEX, 0x08) not in locs or not any(i == slot for i, _ in locs):
+        raise SaveError(f"placeholder locations {locs} lack UD10+0x08 or the character slot")
+    for e in s.entries:
+        buf = bytes(e.plain)
+        i = buf.find(b"\x01\x00\x10\x01")
+        while i >= 0:
+            if i >= 4 and is_individual_sid(struct.unpack_from("<Q", buf, i - 4)[0]):
+                raise SaveError(f"{e.name}+{i - 4:#x} holds a real-looking SteamID64")
+            i = buf.find(b"\x01\x00\x10\x01", i + 1)
+    return slot
+
+
+def make_base_template(raw: bytes, name: Optional[str] = TEMPLATE_NAME, label: str = "source") -> bytes:
+    """From a fresh one-character save (any account): placeholder SteamID everywhere, neutral name. Pure function."""
+    s = Save(raw, label)
+    s.validate()
+    occ = s.occupancy()
+    used = [i for i in CHAR_SLOTS if occ[i]]
+    if len(used) != 1 or s.active_slots() != occ or s.last_slot() != used[0]:
+        raise SaveError(f"source must hold exactly one character that Continue loads ({describe(s)})")
+    old = s.steamid()
+    if not is_individual_sid(old):
+        raise SaveError(f"source SteamID {old} is not an individual account")
+    hits = replace_sid(s, old, PLACEHOLDER_SID)
+    if name:
+        set_name(s, used[0], name)
+    out = s.build()
+    t = Save(out, "template")
+    check_template_shape(t)
+    if t.steamid_locations(PLACEHOLDER_SID) != hits:
+        raise SaveError("placeholder locations differ from the source SteamID locations")
+    return out
+
+
+def rebind_bytes(template_raw: bytes, sid: int, label: str = "template") -> bytes:
+    """Template bytes -> the same save bound to SteamID64 sid. Only the placeholder's 8-byte records and the MD5s
+    change; verified from a fresh decrypt."""
+    sid = int(sid)
+    if not is_individual_sid(sid):
+        raise SaveError(f"{sid} is not an individual-account SteamID64")
+    s = Save(template_raw, label)
+    slot = check_template_shape(s)
+    before = Save(template_raw, label)
+    hits = replace_sid(s, PLACEHOLDER_SID, sid)
+    out = s.build()
+    a = Save(out, "rebound")
+    a.validate()
+    if a.steamid() != sid or a.steamid_locations(sid) != hits or a.steamid_locations(PLACEHOLDER_SID):
+        raise SaveError("rebind verification failed")
+    for e in before.entries:  # nothing but the 8-byte records (and MD5) may differ
+        x, y = bytearray(e.plain), bytearray(a.entries[e.index].plain)
+        for idx, off in hits:
+            if idx == e.index:
+                y[off:off + 8] = x[off:off + 8]
+        n = len(x)
+        if x[:n - CHECKSUM_TAIL] != y[:n - CHECKSUM_TAIL] or x[n - 12:] != y[n - 12:]:
+            raise SaveError(f"{e.name} changed outside the SteamID records")
+    if a.occupancy() != before.occupancy() or a.last_slot() != slot or slot_name(a, slot) != slot_name(before, slot):
+        raise SaveError("slot bookkeeping changed")
+    return out
+
+
+def unbind_bytes(raw: bytes, label: str = "save") -> bytes:
+    """Inverse of rebind_bytes (tests and template maintenance): SteamID at UD10+0x08 -> placeholder everywhere."""
+    s = Save(raw, label)
+    s.validate()
+    replace_sid(s, s.steamid(), PLACEHOLDER_SID)
+    out = s.build()
+    check_template_shape(Save(out, label))
+    return out
+
+
+@dataclass
+class RebindResult:
+    status: str                      # written | exists | refused | failed
+    detail: str = ""
+    steamid: Optional[int] = None
+    files: List[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.status in ("written", "exists")
+
+
+def rebind(template, steamid64: int, out, overwrite: bool = False, with_bak: bool = True) -> RebindResult:
+    """Write out (and out.bak, as the game keeps both) = template bound to steamid64. Refuses NR0000* names, names
+    that are not NR_AP*.sl2, and an existing out unless overwrite (then the old file is kept as .pre-rebind).
+    Each written file is re-read and verified; on failure both are removed or restored."""
+    try:
+        src = _refuse_vanilla(template)
+        dst = _refuse_vanilla(out)
+        if not dst.name.upper().startswith("NR_AP") or not dst.name.lower().endswith(".sl2"):
+            raise PermissionError(f"refusing to write {dst.name}: only NR_AP*.sl2")
+        new = rebind_bytes(src.read_bytes(), steamid64, src.name)
+    except (PermissionError, SaveError, OSError, ValueError, struct.error) as e:
+        return RebindResult("refused", str(e))
+    targets = [dst] + ([dst.with_name(dst.name + ".bak")] if with_bak else [])
+    if not overwrite and any(t.exists() for t in targets):
+        if dst.exists() and dst.read_bytes() == new:
+            return RebindResult("exists", "already bound", int(steamid64), [str(t) for t in targets])
+        return RebindResult("refused", f"{dst.name} already exists")
+    previous = {t: t.read_bytes() for t in targets if t.exists()}
+    written = []
+    try:
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        for t, old in previous.items():
+            _write_atomic(t.with_name(t.name + REBIND_BACKUP_SUFFIX), old)
+        for t in targets:
+            _write_atomic(t, new)
+            written.append(t)
+            if t.read_bytes() != new:
+                raise SaveError(f"{t.name} could not be verified")
+            chk = Save(t.read_bytes(), t.name)
+            chk.validate()
+            if chk.steamid() != int(steamid64):
+                raise SaveError(f"{t.name} reads SteamID {chk.steamid()}")
+    except Exception as e:
+        for t in written:
+            try:
+                if t in previous:
+                    _write_atomic(t, previous[t])
+                else:
+                    t.unlink()
+            except OSError:
+                pass
+        return RebindResult("failed", str(e))
+    return RebindResult("written", f"bound to {steamid64}", int(steamid64), [str(t) for t in targets])
+
+
+class AmbiguousSteamID(SaveError):
+    def __init__(self, msg, candidates):
+        super().__init__(msg)
+        self.candidates = candidates
+
+
+def _loginusers(path=None) -> dict:
+    """SteamID64 -> {key: value} from Steam's config/loginusers.vdf (flat parse of the users block)."""
+    import re
+    cands = [path] if path else []
+    for env in ("ProgramFiles(x86)", "ProgramFiles"):
+        if os.environ.get(env):
+            cands.append(os.path.join(os.environ[env], "Steam", "config", "loginusers.vdf"))
+    for c in cands:
+        if c and os.path.isfile(c):
+            txt = Path(c).read_text(encoding="utf-8", errors="replace")
+            return {int(m.group(1)): dict(re.findall(r'"([^"]+)"\s+"([^"]*)"', m.group(2)))
+                    for m in re.finditer(r'"(7656\d{13})"\s*\{(.*?)\}', txt, re.S)}
+    return {}
+
+
+def _steam_active_user() -> Optional[int]:
+    """SteamID64 of the account logged into the running Steam client (HKCU ActiveProcess\\ActiveUser), else None."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam\ActiveProcess") as k:
+            acc = int(winreg.QueryValueEx(k, "ActiveUser")[0])
+        return STEAM_BASE + acc if acc else None
+    except (ImportError, OSError, ValueError):
+        return None
+
+
+def detect_steamid(appdata: Optional[str] = None, loginusers: Optional[str] = None,
+                   active_user: Optional[Callable[[], Optional[int]]] = None) -> int:
+    """The player's SteamID64 = the name of their %APPDATA%\\Nightreign\\<steamid64> folder. One folder: that one.
+    Several: the one loginusers.vdf marks MostRecent=1, else the account the running Steam client is logged into.
+    Otherwise raises AmbiguousSteamID (candidates attached, newest loginusers timestamp first) so the caller asks."""
+    import re
+    root = Path(appdata or os.environ.get("APPDATA", "")) / "Nightreign"
+    folders = sorted(int(p.name) for p in root.iterdir() if p.is_dir() and re.fullmatch(r"7656\d{13}", p.name)
+                     and is_individual_sid(int(p.name))) if root.is_dir() else []
+    if not folders:
+        raise SaveError(f"no SteamID folder in {root} (start Nightreign once from Steam first)")
+    if len(folders) == 1:
+        return folders[0]
+    users = _loginusers(loginusers)
+    recent = [sid for sid in folders if users.get(sid, {}).get("MostRecent") == "1"]
+    if len(recent) == 1:
+        return recent[0]
+    active = (active_user or _steam_active_user)()
+    if active in folders:
+        return active
+    order = sorted(folders, key=lambda sid: -int(users.get(sid, {}).get("timestamp", "0") or 0))
+    raise AmbiguousSteamID(f"several Nightreign save folders ({', '.join(map(str, order))}); "
+                           "choose the account you play on", order)
+
+
+
+def is_rebound_base(raw: bytes, base_raw: bytes) -> bool:
+    """True if raw is exactly base_raw bound to raw's own SteamID (a template installed from the shipped base and
+    never played): unbinding it gives the base back byte for byte."""
+    try:
+        return unbind_bytes(raw) == base_raw
+    except (SaveError, ValueError, struct.error):
+        return False
+
+
 def _game_running_tasklist() -> bool:
     import subprocess
     try:
@@ -906,7 +1162,9 @@ def _game_running_tasklist() -> bool:
 
 def _main(argv) -> int:
     """python -I nr_save.py show <save>
-    python -I nr_save.py sethero <NR_AP_*.sl2> <1..10>   (game closed; edits that file and its .bak, keeps .pre-hero)"""
+    python -I nr_save.py sethero <NR_AP_*.sl2> <1..10>   (game closed; edits that file and its .bak, keeps .pre-hero)
+    python -I nr_save.py rebind <base_template.sl2> <out NR_AP_*.sl2> [steamid64|auto]   (writes out and out.bak)
+    python -I nr_save.py whoami                           (the SteamID64 rebind would use)"""
     if len(argv) == 2 and argv[0] == "show":
         s = Save.load(argv[1])
         s.validate()
@@ -923,6 +1181,14 @@ def _main(argv) -> int:
         r = set_current_hero(p, [p.parent], _game_running_tasklist, int(argv[2]))
         print(r)
         return 0 if r.ok else 1
+    if len(argv) in (3, 4) and argv[0] == "rebind":
+        sid = int(argv[3]) if len(argv) == 4 and argv[3] != "auto" else detect_steamid()
+        r = rebind(argv[1], sid, argv[2])
+        print(r)
+        return 0 if r.ok else 1
+    if len(argv) == 1 and argv[0] == "whoami":
+        print(detect_steamid())
+        return 0
     print(_main.__doc__)
     return 2
 

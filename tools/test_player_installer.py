@@ -48,8 +48,20 @@ def main():
             (bundle / "nr_ap_client/nr_ap_client.dll", installed / "nr_ap_client.dll"),
             (bundle / "nrpause/nrpause.dll", installed / "nrpause/nrpause.dll"),
             (bundle / "nrpause/nrpause.ini", installed / "nrpause/nrpause.ini"),
+            (bundle / "template-base/base_template.sl2", installed / "template-base/base_template.sl2"),
         ):
             assert hashlib.sha256(source.read_bytes()).digest() == hashlib.sha256(target.read_bytes()).digest()
+        assert hashlib.sha256((bundle / "template-base/base_template.sl2").read_bytes()).hexdigest() == \
+            "a3358d40a2cc22662761d86efecdefe3e51db054a897c982fe7e3d6b735e698c"
+        # 0.0.123: the installer only copies the base template; it never creates or replaces the player's template,
+        # and never writes to the (fake) %APPDATA%\Nightreign save folders.
+        assert not (installed / "template").exists()
+        saves = root / "Roaming" / "Nightreign" / "76561198000000011"
+        saves.mkdir(parents=True)
+        (saves / "NR0000.sl2").write_bytes(b"fake vanilla save")
+        own = installed / "template" / "NR_AP_template.sl2"
+        own.parent.mkdir()
+        own.write_bytes(b"player's own template")
 
         # The official me3 installer (0.13.0) puts me3 here, and its PATH entry only reaches windows opened later.
         official = local / "Programs" / "garyttierney" / "me3" / "bin" / "me3.exe"
@@ -75,8 +87,12 @@ def main():
         state = installed / "state" / "sample.json"
         state.parent.mkdir()
         state.write_text("{}")
+        assert own.read_bytes() == b"player's own template"
+        assert sorted(p.name for p in saves.iterdir()) == ["NR0000.sl2"]
         action("uninstall", second_ap)
         assert state.is_file() and not (second_ap / world).exists() and (default_ap / world).is_file()
+        assert own.read_bytes() == b"player's own template" and not (installed / "template-base").exists()
+        assert (saves / "NR0000.sl2").read_bytes() == b"fake vanilla save"
 
         # A genuinely fresh PC without AP should receive the install instructions and a failure code.
         env["PROGRAMDATA"] = str(root / "No Launcher")

@@ -5,7 +5,8 @@ by EonaCat, https://github.com/EonaCat/NightReign (FileEngine.cs, Models/Bnd4Ent
 Helpers/SteamIdHelper.cs, Helpers/BytesHelper.cs): the .sl2 BND4 layout, the AES-128-CBC key and IV handling,
 the per-entry MD5 and the SteamID location. Copyright 2025 EonaCat. Licensed under the Apache License,
 Version 2.0. Modified on 2026-11-28 by the Nightreign Archipelago project (rewritten in Python, verification,
-slot-0 removal; the slot bookkeeping offsets are the project's own findings). The original project ships no
+slot-0 removal, the SteamID rebind of the shipped base template; the slot bookkeeping, current-Nightfarer and
+equipment offsets are the project's own findings). The original project ships no
 NOTICE file.
 
 EonaCat/NightReign / LICENSE

@@ -39,8 +39,11 @@
 
 1. Launcher → **Nightreign Client** → enter the server address, then your slot name.
 2. Type `/launch`. Nightreign starts through me3 with a save just for this seed.
-   - **First seed only: choose New Game, not Continue.** The game copies your normal character into the first slot of
-     every new seed save (nothing writes to your own `NR0000.sl2`), and Continue would load that copy; the client
+   - **Just Continue (0.0.123).** On the first `/launch` the client installs the shipped base template (one fresh
+     "Nightfarer" in the Roundtable Hold, no personal data), bound to your Steam account, and every new seed save
+     starts from it as the seed's starting Nightfarer. Change the name in game under System > Network > Player Name.
+   - **No template (it couldn't be installed): choose New Game, not Continue.** The game copies your normal character
+     into the first slot of every new seed save (nothing writes to your own `NR0000.sl2`), and Continue would load that copy; the client
      then pauses and asks you to return to the title. New Game makes this seed's character and starts the tutorial.
      With `skip_tutorial` on, the client marks it cleared: quit to the title and choose Continue. When the character
      reaches the Roundtable Hold the client saves it as your Archipelago template, so later seeds start from it and
