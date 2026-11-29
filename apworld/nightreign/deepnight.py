@@ -100,9 +100,10 @@ def menu_text(dn: dict, lo: int, hi: int, depth: int, c: dict, rating: int,
               goal_text: Optional[str] = None) -> Tuple[str, str]:
     """(row name, description) for the Deep of Night row: the next run's depth, the unlocked range and the score."""
     name = f"The Deep of Night (Depth {depth})"
+    limit = int(dn.get('depth_limit', hi))
+    # one unlocked depth: "(limit 3)", not "(; limit 3)" (0.0.120 live, smoke-120)
     lines = [f"Archipelago: next run at Depth {depth}"
-             + (f" (choose {lo}-{hi} with /depth" if hi > lo else " (")
-             + f"; limit {int(dn.get('depth_limit', hi))})."]
+             + (f" (choose {lo}-{hi} with /depth; limit {limit})." if hi > lo else f" (limit {limit}).")]
     score = f"Wins: {int(c.get('don_wins', 0))}"
     if c.get("don_depth_won"):
         score += f", deepest win: Depth {int(c['don_depth_won'])}"
