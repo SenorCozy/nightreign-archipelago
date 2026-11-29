@@ -903,7 +903,7 @@ def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], he
 # skipped, quit in the Roundtable Hold). Its account SteamID64 is replaced by PLACEHOLDER_SID everywhere (UD10+0x08
 # and one record inside the character slot), and rebind() writes the player's own SteamID64 there. The placeholder is
 # the individual-account SteamID64 with account number 0, which no Steam account has.
-PLACEHOLDER_SID = 0x0110000100000000          # 76561197960265728 (account id 0)
+PLACEHOLDER_SID = 0x0110000100000000          # individual account number 0, which no Steam account has
 STEAM_BASE = PLACEHOLDER_SID
 TEMPLATE_NAME = "Nightfarer"
 REBIND_BACKUP_SUFFIX = ".pre-rebind"
