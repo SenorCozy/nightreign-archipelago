@@ -511,6 +511,7 @@ class NightreignWorld(World):
     starting_farer: str
     hero_builder_config = None
     hero_component_pool = ()
+    relaxed_exclusions: Dict[str, int] = {}  # 0.0.121 filler shortfall report (empty = none)
     hero_token_stock = 0
     goal_boss_count: int = 0
     pinned_patterns: Dict[int, int]
@@ -1192,8 +1193,64 @@ class NightreignWorld(World):
                 pool.append(item)
             else:
                 self.multiworld.push_precollected(item)
+        self._cover_excluded(pool, locations)
         pool += [self.create_item(FILLER) for _ in range(slots - len(pool))]
         self.multiworld.itempool += pool
+
+    def _relax_tiers(self) -> list:
+        """Filler-only categories that may take a useful (never progression) item when the slot runs short of filler,
+        from the most often met to the rarest. All are excluded for fairness (the spot is not on every map/run, so
+        progression there could stall a seed), not because they can't be done. Never relaxed: unverified DLC
+        Remembrance steps and the player's own exclude_locations."""
+        return [("field boss", set(FIELD_BOSS_LOCS)), ("Evergaol", set(EVERGAOL_LOCS)),
+                ("night boss", set(NIGHT_BOSS_LOCS)), ("church", set(CHURCH_LOCS)),
+                ("set piece", set(ALL_SET_PIECES)), ("field merchant", set(MERCHANT_LOCS)),
+                ("AP shop", set(SHOP_AP_LOCS) | set(ORB_AP_LOCS)), ("event", set(EVENT_LOCS) | set(LIBRA_LOCS)),
+                ("Night's Condemned", {n for n, (k, _n) in COUNT_LOCS.items() if k == "condemned"}),
+                ("scarab", {SCARAB_LOC})]
+
+    def _cover_excluded(self, pool: List[Item], locations: List[Location]) -> None:
+        """0.0.121: AP needs a filler item for every excluded location. When the non-filler items (progression plus
+        useful) outnumber the non-excluded locations, the pool is short of filler and Fill raises FillError. Make up
+        the difference by letting the fewest excluded locations take useful items (progress_type DEFAULT plus an item
+        rule that refuses progression), picked with the seed's random tier by tier. Seeds without a shortfall are
+        untouched (no random draw). If nothing is left to relax, start with surplus useful items instead."""
+        user = set(self.options.exclude_locations.value)  # excluded by AP after create_items
+        excluded = [l for l in locations if l.progress_type == LocationProgressType.EXCLUDED or l.name in user]
+        short = len(excluded) - (len(locations) - len(pool))
+        if short <= 0:
+            return
+        need, relaxed = short, {}
+        for tier, names in self._relax_tiers():
+            cands = sorted((l for l in excluded if l.progress_type == LocationProgressType.EXCLUDED
+                            and l.name in names and l.name not in user), key=lambda l: l.name)
+            for loc in self.random.sample(cands, min(short, len(cands))):
+                loc.progress_type = LocationProgressType.DEFAULT
+                loc.item_rule = lambda item, old=loc.item_rule: not item.advancement and old(item)
+                relaxed[tier] = relaxed.get(tier, 0) + 1
+                short -= 1
+            if not short:
+                break
+        started = []
+        if short:
+            hero = set(self.hero_component_pool)
+            spare = [i for i in pool if not i.advancement and i.name not in hero]
+            for item in spare[-short:]:
+                pool.remove(item)
+                self.multiworld.push_precollected(item)
+                started.append(item.name)
+            short -= len(started)
+        if short:
+            raise OptionError(
+                f"{self.player_name}: {len(excluded)} filler-only locations but only "
+                f"{len(locations) - len(pool)} filler items. Enable more guaranteed checks (expedition_checks, "
+                "remembrance_checks) or fewer Armory/relic/sigil items.")
+        self.relaxed_exclusions = dict(relaxed, start_inventory=len(started))
+        logging.warning((
+            f"Nightreign: {self.player_name}: {need} more filler-only locations than filler items. "
+            + (f"Let {sum(relaxed.values())} take useful items (never progression): "
+               + ", ".join(f"{n} {t}" for t, n in relaxed.items()) + ". " if relaxed else "")
+            + (f"Started with {len(started)} useful items instead: {', '.join(started)}." if started else "")).strip())
 
     def _boss_locations(self) -> List[str]:
         if self._don_only():
