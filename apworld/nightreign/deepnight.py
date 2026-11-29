@@ -51,10 +51,16 @@ def parse_choice(arg: str, lo: int, hi: int):
     return n, None
 
 
+def _entry_key(e: dict):
+    """Finished runs are keyed by the game's expedition number; quit-outs (which the game never counts) by their own
+    sequence number."""
+    return ("quit", e["quit"]) if e.get("quit") else ("n", e.get("n"))
+
+
 def record_result(state: dict, entry: dict, cap: int = HISTORY_CAP) -> bool:
-    """Append a finished expedition to the per-seed history unless that expedition number is already there."""
+    """Append a finished expedition (or a quit-out) to the per-seed history unless it is already there."""
     hist = state.setdefault(HISTORY_KEY, [])
-    if any(e.get("n") == entry.get("n") for e in hist):
+    if any(_entry_key(e) == _entry_key(entry) for e in hist):
         return False
     hist.append(entry)
     del hist[:-cap]
@@ -77,10 +83,24 @@ def make_entry(n: int, won: bool, don: bool, depth: Optional[int], day: int, kil
     return e
 
 
+def make_quit_entry(q: int, don: bool, depth: Optional[int], day: int, kills: int, great_kills: int, target=None,
+                    map_name=None, layout: Optional[str] = None, now: Optional[float] = None) -> dict:
+    """A quit-out (quit to title or desktop mid-run): the game's expedition counter did not rise, so the game itself
+    never records it (live 0.0.122, smoke-122). q = this seed's quit-out sequence number (1, 2, ...)."""
+    e = make_entry(0, False, don, depth, day, kills, great_kills, target, map_name, layout, now=now)
+    del e["n"]
+    e["quit"] = int(q)
+    return e
+
+
 def describe(e: dict) -> str:
     kind = f"Deep of Night D{e['depth']}" if e.get("don") and e.get("depth") else \
         "Deep of Night" if e.get("don") else "Expedition"
     where = " · ".join(str(e[k]) for k in ("target", "map", "layout") if e.get(k))
+    if e.get("quit"):
+        s = (f"Q{e['quit']} {e.get('time', '')} {kind}: quit out (Day {e.get('day', 1)}, "
+             f"{e.get('kills', 0)} felled / {e.get('great_kills', 0)} great)")
+        return s + (f" · {where}" if where else "")
     s = (f"#{e['n']} {e.get('time', '')} {kind}: {'WIN' if e.get('won') else 'loss'} (Day {e.get('day', 1)}), "
          f"{e.get('kills', 0)} felled / {e.get('great_kills', 0)} great")
     if where:
@@ -121,7 +141,8 @@ def summary(entries: Iterable[dict]) -> dict:
     entries = list(entries)
     don = [e for e in entries if e.get("don")]
     return {"runs": len(entries), "wins": sum(1 for e in entries if e.get("won")),
-            "don_runs": len(don), "don_wins": sum(1 for e in don if e.get("won"))}
+            "don_runs": len(don), "don_wins": sum(1 for e in don if e.get("won")),
+            "quits": sum(1 for e in entries if e.get("quit"))}
 
 
 def goal_status(dn: dict, c: dict, done_ids: Iterable[int]) -> Tuple[bool, str]:
