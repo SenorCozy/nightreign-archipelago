@@ -17,6 +17,9 @@
 # last slot: our own findings, see staging/save-format/FORMAT.md); clean_vanilla_slot with path guard, game-running
 # refusal, verification and restore; pluggable AES backend (cryptography, pycryptodome, or OpenSSL libcrypto via
 # ctypes, which the frozen Archipelago build ships). The SteamID rebind of the original is not included.
+# Addition (0.0.123, from staging/save-hero-field, live PASS 2026-11-28: Recluse shown in the Hold after Continue):
+# set_current_hero, which makes a seed save start as the seed's starting Nightfarer (CharaInitParam row and the
+# equipped default kit in the saved PlayerGameData; the project's own finding).
 #
 # SAFETY: this module never opens a file whose name starts with NR0000 (the vanilla save). clean_vanilla_slot only
 # edits NR_AP*.sl2 / NR_AP*.sl2.bak files directly inside the folders it is given, and never while the game runs.
@@ -418,9 +421,9 @@ def _signature(p: Path):
     return st.st_size, st.st_mtime_ns
 
 
-def _rotate_backups(p: Path, keep: int) -> Path:
-    first = p.with_name(p.name + BACKUP_SUFFIX)
-    names = [first] + [p.with_name(f"{p.name}{BACKUP_SUFFIX}.{n}") for n in range(1, keep)]
+def _rotate_backups(p: Path, keep: int, suffix: str = BACKUP_SUFFIX) -> Path:
+    first = p.with_name(p.name + suffix)
+    names = [first] + [p.with_name(f"{p.name}{suffix}.{n}") for n in range(1, keep)]
     for older, newer in zip(reversed(names[1:]), reversed(names[:-1])):
         if newer.exists():
             os.replace(newer, older)
@@ -518,3 +521,411 @@ def clean_vanilla_slot(path, roots: Iterable, game_running: Callable[[], bool], 
         return CleanResult("restored", f"{e}; the save was put back unchanged", backups=made)
     return CleanResult("cleaned", f"slot 0 cleared, Continue loads slot {keep_main}", keep=keep_main,
                        files=[str(f) for f, *_ in plans if _[-1] is not None], backups=made)
+
+
+# ---------------------------------------------------------------- current Nightfarer (0.0.123, save-hero-field)
+# The saved Nightfarer selection lives in the slot's serialized PlayerGameData, which keeps the live struct's offsets
+# for its first 0x198 bytes (compared with the 2026-11-21 live dumps in run-data/hero). The Hold initializer
+# (Reset_forEnterLobby, RVA 0x201040) takes the CharaInitParam row from +0x868 (override: -1 in every live dump and
+# not part of the saved block) or else +0xE8, then rewrites +0xC7 from that row's heroId. So +0xE8 is the field that
+# decides the Hold model; +0xC7, +0xBE and the profile-summary copies are kept consistent with it.
+# Found by diffing 45 copied AP saves (6 different heroes, all agreeing with the companion logs): see NOTES.md.
+PGD_NAME_OFF = 0x9C          # UTF-16 character name, same string as the profile summary's first 0x22 bytes
+PGD_BODY_OFF = 0xBE          # u8 body type: 0 for Duchess and Revenant, 1 for the others seen
+PGD_HERO_OFF = 0xC7          # u8 heroId 1..10 (HeroParam order), a cache of CharaInitParam[row].heroId
+PGD_ROW_OFF = 0xE8           # s32 CharaInitParam row: 50000 + (hero-1)*100 + garb*10
+SUMMARY_BODY_OFF = 0x286     # u8 in the slot's profile summary (UD10): body type
+SUMMARY_HERO_OFF = 0x28A     # u8 in the slot's profile summary: heroId (follows +0xC7)
+NAME_LEN = 0x22
+HERO_NAMES = ["Wylder", "Guardian", "Ironeye", "Duchess", "Raider", "Revenant", "Recluse", "Executor", "Scholar",
+              "Undertaker"]
+# Body type per hero. Seen in saves for 1, 3, 4, 5, 6, 8, 9; 2, 7, 10 are inferred from the characters (unverified).
+BODY_TYPE = {1: 1, 2: 1, 3: 1, 4: 0, 5: 1, 6: 0, 7: 0, 8: 1, 9: 1, 10: 0}
+BODY_TYPE_VERIFIED = frozenset({1, 3, 4, 5, 6, 8, 9})
+HERO_BACKUP_SUFFIX = ".pre-hero"
+
+
+def default_row(hero: int) -> int:
+    """Stock HeroMenuParam -> CharaInitParam default row (all ten checked against vanilla PARAM, HANDOFF 4327)."""
+    if not 1 <= hero <= len(HERO_NAMES):
+        raise ValueError(f"hero must be 1..{len(HERO_NAMES)}")
+    return 50000 + (hero - 1) * 100
+
+
+def row_hero(row: int) -> Optional[int]:
+    """heroId of a stock player CharaInitParam row (50000..50990 in steps of 10), else None."""
+    if 50000 <= row < 50000 + 100 * len(HERO_NAMES) and row % 10 == 0:
+        return (row - 50000) // 100 + 1
+    return None
+
+
+def _summary_off(slot: int) -> int:
+    return SUMMARY_OFF + slot * SUMMARY_STRIDE
+
+
+def slot_name(s: Save, slot: int) -> bytes:
+    """UTF-16LE character name from the slot's profile summary (without the terminator)."""
+    raw = bytes(s._ud(USER_DATA_INDEX)[_summary_off(slot):_summary_off(slot) + NAME_LEN])
+    for k in range(0, NAME_LEN, 2):
+        if raw[k:k + 2] == b"\0\0":
+            return raw[:k]
+    return raw
+
+
+def find_pgd(s: Save, slot: int) -> List[int]:
+    """Offsets (into the slot plaintext) of the serialized PlayerGameData: where the summary's name sits at +0x9C,
+    +0xE8 holds a player CharaInitParam row and +0xC7 a heroId."""
+    name = slot_name(s, slot)
+    if not name:
+        raise SaveError(f"slot {slot} has no character name in its profile summary")
+    buf = bytes(s.entries[slot].plain)
+    needle = name + b"\0\0"
+    hits, i = [], buf.find(needle)
+    while i >= 0:
+        pgd = i - PGD_NAME_OFF
+        if pgd >= 0 and pgd + PGD_ROW_OFF + 4 <= len(buf):
+            row = struct.unpack_from("<i", buf, pgd + PGD_ROW_OFF)[0]
+            if row_hero(row) and 1 <= buf[pgd + PGD_HERO_OFF] <= len(HERO_NAMES):
+                hits.append(pgd)
+        i = buf.find(needle, i + 1)
+    return hits
+
+
+def hero_slot(s: Save) -> int:
+    """The slot Continue loads (the Archipelago character), refusing anything ambiguous."""
+    occ = s.occupancy()
+    if s.active_slots() != occ:
+        raise SaveError(f"active flags {s.active_slots()} don't match the slots {occ}")
+    last = s.last_slot()
+    if last in CHAR_SLOTS and occ[last]:
+        return last
+    used = [i for i in CHAR_SLOTS if occ[i]]
+    if len(used) == 1:
+        return used[0]
+    raise SaveError(f"no unambiguous character slot (occupied {used}, Continue points at {last})")
+
+
+def current_hero(s: Save, slot: Optional[int] = None) -> dict:
+    """What the save says about the slot's Nightfarer. 'hero' is the one the Hold uses (from the row)."""
+    slot = hero_slot(s) if slot is None else slot
+    pgds = find_pgd(s, slot)
+    if not pgds:
+        raise SaveError(f"slot {slot}: PlayerGameData not found")
+    buf = s.entries[slot].plain
+    p = pgds[0]
+    row = struct.unpack_from("<i", buf, p + PGD_ROW_OFF)[0]
+    summ = _summary_off(slot)
+    ud = s._ud(USER_DATA_INDEX)
+    return {"slot": slot, "pgd": pgds, "row": row, "hero": row_hero(row), "garb": (row % 100) // 10,
+            "hero_byte": buf[p + PGD_HERO_OFF], "body": buf[p + PGD_BODY_OFF],
+            "summary_hero": ud[summ + SUMMARY_HERO_OFF], "summary_body": ud[summ + SUMMARY_BODY_OFF]}
+
+
+# Equipped kit (live 2026-11-28: with only the fields above edited, the Hold showed the saved Wylder armour and weapons
+# on the new hero's skeleton, so the saved equipment must follow). ChrAsm in the saved PlayerGameData: 32 s32 item ids
+# at PGD+0x554 (= row+0x46C) and 32 u32 gaitem handles at PGD+0x5D4 (= row+0x4EC), same slot order. Each non-empty
+# handle has one record in the slot's gaitem map before the PGD: <handle u32><item id u32 with type bits> (weapon
+# handles 0x808xxxxx -> raw weapon id; protector handles 0x908xxxxx -> 0x10000000 | protector id). An empty slot is
+# id -1 / handle 0; an empty hand is the unarmed weapon 110000 with a real record. Found by diffing 45 saves.
+CHRASM_IDS_OFF = PGD_ROW_OFF + 0x46C
+CHRASM_HANDLES_OFF = PGD_ROW_OFF + 0x4EC
+UNARMED = 110000
+# ChrAsm slot -> vanilla CharaInitParam field: 0 L1, 1 R1, 2 L2, 3 R2, 4 L3, 5 R3, 6 characterSkillWeapon,
+# 7 ultimateArtWeapon, 8 extraHelperWeapon, 10 Arrow, 11 Bolt, 12 SubArrow, 13 SubBolt, 16 Helm, 17 Armer, 18 Gaunt,
+# 19 Leg. Values from gamedata/regulation (vanilla) CharaInitParam rows 50000 + (hero-1)*100.
+KIT_SLOTS = (0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 16, 17, 18, 19)
+_KIT = {
+    1: (30750000, 3750000, -1, -1, -1, -1, 60000000, 60010000, -1, 50000000, 52000000, 51000000, 53000000, 5000000, 5000100, 5000200, 5000300),
+    2: (32750000, 18750000, -1, -1, -1, -1, 60100000, 60120000, -1, 50000000, 52000000, 51000000, 53000000, 5001000, 5001100, 5001200, 5001300),
+    3: (-1, 41750000, -1, -1, -1, -1, 60230000, 60210000, 60220000, 50030000, 52000000, 51000000, 53000000, 5002000, 5002100, 5002200, 5002300),
+    4: (-1, 1750000, -1, -1, -1, -1, 60300000, 60310000, -1, 50000000, 52000000, 51000000, 53000000, 5003000, 5003100, 5003200, 5003300),
+    5: (-1, 23750000, -1, -1, -1, -1, 60400000, 60410000, -1, 50000000, 52000000, 51000000, 53000000, 5004000, 5004100, 5004200, 5004300),
+    6: (34750000, 21750000, -1, -1, -1, -1, 60500000, 60510000, 60520000, 50000000, 52000000, 51000000, 53000000, 5005000, 5005100, 5005200, 5005300),
+    7: (-1, 33750000, -1, -1, -1, -1, 60600000, 60610000, -1, 50000000, 52000000, 51000000, 53000000, 5006000, 5006100, 5006200, 5006300),
+    8: (-1, 9750000, -1, -1, -1, -1, 60700000, -1, -1, 50000000, 52000000, 51000000, 53000000, 5007000, 5007100, 5007200, 5007300),
+    9: (-1, 5750000, -1, -1, -1, -1, 60800000, 60810000, -1, 50000000, 52000000, 51000000, 53000000, 5008000, 5008100, 5008200, 5008300),
+    10: (-1, 11750000, -1, -1, -1, -1, 60900000, 60950000, -1, 50000000, 52000000, 51000000, 53000000, 5009000, 5009100, 5009200, 5009300),
+}
+
+
+def default_kit(hero: int) -> dict:
+    """{ChrAsm slot: item id} the game equips for the hero's default row (-1 hands become unarmed 110000)."""
+    kit = dict(zip(KIT_SLOTS, _KIT[hero]))
+    for k in range(6):
+        if kit[k] == -1:
+            kit[k] = UNARMED
+    return kit
+
+
+def _gaitem_type_bits(handle: int) -> int:
+    return {0x8: 0x00000000, 0x9: 0x10000000}.get(handle >> 28, -1)
+
+
+def _kit_edits(s: Save, slot: int, pgd: int, src_hero: int, hero: int):
+    """([(slot, offset, bytes)], note) replacing src_hero's default kit with hero's, in place: the ChrAsm ids and the
+    item id of each equipped gaitem record. No record is created or removed, so a slot that is empty in one kit but
+    not in the other (e.g. Ironeye's helper weapon, Executor's missing ultimate) means no kit edit at all."""
+    buf = bytes(s.entries[slot].plain)
+    src, dst = default_kit(src_hero), default_kit(hero)
+    edits = []
+    for k in KIT_SLOTS:
+        cur_id = struct.unpack_from("<i", buf, pgd + CHRASM_IDS_OFF + 4 * k)[0]
+        handle = struct.unpack_from("<I", buf, pgd + CHRASM_HANDLES_OFF + 4 * k)[0]
+        if cur_id != src[k]:
+            return [], f"kit left as is: slot {k} holds {cur_id}, not {HERO_NAMES[src_hero - 1]}'s default {src[k]}"
+        if (src[k] == -1) != (dst[k] == -1):
+            return [], f"kit left as is: slot {k} is empty in only one of the two kits"
+        if src[k] == -1:
+            if handle != 0:
+                return [], f"kit left as is: empty slot {k} has handle {handle:#x}"
+            continue
+        bits = _gaitem_type_bits(handle)
+        if bits < 0:
+            return [], f"kit left as is: slot {k} handle {handle:#x} is not a weapon/protector handle"
+        rec = struct.pack("<I", handle) + struct.pack("<I", (bits | cur_id) & 0xFFFFFFFF)
+        hits, i = [], buf.find(rec, 0, pgd)
+        while i >= 0:
+            hits.append(i)
+            i = buf.find(rec, i + 1, pgd)
+        if len(hits) != 1:
+            return [], f"kit left as is: slot {k} gaitem record found {len(hits)} times"
+        if dst[k] != src[k]:
+            edits += [(slot, hits[0] + 4, struct.pack("<I", (bits | dst[k]) & 0xFFFFFFFF)),
+                      (slot, pgd + CHRASM_IDS_OFF + 4 * k, struct.pack("<i", dst[k]))]
+    return edits, f"kit set to {HERO_NAMES[hero - 1]}'s default ({len(edits) // 2} slots changed)"
+
+
+def _hero_edits(s: Save, slot: int, hero: int, row: Optional[int], equipment: bool = True):
+    """(row, [(entry index, offset, bytes)], kit note) that make the slot's Nightfarer `hero`. Nothing is applied."""
+    pgds = find_pgd(s, slot)
+    if not pgds:
+        raise SaveError(f"slot {slot}: PlayerGameData not found")
+    buf = s.entries[slot].plain
+    cur = struct.unpack_from("<i", buf, pgds[0] + PGD_ROW_OFF)[0]
+    if row is None:
+        row = cur if row_hero(cur) == hero else default_row(hero)  # keep the garb when the hero already matches
+    if row_hero(row) != hero:
+        raise ValueError(f"row {row} is not a {HERO_NAMES[hero - 1]} row")
+    body = BODY_TYPE[hero]
+    edits, note = [], "kit unchanged"
+    src = row_hero(cur)
+    if equipment and src and src != hero:
+        if len(pgds) == 1:
+            kit, note = _kit_edits(s, slot, pgds[0], src, hero)
+            edits += kit
+        else:
+            note = "kit left as is: several PlayerGameData copies"
+    for p in pgds:
+        edits += [(slot, p + PGD_ROW_OFF, struct.pack("<i", row)), (slot, p + PGD_HERO_OFF, bytes([hero])),
+                  (slot, p + PGD_BODY_OFF, bytes([body]))]
+    # UD10's summary only: the UD11 copy is often stale there (other heroes, even values like 62) and the title
+    # menu reads UD10 (save-format/FORMAT.md), so UD11 is left as the game wrote it.
+    o = _summary_off(slot)
+    edits += [(USER_DATA_INDEX, o + SUMMARY_HERO_OFF, bytes([hero])),
+              (USER_DATA_INDEX, o + SUMMARY_BODY_OFF, bytes([body]))]
+    return row, edits, note
+
+
+def set_hero(s: Save, hero: int, slot: Optional[int] = None, row: Optional[int] = None,
+             equipment: bool = True) -> dict:
+    """Make the save's current Nightfarer `hero` (1..10) in memory. Returns the plan; call s.build() to write."""
+    slot = hero_slot(s) if slot is None else slot
+    row, edits, note = _hero_edits(s, slot, hero, row, equipment)
+    for idx, off, data in edits:
+        s.entries[idx].plain[off:off + len(data)] = data
+    return {"slot": slot, "hero": hero, "row": row, "kit": note, "edits": [(i, o, d.hex()) for i, o, d in edits]}
+
+
+def current_kit(s: Save, slot: Optional[int] = None) -> dict:
+    """{ChrAsm slot: (item id, handle, gaitem item id or None)} for the kit slots."""
+    slot = hero_slot(s) if slot is None else slot
+    pgd = find_pgd(s, slot)[0]
+    buf = bytes(s.entries[slot].plain)
+    out = {}
+    for k in KIT_SLOTS:
+        i = struct.unpack_from("<i", buf, pgd + CHRASM_IDS_OFF + 4 * k)[0]
+        h = struct.unpack_from("<I", buf, pgd + CHRASM_HANDLES_OFF + 4 * k)[0]
+        g = None
+        if h:
+            j = buf.find(struct.pack("<I", h), 0, pgd)
+            while j >= 0 and j % 4:
+                j = buf.find(struct.pack("<I", h), j + 1, pgd)
+            if j >= 0:
+                g = struct.unpack_from("<I", buf, j + 4)[0] & 0x0FFFFFFF
+        out[k] = (i, h, g)
+    return out
+
+
+def verify_hero(before: Save, after: Save, slot: int, hero: int, row: int, edits) -> None:
+    """Fresh decrypt of the written bytes: the hero fields hold the target and no other plaintext byte changed
+    (apart from the recomputed MD5s)."""
+    after.validate()
+    if len(after.raw) != len(before.raw):
+        raise SaveError("file size changed")
+    allowed = {}
+    for idx, off, data in edits:
+        allowed.setdefault(idx, []).append((off, data))
+    for e in before.entries:
+        a = bytes(after.entries[e.index].plain)
+        expect = bytearray(e.plain)
+        for off, data in allowed.get(e.index, []):
+            if a[off:off + len(data)] != data:
+                raise SaveError(f"{e.name}+{off:#x} is {a[off:off + len(data)].hex()}, expected {data.hex()}")
+            expect[off:off + len(data)] = data
+        n = len(expect)
+        expect[n - CHECKSUM_TAIL:n - CHECKSUM_TAIL + 16] = a[n - CHECKSUM_TAIL:n - CHECKSUM_TAIL + 16]
+        if bytes(expect) != a:
+            raise SaveError(f"{e.name} changed outside the Nightfarer fields")
+    cur = current_hero(after, slot)
+    if cur["row"] != row or cur["hero"] != hero or cur["hero_byte"] != hero or cur["summary_hero"] != hero:
+        raise SaveError(f"after the edit the save reads {cur}")
+    if after.occupancy() != before.occupancy() or after.last_slot() != before.last_slot():
+        raise SaveError("slot bookkeeping changed")
+    if after.steamid() != before.steamid():
+        raise SaveError("SteamID changed")
+
+
+@dataclass
+class HeroResult:
+    status: str                      # set | already_set | unsupported | refused | failed | restored
+    detail: str = ""
+    hero: Optional[int] = None
+    row: Optional[int] = None
+    previous: Optional[int] = None
+    files: List[str] = field(default_factory=list)
+    backups: List[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.status in ("set", "already_set")
+
+
+def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], hero: int, backups: int = 1,
+                     include_bak: bool = True, equipment: bool = True, require_kit: bool = False) -> HeroResult:
+    """Make an AP save (and its .bak) start as Nightfarer `hero` (1..10): CharaInitParam row (+0xE8, default garb
+    unless the save already has that hero), heroId (+0xC7), body type (+0xBE), the profile-summary copies and, with
+    equipment (default), the equipped kit: the old hero's default kit becomes the new hero's (_kit_edits).
+    require_kit (the companion, 0.0.123): when the kit can't follow (e.g. Ironeye, Revenant or Executor from a
+    Wylder save: their kits have a different set of slots), change nothing and return "unsupported", so the new
+    hero's body never wears the old hero's gear.
+    Game closed only; same all-or-nothing, verify-from-disk and restore rules as clean_vanilla_slot. The untouched
+    file is kept as <name>.pre-hero."""
+    try:
+        hero = int(hero)
+    except (TypeError, ValueError):
+        return HeroResult("refused", f"hero must be 1..{len(HERO_NAMES)}")
+    if not 1 <= hero <= len(HERO_NAMES):
+        return HeroResult("refused", f"hero must be 1..{len(HERO_NAMES)}")
+    roots = list(roots)
+    try:
+        main = guard_save_path(path, roots)
+        files = [main]
+        bak = main.with_name(main.name + ".bak")
+        if include_bak and not main.name.lower().endswith(".bak") and bak.is_file():
+            files.append(guard_save_path(bak, roots))
+    except PermissionError as e:
+        return HeroResult("refused", str(e))
+    if game_running():
+        return HeroResult("refused", "Nightreign is running")
+    if not main.is_file():
+        return HeroResult("refused", f"{main.name} does not exist")
+    plans, previous, row_main, kit_main = [], None, None, None
+    try:
+        for f in files:
+            sig = _signature(f)
+            raw = f.read_bytes()
+            before = Save(raw, f.name)
+            before.validate()
+            slot = hero_slot(before)
+            cur = current_hero(before, slot)
+            previous = cur["hero"] if previous is None else previous
+            edited = Save(raw, f.name)
+            row, edits, kit_note = _hero_edits(edited, slot, hero, None, equipment)
+            if require_kit and kit_note.startswith("kit left as is"):
+                return HeroResult("unsupported", f"{HERO_NAMES[hero - 1]}: {kit_note}", hero=hero,
+                                  previous=cur["hero"])
+            row_main = row if row_main is None else row_main
+            kit_main = kit_note if kit_main is None else kit_main
+            if all(bytes(edited.entries[i].plain[o:o + len(d)]) == d for i, o, d in edits):
+                plans.append((f, sig, raw, None))
+                continue
+            for idx, off, data in edits:
+                edited.entries[idx].plain[off:off + len(data)] = data
+            new = edited.build()
+            verify_hero(before, Save(new, f.name), slot, hero, row, edits)
+            plans.append((f, sig, raw, (before, slot, row, edits, new)))
+    except (SaveError, OSError, ValueError, struct.error) as e:
+        return HeroResult("refused", str(e))
+    name = HERO_NAMES[hero - 1]
+    if all(p[3] is None for p in plans):
+        return HeroResult("already_set", f"already {name}", hero=hero, row=row_main, previous=previous,
+                          files=[str(f) for f, *_ in plans])
+    if game_running():
+        return HeroResult("refused", "Nightreign is running")
+    written, made = [], []
+    try:
+        for f, sig, raw, edit in plans:
+            if edit is None:
+                continue
+            if _signature(f) != sig:
+                raise SaveError(f"{f.name} changed while it was being prepared")
+            backup = _rotate_backups(f, max(1, backups), HERO_BACKUP_SUFFIX)
+            _write_atomic(backup, raw)
+            if backup.read_bytes() != raw:
+                raise SaveError(f"backup {backup.name} could not be verified")
+            made.append(str(backup))
+            written.append((f, raw))
+            before, slot, row, edits, new = edit
+            _write_atomic(f, new)
+            verify_hero(before, Save(f.read_bytes(), f.name), slot, hero, row, edits)
+    except Exception as e:  # put every file already replaced back, byte for byte
+        problems = []
+        for f, raw in written:
+            try:
+                _write_atomic(f, raw)
+                if f.read_bytes() != raw:
+                    problems.append(f.name)
+            except OSError as err:
+                problems.append(f"{f.name} ({err})")
+        if problems:
+            return HeroResult("failed", f"{e}; could not restore {', '.join(problems)} (copies: {', '.join(made)})",
+                              backups=made)
+        return HeroResult("restored", f"{e}; the save was put back unchanged", backups=made)
+    return HeroResult("set", f"current Nightfarer {name} (CharaInitParam {row_main}); {kit_main}", hero=hero, row=row_main,
+                      previous=previous, files=[str(f) for f, _s, _r, e in plans if e is not None], backups=made)
+
+
+def _game_running_tasklist() -> bool:
+    import subprocess
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq nightreign.exe"], capture_output=True, text=True)
+    except Exception:
+        return True
+    return out.returncode != 0 or "nightreign.exe" in (out.stdout or "").lower()
+
+
+def _main(argv) -> int:
+    """python -I nr_save.py show <save>
+    python -I nr_save.py sethero <NR_AP_*.sl2> <1..10>   (game closed; edits that file and its .bak, keeps .pre-hero)"""
+    if len(argv) == 2 and argv[0] == "show":
+        s = Save.load(argv[1])
+        s.validate()
+        print(describe(s))
+        cur = current_hero(s)
+        cur["pgd"] = [hex(p) for p in cur["pgd"]]
+        print(cur, HERO_NAMES[cur["hero"] - 1] if cur["hero"] else "?")
+        kit = current_kit(s, cur["slot"])
+        print("kit (ChrAsm slot: id / gaitem id):",
+              " ".join(f"{k}:{i}" + ("" if g in (None, i & 0x0FFFFFFF) else f"/{g}!") for k, (i, h, g) in kit.items()))
+        return 0
+    if len(argv) == 3 and argv[0] == "sethero":
+        p = Path(argv[1]).resolve()
+        r = set_current_hero(p, [p.parent], _game_running_tasklist, int(argv[2]))
+        print(r)
+        return 0 if r.ok else 1
+    print(_main.__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))

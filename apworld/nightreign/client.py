@@ -541,6 +541,66 @@ def clean_copied_character(path: Path, what: str):
     return result
 
 
+# 0.0.123 (staging/save-hero-field, live PASS Nov 28): a seed save made from the template starts as the seed's starting
+# Nightfarer, with that Nightfarer's default kit, so the Roundtable Hold shows them right after Continue. Players can
+# turn it off with seed_save_hero = 0 in companion.ini (or NIGHTREIGN_AP_SEED_SAVE_HERO=0).
+SEED_HERO_KEY = "seed_save_hero"
+
+
+def companion_setting(key: str, env: str, default: bool = True) -> bool:
+    value = os.environ.get(env)
+    if value is not None and value.strip():
+        return _truthy(value)
+    try:
+        lines = companion_ini().read_text(encoding="utf-8-sig").splitlines()
+    except OSError:
+        return default
+    for line in lines:
+        k, sep, v = line.split("#", 1)[0].split(";", 1)[0].partition("=")
+        if sep and k.strip().lower() == key:
+            return _truthy(v)
+    return default
+
+
+def set_seed_hero(path: Path, slot_data: dict):
+    """Make a new seed save (copied from the template, game closed) start as the seed's starting Nightfarer.
+    Returns the nr_save.HeroResult, or None when there is nothing to do. Never raises: any problem leaves the save as
+    it was, and the hero guard + Character Selection path applies as before."""
+    start = (slot_data or {}).get("starting_nightfarer")
+    names = [nf.name for nf in NIGHTFARERS]
+    if start not in names:
+        return None
+    if not companion_setting(SEED_HERO_KEY, "NIGHTREIGN_AP_SEED_SAVE_HERO"):
+        logger.info(f"Nightreign: {SEED_HERO_KEY} is off, so this seed's save keeps your template's Nightfarer; choose "
+                    f"{start} at Character Selection.")
+        return None
+    if (slot_data or {}).get("data_profile", "vanilla") != "vanilla":
+        logger.info(f"Nightreign: this seed uses the {slot_data.get('data_profile')} game data, so its save keeps your "
+                    f"template's Nightfarer; choose {start} at Character Selection.")
+        return None
+    roots = [d for d in (save_dir(), TEMPLATE.parent) if d]
+    try:
+        from . import nr_save
+        result = nr_save.set_current_hero(path, roots, game_running_strict, names.index(start) + 1, require_kit=True)
+    except Exception as e:  # e.g. no AES backend in this Python
+        from types import SimpleNamespace
+        result = SimpleNamespace(ok=False, status="refused", detail=f"{type(e).__name__}: {e}", backups=[])
+    if result.status == "set":
+        logger.info(f"Nightreign: this seed's save starts as {start} ({result.detail}); the Roundtable Hold shows "
+                    f"them after Continue. Backup of the untouched file: "
+                    + ", ".join(Path(b).name for b in result.backups) + ".")
+    elif result.status == "already_set":
+        logger.info(f"Nightreign: this seed's save already starts as {start}.")
+    elif result.status == "unsupported":
+        logger.info(f"Nightreign: this seed's save keeps your template's Nightfarer: its equipment can't be switched "
+                    f"to {start}'s ({result.detail}). The client switches you to {start}; the Roundtable model "
+                    "updates after Character Selection.")
+    else:
+        logger.warning(f"Nightreign: this seed's save keeps your template's Nightfarer ({result.status}: "
+                       f"{result.detail}); choose {start} at Character Selection.")
+    return result
+
+
 def load_state(name: str) -> dict:
     """Per-seed journal. A missing file is a fresh state; a damaged one falls back to the last good copy (.bak)
     instead of silently resetting every journal (Astra's review 2026-11-23)."""
@@ -748,6 +808,8 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         if use_template:
             # Option A: the new seed save only, before me3 starts (the game is closed: checked above and again here).
             cleaned = clean_copied_character(sdir / f"{save}.sl2", "this seed's save")
+            # 0.0.123: then the seed's starting Nightfarer (and their default kit), with the same game-closed rules.
+            set_seed_hero(sdir / f"{save}.sl2", ctx.slot_data or {})
         if getattr(ctx, "verify_new_save", False):
             # Still unverified: a new save, or one whose New Game hasn't happened yet (e.g. Continue last time).
             queue = getattr(ctx, "overlay_queue", None)
