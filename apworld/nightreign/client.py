@@ -577,6 +577,39 @@ def game_running_strict() -> bool:
     return proc.returncode != 0 or "nightreign.exe" in (proc.stdout or "").lower()
 
 
+def bind_seed_save(sdir: Path, name: str, ext: str, what: str) -> bool:
+    """Bind a seed save this /launch prepared (sdir/name + .bak, an NR_AP_*.<ext> file) to the Steam account of its
+    save folder. A save from another account (the player's own template made on another Steam account of this PC)
+    fails to load: "Failed to load save data" (live 2026-11-29, PC 1's spare account). True when it belongs to this
+    account (already, or now); False (and a warning) if it couldn't be bound. Never raises. what: how the messages
+    name the file. (Claude 2, dev/coop 148d98a; ported to the player line in 0.0.124.)"""
+    here = folder_steamid(sdir)
+    if here is None:
+        return True  # not a Steam account folder (legacy layout): nothing to compare with
+    try:
+        from . import nr_save
+        owner = nr_save.Save((sdir / name).read_bytes(), name).steamid()
+    except Exception as e:
+        # Can't read it (no AES backend, a changed save format...): keep the behaviour before this check, the copy
+        # as it is, rather than turning every template start into New Game. The game decides whether it loads.
+        logger.info(f"Nightreign: couldn't read the Steam account of {what} ({type(e).__name__}); it is used as it is.")
+        return True
+    if owner == here:
+        return True
+    try:
+        bound = nr_save.rebind_save(sdir / name, [sdir], game_running_strict, here, exts=(ext,))
+    except Exception as e:  # e.g. no AES backend in this Python: never raise out of /launch
+        from types import SimpleNamespace
+        bound = SimpleNamespace(ok=False, status="refused", detail=f"{type(e).__name__}: {e}")
+    if bound.status == "written":
+        logger.info(f"Nightreign: {what} was made on another Steam account; it now belongs to {here} (the account of "
+                    "this save folder).")
+    elif not bound.ok:
+        logger.warning(f"Nightreign: couldn't bind {what} to Steam account {here} ({bound.detail}); choose New Game "
+                       "at the title screen.")
+        return False
+    return True
+
 # Option A (0.0.120, staging/save-format/NOTES.md): the game's copy of the normal character in slot 0 of a seed save
 # made from the template, and of the template itself, is removed with nr_save, so Continue is the only choice.
 # Players can turn it off with clean_seed_saves = 0 in %LOCALAPPDATA%\NightreignAP\companion.ini (or /cleansaves off).
@@ -926,6 +959,11 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                 use_template = seed_from_base(sdir / f"{save}.sl2", here)  # another account on this PC
             else:
                 use_template = copy_template_to_seed(sdir / f"{save}.sl2")
+                # The player's own template may come from another Steam account on this PC: such a copy fails to
+                # load (live in co-op 2026-11-29, PC 1's spare account). Bind it here; on failure, New Game.
+                if use_template and not bind_seed_save(sdir, f"{save}.sl2", "sl2", "this seed's save"):
+                    _remove_quietly(sdir / f"{save}.sl2", sdir / f"{save}.sl2.bak")  # only the copy just made
+                    use_template = False
         if not existing_plain and not (helper and existing_pinned):
             journal = load_state(save)
             journal["verify_new_save"] = True
