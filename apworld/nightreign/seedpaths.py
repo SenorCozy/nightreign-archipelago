@@ -20,9 +20,9 @@ def legacy_name(seed, slot):
 
 def has_files(root, name, game_saves=None):
     candidates = [root / "state" / f"{name}.json", root / "state" / f"{name}.json.bak",
-                  root / "profiles" / f"{name}.me3", root / "setpieces" / name]
-    if game_saves:
-        candidates.extend(game_saves / f"{name}.{ext}" for ext in ("sl2", "sl2.bak", "nrap", "nrap.bak"))
+                  root / "profiles" / f"{name}.me3", root / "profiles" / f"{name}.coop.me3", root / "setpieces" / name]
+    if game_saves:  # co2: co-op seeds' Seamless saves
+        candidates.extend(game_saves / f"{name}.{ext}" for ext in ("sl2", "sl2.bak", "nrap", "nrap.bak", "co2", "co2.bak"))
     return any(p.exists() for p in candidates)
 
 

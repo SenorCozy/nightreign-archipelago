@@ -1,5 +1,20 @@
 # Playing Nightreign Archipelago (alpha)
 
+## Two PCs sharing one Archipelago slot
+
+Install this player ZIP on both PCs. Each player needs their own Steam account with the same game version
+and the tested Nightreign Seamless Co-op mod by Yui. Place its `nrsc.dll`, `nrsc_settings.ini` and `locale`
+folder together under `%LOCALAPPDATA%\NightreignAP-coop\seamless\SeamlessCoop\` on each PC.
+Use matching private lobby settings. Solo play uses the default Co-op Mode of Off.
+
+1. On the host PC use one player YAML, choose Shared Slot for Co-op Mode and turn Death Link off. Generate
+   in Archipelago Launcher and host the generated room ZIP.
+2. Open Nightreign Client from Launcher on both PCs. Use the host address and port (the host can use localhost).
+   Both clients enter the same YAML slot name. Give each a distinct `/coop name <name>`, then use
+   `/coop host` on the PC that will choose expeditions. Check `/coop report` on both.
+3. Type `/launch` on both PCs, choose Continue, and join the host's private party through Seamless.
+   Each PC has its own copy of the seed save, named `NR0000.ap<seed tag>`. F9 pause is disabled in co-op.
+
 The game enforces your unlocks. The Expeditions menu only lists expeditions you've received, and Character
 Selection only lists Nightfarers you've received. Checks send themselves: Nightlord/Everdark defeats,
 Remembrance steps, field/night/Evergaol bosses, churches, map events, and count milestones.

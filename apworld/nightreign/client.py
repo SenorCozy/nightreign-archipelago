@@ -30,8 +30,8 @@ from CommonClient import (ClientCommandProcessor, CommonContext, get_base_parser
                           logger, server_loop)
 from NetUtils import ClientStatus
 
-from . import GAME, ITEM_TABLE, LOCATION_TABLE, everdark_item, expedition_item
-from . import armory, currency, exppool, layout, mappage, relics, orbap, seedpaths, setpieces, shopap, talkmenu, tier_data
+from . import COOP_PACKAGE, GAME, ITEM_TABLE, LOCATION_TABLE, WORLD_VERSION, everdark_item, expedition_item
+from . import armory, coop, currency, exppool, layout, mappage, relics, orbap, seedpaths, setpieces, shopap, talkmenu, tier_data
 from . import deepnight, player_icons, scarabap
 from .hero_session import HOLD_MAP, HeroSession, edit_area
 from .shifted_data import EARTH_NAMES, PATTERN_EARTH, SHIFTED_POIS
@@ -66,6 +66,44 @@ def _get(path: str, timeout: float = 3.0) -> Optional[str]:
 
 
 INSTALL_DIR = Path(os.environ.get("NIGHTREIGN_AP_DIR", Path(os.environ.get("LOCALAPPDATA", "")) / "NightreignAP"))
+# Co-op (coop_mode: shared_slot seeds only; solo seeds never create or read these).
+COOP_IDENTITY = INSTALL_DIR / "state" / "coop_identity.json"
+SEAMLESS_DLL = Path(os.environ.get("NIGHTREIGN_AP_SEAMLESS", Path(os.environ.get("LOCALAPPDATA", ""))
+                                   / "NightreignAP-coop" / "seamless" / "SeamlessCoop" / "nrsc.dll"))
+# Our own Seamless copy lives here; /launch only ever changes the save setting of a Seamless inside this folder.
+COOP_HOME = Path(os.environ.get("LOCALAPPDATA", "")) / "NightreignAP-coop"
+
+
+def file_sha256(path: Path) -> Optional[str]:
+    try:
+        import hashlib
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+
+def _coop(ctx):
+    """The co-op session, or None (solo seeds, and test fixtures that build a context without __init__)."""
+    return getattr(ctx, "coop", None)
+
+
+def _coop_seed(ctx) -> bool:
+    """A co-op seed (slot data coop_mode = shared_slot). Reads slot data directly, so stand-in contexts in the
+    release audit (no NightreignContext methods) stay solo (R4)."""
+    sd = getattr(ctx, "slot_data", None)
+    return isinstance(sd, dict) and sd.get("coop_mode") == "shared_slot"
+
+
+def _level_capped(ctx) -> bool:
+    return ctx.coop_level_capped() if _coop(ctx) else True
+
+def apworld_file() -> Optional[Path]:
+    """The installed .apworld this companion was loaded from (None when run from a source folder)."""
+    for parent in Path(__file__).parents:
+        if parent.suffix == ".apworld":
+            return parent
+    return None
 
 
 def _user_path_me3() -> str:
@@ -106,9 +144,16 @@ def context_save(ctx) -> str:
     return seed_save_name(seed_id(ctx), ctx.slot or 0, getattr(ctx, "team", 0))
 
 
+def seed_save_file(ctx) -> str:
+    """The save file the game uses for this seed, for messages: solo <save>.sl2; a co-op seed Seamless's per-seed
+    NR0000.<tag> (launch_coop)."""
+    save = context_save(ctx)
+    return f"NR0000.{coop.seed_save_tag(save)}" if _coop_seed(ctx) else f"{save}.sl2"
+
+
 def legacy_save_directory(name) -> Optional[Path]:
     root = Path(os.environ.get("APPDATA", "")) / "Nightreign"
-    for ext in ("sl2", "sl2.bak", "nrap", "nrap.bak"):
+    for ext in ("sl2", "sl2.bak", "nrap", "nrap.bak", "co2", "co2.bak"):  # co2: co-op seeds (Seamless default)
         match = next(root.glob(f"*/{name}.{ext}"), None)
         if match:
             return match.parent
@@ -540,15 +585,16 @@ def install_base_template(sdir: Path) -> bool:
     return True
 
 
-def seed_from_base(target: Path, sid: int) -> bool:
+def seed_from_base(target: Path, sid: int, exts=("sl2",)) -> bool:
     """A seed save for another Steam account than the installed shipped template's (several accounts on one PC):
-    bind the shipped base to this account directly (target + .bak). False (nothing left behind) on any failure."""
+    bind the shipped base to this account directly (target + .bak). False (nothing left behind) on any failure.
+    exts: as clean_copied_character (co-op: Seamless's extension)."""
     try:
         from . import nr_save
         base = base_template_path()
         if _sha256(base) != BASE_TEMPLATE_SHA256:
             raise nr_save.SaveError("the shipped base template is missing or changed")
-        result = nr_save.rebind(base, sid, target)
+        result = nr_save.rebind(base, sid, target, exts=exts)
         if result.status != "written":
             raise nr_save.SaveError(f"{result.status}: {result.detail}")
         return True
@@ -576,39 +622,6 @@ def game_running_strict() -> bool:
         return True
     return proc.returncode != 0 or "nightreign.exe" in (proc.stdout or "").lower()
 
-
-def bind_seed_save(sdir: Path, name: str, ext: str, what: str) -> bool:
-    """Bind a seed save this /launch prepared (sdir/name + .bak, an NR_AP_*.<ext> file) to the Steam account of its
-    save folder. A save from another account (the player's own template made on another Steam account of this PC)
-    fails to load: "Failed to load save data" (live 2026-11-29, PC 1's spare account). True when it belongs to this
-    account (already, or now); False (and a warning) if it couldn't be bound. Never raises. what: how the messages
-    name the file. (Claude 2, dev/coop 148d98a; ported to the player line in 0.0.124.)"""
-    here = folder_steamid(sdir)
-    if here is None:
-        return True  # not a Steam account folder (legacy layout): nothing to compare with
-    try:
-        from . import nr_save
-        owner = nr_save.Save((sdir / name).read_bytes(), name).steamid()
-    except Exception as e:
-        # Can't read it (no AES backend, a changed save format...): keep the behaviour before this check, the copy
-        # as it is, rather than turning every template start into New Game. The game decides whether it loads.
-        logger.info(f"Nightreign: couldn't read the Steam account of {what} ({type(e).__name__}); it is used as it is.")
-        return True
-    if owner == here:
-        return True
-    try:
-        bound = nr_save.rebind_save(sdir / name, [sdir], game_running_strict, here, exts=(ext,))
-    except Exception as e:  # e.g. no AES backend in this Python: never raise out of /launch
-        from types import SimpleNamespace
-        bound = SimpleNamespace(ok=False, status="refused", detail=f"{type(e).__name__}: {e}")
-    if bound.status == "written":
-        logger.info(f"Nightreign: {what} was made on another Steam account; it now belongs to {here} (the account of "
-                    "this save folder).")
-    elif not bound.ok:
-        logger.warning(f"Nightreign: couldn't bind {what} to Steam account {here} ({bound.detail}); choose New Game "
-                       "at the title screen.")
-        return False
-    return True
 
 # Option A (0.0.120, staging/save-format/NOTES.md): the game's copy of the normal character in slot 0 of a seed save
 # made from the template, and of the template itself, is removed with nr_save, so Continue is the only choice.
@@ -666,17 +679,27 @@ def set_clean_seed_saves(on: bool) -> Path:
     return path
 
 
-def clean_copied_character(path: Path, what: str):
+def save_characters(path: Path) -> Optional[List[int]]:
+    """The occupied character slots of a save (read only), or None if it can't be read."""
+    try:
+        from . import nr_save
+        occ = nr_save.Save.load(path).occupancy()
+        return [i for i, used in enumerate(occ) if used]
+    except Exception:
+        return None
+
+
+def clean_copied_character(path: Path, what: str, exts=("sl2",)):
     """Remove slot 0 (the game's copy of the normal character) from an AP save or the template, game closed only.
     Returns the nr_save.CleanResult, or None when clean_seed_saves is off. Never raises: any problem leaves the
-    file as it was and the caller keeps today's behaviour."""
+    file as it was and the caller keeps today's behaviour. exts: the save extensions allowed (co-op: Seamless's)."""
     if not clean_seed_saves_enabled():
         logger.info(f"Nightreign: {CLEAN_SAVES_KEY} is off, so the copy of your normal character stays in {what}.")
         return None
     roots = [d for d in (save_dir(), TEMPLATE.parent) if d]  # the game's save folder and the AP template folder
     try:
         from . import nr_save
-        result = nr_save.clean_vanilla_slot(path, roots, game_running_strict)
+        result = nr_save.clean_vanilla_slot(path, roots, game_running_strict, exts=exts)
     except Exception as e:  # e.g. no AES backend in this Python
         from types import SimpleNamespace
         result = SimpleNamespace(ok=False, status="refused", detail=f"{type(e).__name__}: {e}", backups=[], keep=None)
@@ -713,10 +736,10 @@ def companion_setting(key: str, env: str, default: bool = True) -> bool:
     return default
 
 
-def set_seed_hero(path: Path, slot_data: dict):
+def set_seed_hero(path: Path, slot_data: dict, exts=("sl2",)):
     """Make a new seed save (copied from the template, game closed) start as the seed's starting Nightfarer.
     Returns the nr_save.HeroResult, or None when there is nothing to do. Never raises: any problem leaves the save as
-    it was, and the hero guard + Character Selection path applies as before."""
+    it was, and the hero guard + Character Selection path applies as before. exts: as clean_copied_character."""
     start = (slot_data or {}).get("starting_nightfarer")
     names = [nf.name for nf in NIGHTFARERS]
     if start not in names:
@@ -732,7 +755,8 @@ def set_seed_hero(path: Path, slot_data: dict):
     roots = [d for d in (save_dir(), TEMPLATE.parent) if d]
     try:
         from . import nr_save
-        result = nr_save.set_current_hero(path, roots, game_running_strict, names.index(start) + 1, require_kit=True)
+        result = nr_save.set_current_hero(path, roots, game_running_strict, names.index(start) + 1, require_kit=True,
+                                          exts=exts)
     except Exception as e:  # e.g. no AES backend in this Python
         from types import SimpleNamespace
         result = SimpleNamespace(ok=False, status="refused", detail=f"{type(e).__name__}: {e}", backups=[])
@@ -870,6 +894,209 @@ def write_boot_params(slot_data: dict) -> None:
         logger.warning(f"Nightreign: couldn't write {path}: {e}")
 
 
+def set_seamless_save_tag(tag: str) -> bool:
+    """Point our Seamless copy at this seed's save: save_file_extension = tag in its nrsc_settings.ini (every other
+    line kept; the first original is kept as nrsc_settings.ini.before-ap). Only a Seamless inside COOP_HOME is
+    changed, never another install the player uses for normal Seamless play. False (and an error) if it can't be
+    set: the launch then stops, since Seamless would otherwise load another seed's save."""
+    ini = SEAMLESS_DLL.parent / "nrsc_settings.ini"
+    try:
+        if not SEAMLESS_DLL.resolve().is_relative_to(COOP_HOME.resolve()):
+            logger.error(f"Co-op seed: /launch sets Seamless Co-op's save file per seed, so it only uses its own copy "
+                         f"in {COOP_HOME} (found {SEAMLESS_DLL}). Extract Seamless Co-op there (see the co-op setup) "
+                         "and unset NIGHTREIGN_AP_SEAMLESS; your normal Seamless install is left alone.")
+            return False
+        text = ""
+        if ini.is_file():  # latin-1 and newline="": every other byte (CRLF too) is written back as it was
+            with open(ini, encoding="latin-1", newline="") as f:
+                text = f.read()
+        new = coop.with_save_extension(text, tag)
+        if new != text:
+            backup = ini.with_name(ini.name + ".before-ap")
+            if ini.is_file() and not backup.exists():
+                shutil.copy2(ini, backup)
+            with open(ini, "w", encoding="latin-1", newline="") as f:
+                f.write(new)
+        if coop.seamless_extension(ini.read_text(encoding="latin-1")) != tag:
+            raise ValueError("the setting did not read back")
+    except (OSError, ValueError) as e:
+        logger.error(f"Co-op seed: couldn't set Seamless Co-op's save file for this seed in {ini} ({e}). Nothing was "
+                     "launched; close anything using that file and /launch again.")
+        return False
+    return True
+
+
+def bind_seed_save(sdir: Path, name: str, ext: str, what: str) -> bool:
+    """Bind a seed save this /launch prepared (sdir/name + .bak, an NR_AP_*.<ext> file) to the Steam account of its
+    save folder. A save from another account (the player's own template or solo save made there, or a co-op save
+    brought from another PC) fails to load: "Failed to load save data" (live 2026-11-29, PC 1's spare account). True
+    when it belongs to this account (already, or now); False (and a warning) if it couldn't be bound. Never raises.
+    what: how the messages name the file."""
+    here = folder_steamid(sdir)
+    if here is None:
+        return True  # not a Steam account folder (legacy layout): nothing to compare with
+    try:
+        from . import nr_save
+        owner = nr_save.Save((sdir / name).read_bytes(), name).steamid()
+    except Exception as e:
+        # Can't read it (no AES backend, a changed save format...): keep the behaviour before this check, the copy
+        # as it is, rather than turning every template start into New Game. The game decides whether it loads.
+        logger.info(f"Nightreign: couldn't read the Steam account of {what} ({type(e).__name__}); it is used as it is.")
+        return True
+    if owner == here:
+        return True
+    try:
+        bound = nr_save.rebind_save(sdir / name, [sdir], game_running_strict, here, exts=(ext,))
+    except Exception as e:  # e.g. no AES backend in this Python: never raise out of /launch
+        from types import SimpleNamespace
+        bound = SimpleNamespace(ok=False, status="refused", detail=f"{type(e).__name__}: {e}")
+    if bound.status == "written":
+        logger.info(f"Nightreign: {what} was made on another Steam account; it now belongs to {here} (the account of "
+                    "this save folder).")
+    elif not bound.ok:
+        logger.warning(f"Nightreign: couldn't bind {what} to Steam account {here} ({bound.detail}); choose New Game "
+                       "at the title screen.")
+        return False
+    return True
+
+
+def bind_coop_save(sdir: Path, stage: str, tag: str) -> bool:
+    """bind_seed_save for this seed's prepared co-op save <save>.<tag> (launch_coop)."""
+    return bind_seed_save(sdir, stage, tag, "this seed's co-op save")
+
+
+def warn_foreign_coop_save(sdir: Path, live: str, stage: str) -> None:
+    """A kept NR0000.<tag> is never edited. If it belongs to another Steam account (copied from another PC or
+    account), the game can't load it: say so, and how /launch can bind it (read only here)."""
+    here = folder_steamid(sdir)
+    try:
+        from . import nr_save
+        owner = nr_save.Save((sdir / live).read_bytes(), live).steamid()  # Save.load refuses NR0000 names; read only
+    except Exception:
+        return
+    if here is None or owner == here:
+        return
+    logger.error(f"Co-op: this seed's co-op save {live} belongs to another Steam account ({owner}), so the game can't "
+                 f"load it on this one ({here}). To keep that character: close the game, rename {live} to {stage} "
+                 f"(and {live}.bak to {stage}.bak; replace them if they exist), then /launch again: it is then bound "
+                 "to this account and copied back.")
+
+
+def promote_coop_save(sdir: Path, stage: str, tag: str) -> bool:
+    """Copy this seed's prepared co-op save <save>.<tag> (+ .bak) to NR0000.<tag>, the name Seamless loads. Create
+    only: an existing file is never replaced, and only a seed tag is accepted, so NR0000.sl2 / NR0000.co2 can't be
+    written. False on failure (only files this call created are removed): the title then offers New Game."""
+    if not coop.is_seed_tag(tag) or not stage.startswith("NR_AP_") or not stage.endswith(f".{tag}"):
+        raise ValueError(f"refusing to promote {stage!r} as {tag!r}")
+    pairs = [(sdir / stage, sdir / f"NR0000.{tag}")]
+    if (sdir / f"{stage}.bak").is_file():
+        pairs.append((sdir / f"{stage}.bak", sdir / f"NR0000.{tag}.bak"))
+    created = []
+    try:
+        for src, dst in pairs:
+            data = src.read_bytes()
+            with open(dst, "xb") as f:  # "x": fails if the file exists
+                created.append(dst)
+                f.write(data)
+            if dst.read_bytes() != data:
+                raise OSError(f"{dst.name} could not be verified")
+        return True
+    except OSError as e:
+        _remove_quietly(*created)
+        logger.warning(f"Co-op: couldn't copy this seed's co-op save to NR0000.{tag} ({e}); choose New Game at the "
+                       "title screen.")
+        return False
+
+
+def coop_new_save_prompt(ctx, action: str, cleaned=None) -> None:
+    """Co-op /launch: the same up-front title-screen prompt as solo for a save that still needs verifying.
+    "template": the co-op save was just made from the AP template, so Continue. "new": no save yet, so New Game; the
+    game may copy the normal character into the new save (live-unverified for Seamless .co2 saves), and Continue
+    would load it. A kept or copied save says nothing here: it already holds this seed's character."""
+    if not getattr(ctx, "verify_new_save", False) or action not in ("template", "new"):
+        return
+    queue = getattr(ctx, "overlay_queue", None)
+    if action == "template":
+        if cleaned is not None and cleaned.ok:
+            logger.info(f"Nightreign: {CLEANED_SEED_MESSAGE}")
+        elif cleaned is not None:
+            logger.info(f"Nightreign: {TEMPLATE_START_MESSAGE} {CLEAN_FALLBACK_MESSAGE}")
+        else:
+            logger.info(f"Nightreign: {TEMPLATE_START_MESSAGE}")
+        hint = TEMPLATE_START_MESSAGE
+    else:
+        tutorial = ("New Game starts the game's tutorial. This seed has skip_tutorial on: the client marks it cleared "
+                    "and asks you to quit to the title and choose Continue."
+                    if (ctx.slot_data or {}).get("skip_tutorial") else
+                    "New Game starts the game's tutorial; play it through to reach the Roundtable Hold.")
+        logger.info(f"Nightreign: {NEW_SEED_MESSAGE} The game may copy your normal character into the new co-op "
+                    "save's first slot, and Continue would load that copy (your own NR0000.sl2 is read, never "
+                    "changed). Nothing is sent until a character with no Nightlord clears loads. "
+                    f"{tutorial} If you have no Archipelago template yet, this character becomes it once it "
+                    "reaches the Roundtable Hold, so later seeds (solo or co-op) start from it.")
+        hint = NEW_SEED_MESSAGE
+    if queue is not None:
+        queue.append((hint, "hint"))
+
+
+def launch_packages(ctx, trial):
+    """me3 [[packages]] for /launch (solo and co-op alike): the Bazaar talk menu, AP icons and the seed's replaced
+    set pieces. Returns (packages text, packages a hero trial must not conflict with)."""
+    # The Archipelago talk menu (Small Jar Bazaar): a file package built locally by tools/talkmod (only the talk
+    # script m10_00_00_00.talkesdbnd changes). Optional: without it everything else works.
+    talkmod = INSTALL_DIR / "talkmod"
+    bnd = talkmod / "script" / "talk" / talkmenu.TALK_BND
+    packages, why = "", ""
+    try:
+        if os.stat(str(bnd)).st_size > 0:
+            packages = f'[[packages]]\nid = "nightreign-ap-menu"\npath = {json.dumps(str(talkmod))}\n\n'
+        else:
+            why = "its file is empty; run /buildmods again with the game closed"
+    except FileNotFoundError:  # the normal case without /buildmods: not an error (fresh PC, 2026-11-28)
+        why = ""
+    except OSError as e:  # say exactly why (live 2026-11-22: reported missing although the file existed)
+        why = f"{bnd} couldn't be read ({type(e).__name__}: {e})"
+    ctx.talkmod_launched = bool(packages)
+    trial_conflicts = [talkmod] if trial and packages else []
+    ctx.ap_icon_launched = bool(packages) and player_icons.legacy_installed(talkmod)
+    icon_package = player_icons.installed(INSTALL_DIR)
+    if icon_package and not ctx.ap_icon_launched:
+        packages += f'[[packages]]\nid = "nightreign-ap-icons"\npath = {json.dumps(str(icon_package))}\n\n'
+        ctx.ap_icon_launched = True
+        if trial:
+            trial_conflicts.append(icon_package)
+    if ctx.talkmod_launched:
+        logger.info("Nightreign: Archipelago menu (Small Jar Bazaar) included.")
+    elif not why:
+        logger.info("Nightreign: Bazaar menu not built (optional; run /buildmods with the game closed to enable "
+                    "it). The Small Jar Bazaar stays vanilla.")
+    else:
+        logger.warning(f"Nightreign: Bazaar menu not used: {why}. The Small Jar Bazaar stays vanilla.")
+    sites = replaced_set_pieces(ctx.slot_data)
+    if sites:
+        spkg = setpiece_package(seed_id(ctx), ctx.slot, getattr(ctx, "team", 0))
+        choice = launch_setpiece_choice(spkg, sites)
+        if choice in ("include", "include_old"):
+            if trial:
+                trial_conflicts.append(spkg)
+            packages += f'[[packages]]\nid = "nightreign-ap-setpieces"\npath = {json.dumps(str(spkg))}\n\n'
+            included = [s for s in sites if choice != "include_old" or s != setpieces.SHOP_PLACEHOLDER_CLEANUP]
+            logger.info(f"Nightreign: replaced set pieces included ({', '.join(included)}).")
+            if choice == "include_old":
+                logger.info("Nightreign: this package predates the AP shop placeholder cleanup, so a bought AP "
+                            "listing leaves a harmless \"Archipelago Item\" in your inventory. Close the game "
+                            "and run /buildmods to add it.")
+        elif choice == "cleanup_only":
+            logger.info("Nightreign: run /buildmods (with the game closed) to add the AP shop placeholder "
+                        "cleanup. Without it a bought AP listing leaves a harmless \"Archipelago Item\" in "
+                        "your inventory; the purchase and its check are unaffected.")
+        else:
+            logger.warning("Nightreign: this seed replaces set pieces (" + ", ".join(sites) + ") but their package "
+                           "isn't built yet: close the game, run /buildmods, then /launch again. Without it the "
+                           "pickups give their normal power.")
+    return packages, trial_conflicts
+
+
 class NightreignCommandProcessor(ClientCommandProcessor):
     def _cmd_legacysave(self, seed: str = "") -> bool:
         """Associate an unclaimed older short-name save with this connected seed. Confirm with /legacysave <full seed>."""
@@ -900,6 +1127,108 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         logger.info(status or f"In-game client not reachable at {DLL_URL} (is the game running through me3?)")
         return True
 
+    def launch_coop(self, ctx, save: str, dll: Path, me3: str) -> bool:
+        """Co-op seed launch: Seamless Co-op (load_early) + our DLL under me3, never start_online. Seamless only loads
+        NR0000.<save_file_extension> (live 2026-11-29), so each seed gets its own extension (coop.seed_save_tag) and
+        its own NR0000.<tag>; NR0000.sl2 and a player's normal NR0000.co2 are never used. A new co-op save is prepared
+        as <save>.<tag> (an NR_AP_ name, so every save-editing guard applies: copy, bind to this Steam account, clean,
+        starting Nightfarer), then copied once to NR0000.<tag> (create only). An existing NR0000.<tag> is never
+        touched. No F9 pause (solo only) and no layout helper (pinned layouts would be host-only, not built yet)."""
+        if not SEAMLESS_DLL.is_file():
+            logger.error(f"Co-op seed: Seamless Co-op wasn't found at {SEAMLESS_DLL}. Extract the Seamless Co-op zip so "
+                         "nrsc.dll, nrsc_settings.ini and the locale folder sit together in that folder. Don't run "
+                         "nrsc_launcher.exe; /launch starts it.")
+            return False
+        tag = coop.seed_save_tag(save)
+        if not set_seamless_save_tag(tag):
+            return False
+        sdir = save_dir()
+        existing_dir = sdir or legacy_save_directory(save)
+        names = {f.name for f in existing_dir.iterdir()} if existing_dir and existing_dir.is_dir() else set()
+        live, stage = f"NR0000.{tag}", f"{save}.{tag}"
+        if sdir and not TEMPLATE.exists() and not names & {live, stage, f"{save}.sl2"}:
+            install_base_template(sdir)  # 0.0.123, as solo: a PC with no template gets the shipped one (once)
+        action, source = coop.coop_save_source(save, tag, names, TEMPLATE.is_file())
+        if action in ("template", "new"):  # a new character: check it has no Nightlord clears before syncing
+            journal = load_state(save)
+            journal["verify_new_save"] = True
+            save_state(save, journal)
+            ctx.verify_new_save = True
+        cleaned = None
+        made = action == "promote"
+        if sdir and action == "promote" and not bind_coop_save(sdir, stage, tag):
+            made = False  # the prepared file is kept as it is (it may be a player's only copy); New Game below
+            action = "new"
+            journal = load_state(save)
+            journal["verify_new_save"] = True  # a New Game character: checked for Nightlord clears before syncing
+            save_state(save, journal)
+            ctx.verify_new_save = True
+        if sdir and action == "keep":
+            warn_foreign_coop_save(sdir, live, stage)
+        if sdir and action in ("copy", "template"):
+            here = folder_steamid(sdir)
+            if action == "copy":
+                src = sdir / source
+                shutil.copy2(src, sdir / stage)
+                bak = src.with_name(src.name + ".bak")
+                if bak.is_file():
+                    shutil.copy2(bak, sdir / f"{stage}.bak")
+                made = True
+            else:  # as solo 0.0.123: the template, or the shipped base bound here for another Steam account
+                shipped = shipped_template_steamid()
+                if shipped is not None and here is not None and here != shipped:
+                    made = seed_from_base(sdir / stage, here, exts=(tag,))
+                else:
+                    made = copy_template_to_seed(sdir / stage)
+            if made and not bind_coop_save(sdir, stage, tag):
+                _remove_quietly(sdir / stage, sdir / f"{stage}.bak")  # only the copy this launch just made
+                made = False
+            if not made:
+                action = "new"  # nothing was left behind: the New Game prompt below
+            if made:
+                logger.info(f"Co-op: made this seed's co-op save {live} from "
+                            + ("its solo save (same character and rewards)." if action == "copy"
+                               else "your template save (tutorial already done)."))
+            if made and save_characters(sdir / stage) == [0]:
+                # One character: the shipped template (or a seed save made from it) holds only the AP character, so
+                # Option A has nothing to remove (it would refuse: "slot 0 holds the only character").
+                logger.info("Nightreign: this seed's co-op save holds one character (no copy of your normal character).")
+            elif made:
+                # Option A for the co-op save too (R9): only the file this launch just made, before me3 starts (the
+                # game is closed: /launch checked, and the cleaner checks again). A copy of an already-cleaned save is
+                # "already_clean". A kept co-op save is never touched, as solo never touches an existing seed save.
+                cleaned = clean_copied_character(sdir / stage, "this seed's co-op save", exts=(tag,))
+                if action == "copy" and cleaned is not None and not cleaned.ok:
+                    logger.info(f"Nightreign: {CLEAN_FALLBACK_MESSAGE}")
+            if made and action == "template":
+                set_seed_hero(sdir / stage, ctx.slot_data or {}, exts=(tag,))  # 0.0.123: the starting Nightfarer
+        if sdir and made and not promote_coop_save(sdir, stage, tag):
+            action = "new"
+        if action == "new" or (action != "keep" and not sdir):
+            logger.info("Co-op: no save for this seed yet. Start a new game in this mod profile. The client checks "
+                        "for prior Nightlord clears before syncing.")
+        coop_new_save_prompt(ctx, action, cleaned)
+        if expedition_seed(ctx.slot_data or {}, seed_id(ctx), ctx.slot):
+            logger.info("Co-op: fixed (pinned) layouts aren't supported in co-op yet; layouts are random this session.")
+        packages, _ = launch_packages(ctx, None)
+        profiles = INSTALL_DIR / "profiles"
+        profiles.mkdir(parents=True, exist_ok=True)
+        profile = profiles / f"{save}.coop.me3"
+        profile.write_text(coop.coop_profile_text(save, str(SEAMLESS_DLL), str(dll), packages, tag), encoding="utf-8")
+        ctx.coop_save_watch = (sdir, save, tag, time.time()) if sdir else None  # coop_check_save_written
+        ctx.nrhelper_active = False
+        write_boot_params({})
+        logger.info(f"Co-op: Seamless Co-op is set to this seed's save {live} (save_file_extension = {tag}); your "
+                    "NR0000.sl2 and any NR0000.co2 from normal Seamless play are not used.")
+        target = live
+        logger.info(f"Launching Nightreign co-op (Seamless Co-op, offline, save file {target}). Pick the number of "
+                    "players in Seamless's menu; the companion doesn't force One player in co-op. F9 pause is solo only.")
+        child_env = os.environ.copy()
+        child_env["NIGHTREIGN_AP_CREDIT_SCOPE"] = currency.scope(seed_id(ctx), getattr(ctx, "team", 0), ctx.slot)
+        subprocess.Popen([me3, "launch", "-p", str(profile)], cwd=str(INSTALL_DIR), env=child_env,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return True
+
     def _cmd_launch(self, mode: str = "") -> bool:
         """Start Nightreign with the current seed save. /launch hero-trial adds the selected developer action trial."""
         ctx = self.ctx
@@ -922,6 +1251,11 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                          "garyttierney/me3 GitHub releases), then restart the Archipelago Launcher. If me3 is "
                          "somewhere else, set NIGHTREIGN_AP_ME3 to the full path of me3.exe.")
             return False
+        if _coop_seed(ctx):  # coop_mode: shared_slot seeds launch with Seamless Co-op (solo path below is unchanged)
+            if mode:
+                logger.error("Hero Builder trials are solo only; use /launch on a co-op seed.")
+                return False
+            return self.launch_coop(ctx, context_save(ctx), dll, me3)
         from . import hero_package
         trial = None
         if mode == "hero-trial":
@@ -1017,58 +1351,7 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             natives += f'\n[[natives]]\npath = {json.dumps(str(nrpause))}\n'
         if helper:  # thefifthmatt's NightreignRandomizerHelper: fixed expedition seed = pinned layouts
             natives += f'\n[[natives]]\npath = {json.dumps(str(helper))}\n'
-        # The Archipelago talk menu (Small Jar Bazaar): a file package built locally by tools/talkmod (only the talk
-        # script m10_00_00_00.talkesdbnd changes). Optional: without it everything else works.
-        talkmod = INSTALL_DIR / "talkmod"
-        bnd = talkmod / "script" / "talk" / talkmenu.TALK_BND
-        packages, why = "", ""
-        try:
-            if os.stat(str(bnd)).st_size > 0:
-                packages = f'[[packages]]\nid = "nightreign-ap-menu"\npath = {json.dumps(str(talkmod))}\n\n'
-            else:
-                why = "its file is empty; run /buildmods again with the game closed"
-        except FileNotFoundError:  # the normal case without /buildmods: not an error (fresh PC, 2026-11-28)
-            why = ""
-        except OSError as e:  # say exactly why (live 2026-11-22: reported missing although the file existed)
-            why = f"{bnd} couldn't be read ({type(e).__name__}: {e})"
-        ctx.talkmod_launched = bool(packages)
-        trial_conflicts = [talkmod] if trial and packages else []
-        ctx.ap_icon_launched = bool(packages) and player_icons.legacy_installed(talkmod)
-        icon_package = player_icons.installed(INSTALL_DIR)
-        if icon_package and not ctx.ap_icon_launched:
-            packages += f'[[packages]]\nid = "nightreign-ap-icons"\npath = {json.dumps(str(icon_package))}\n\n'
-            ctx.ap_icon_launched = True
-            if trial:
-                trial_conflicts.append(icon_package)
-        if ctx.talkmod_launched:
-            logger.info("Nightreign: Archipelago menu (Small Jar Bazaar) included.")
-        elif not why:
-            logger.info("Nightreign: Bazaar menu not built (optional; run /buildmods with the game closed to enable "
-                        "it). The Small Jar Bazaar stays vanilla.")
-        else:
-            logger.warning(f"Nightreign: Bazaar menu not used: {why}. The Small Jar Bazaar stays vanilla.")
-        sites = replaced_set_pieces(ctx.slot_data)
-        if sites:
-            spkg = setpiece_package(seed_id(ctx), ctx.slot, getattr(ctx, "team", 0))
-            choice = launch_setpiece_choice(spkg, sites)
-            if choice in ("include", "include_old"):
-                if trial:
-                    trial_conflicts.append(spkg)
-                packages += f'[[packages]]\nid = "nightreign-ap-setpieces"\npath = {json.dumps(str(spkg))}\n\n'
-                included = [s for s in sites if choice != "include_old" or s != setpieces.SHOP_PLACEHOLDER_CLEANUP]
-                logger.info(f"Nightreign: replaced set pieces included ({', '.join(included)}).")
-                if choice == "include_old":
-                    logger.info("Nightreign: this package predates the AP shop placeholder cleanup, so a bought AP "
-                                "listing leaves a harmless \"Archipelago Item\" in your inventory. Close the game "
-                                "and run /buildmods to add it.")
-            elif choice == "cleanup_only":
-                logger.info("Nightreign: run /buildmods (with the game closed) to add the AP shop placeholder "
-                            "cleanup. Without it a bought AP listing leaves a harmless \"Archipelago Item\" in "
-                            "your inventory; the purchase and its check are unaffected.")
-            else:
-                logger.warning("Nightreign: this seed replaces set pieces (" + ", ".join(sites) + ") but their package "
-                               "isn't built yet: close the game, run /buildmods, then /launch again. Without it the "
-                               "pickups give their normal power.")
+        packages, trial_conflicts = launch_packages(ctx, trial)
         if trial:
             try:
                 hero_package.check_package_conflicts(trial, trial_conflicts)
@@ -1112,7 +1395,10 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             logger.info("Close Nightreign first (so the save file is complete), then /maketemplate.")
             return False
         sdir = save_dir()
-        src = sdir / f"{context_save(ctx)}.sl2" if sdir else None
+        save = context_save(ctx)
+        # co-op seeds play NR0000.<seed tag> (Seamless's name for this seed's save; read only here)
+        name = f"NR0000.{coop.seed_save_tag(save)}" if _coop_seed(ctx) else f"{save}.sl2"
+        src = sdir / name if sdir else None
         if not src or not src.is_file():
             logger.error("This seed's save file wasn't found. Play it once with /launch first.")
             return False
@@ -1419,6 +1705,134 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         logger.info("\n".join([head] + ["  " + deepnight.describe(e) for e in hist[-n:][::-1]]))
         return True
 
+    def _cmd_coop(self, what: str = "", *value: str) -> bool:
+        """Co-op seeds: /coop (status), /coop report (every version and file hash, to send to the host),
+        /coop name <name>, /coop seat <1-6|none>, /coop level on|off|default (your own Level Unlocks override, D2)."""
+        ctx = self.ctx
+        if not ctx.coop:
+            logger.info("Co-op: this seed isn't a co-op seed (coop_mode: shared_slot), or you're not connected.")
+            return True
+        ident, arg = ctx.coop.identity, " ".join(value).strip()
+        if what == "report":
+            others = coop.online_others(ctx.coop.cache.get(ctx.coop.k("players")), ctx.coop.pid, ctx.coop.now())
+            verdict, why = ctx.coop.gate(ctx.slot_data or {})
+            lines = coop.build_report(ctx.coop.build, ctx.slot_data or {}, others, ident)
+            lines.append(f"  same-build check: {verdict}" + "".join(f"\n    - {r}" for r in why))
+            lines.append(f"  files: DLL {INSTALL_DIR / 'nr_ap_client.dll'}; Seamless {SEAMLESS_DLL}; "
+                         f"APWorld {apworld_file() or 'source folder'}")
+            logger.info("\n".join(lines))
+            return True
+        if what == "host":
+            ctx.coop.claim_host()
+            asyncio.create_task(ctx.coop_flush())
+            logger.info("Co-op: you're now the party's host (the one who picks the expedition). Others see it on "
+                        "/coop. Only the host can /coop kick or /coop allow.")
+            return True
+        if what in ("kick", "allow"):
+            pid = ctx.coop.find_player(arg) if arg else None
+            if not pid:
+                logger.info(f"Co-op: no single player named {arg!r} in this party (see /coop for names).")
+                return False
+            if not ctx.coop.kick(pid, lift=(what == "allow")):
+                logger.info("Co-op: only the party's host can do that (the host types /coop host first).")
+                return False
+            asyncio.create_task(ctx.coop_flush())
+            logger.info(f"Co-op: {arg} " + ("removed from the party (their companion pauses)." if what == "kick"
+                                            else "may play again."))
+            return True
+        if what == "fresh":  # the held save is this player's own (not played on another PC): pay everything
+            if not ctx.coop.store.pop("resume_hold", None):
+                logger.info("Co-op: nothing is on hold; rewards are already being paid on this PC.")
+                return True
+            ctx.coop_persist()
+            logger.info("Co-op: payouts released. This PC pays every reward the slot has received into this save.")
+            return True
+        if what == "resume":  # D7: this PC's save was copied from another PC where you played as <name>
+            if game_running():
+                logger.info("Co-op: close Nightreign first, then /coop resume <name> (before /launch).")
+                return False
+            pid, ledger, why = ctx.coop.resume_candidate(arg)
+            if not pid:
+                logger.info(f"Co-op: can't resume: {why}.")
+                return False
+            save = context_save(ctx)
+            owner = currency.scope(seed_id(ctx), ctx.team, ctx.slot)
+            journal = currency.Journal(INSTALL_DIR / "state")
+            state = load_state(save)
+            done = []
+            held = []
+            for kind, paid in sorted(ledger.items()):
+                if kind in currency.KINDS:
+                    now_paid = journal.resume(owner, kind, paid)
+                    state[currency.KINDS[kind]] = max(int(state.get(currency.KINDS[kind], 0)), now_paid)
+                    done.append(f"{kind} #{now_paid}")
+                    if now_paid < int(paid):
+                        held.append(f"{kind} (kept at #{now_paid}, the old PC had #{int(paid)})")
+            save_state(save, state)
+            relic = load_state(save + ".relics")  # Relic Builder builds used / bought in the copied save
+            for kind in ("relic_builds_used", "relic_builds_bought"):
+                if int(ledger.get(kind, 0)) > int(relic.get(kind, 0) or 0):
+                    relic[kind] = int(ledger[kind])
+                    done.append(f"{kind.replace('relic_builds_', 'relic builds ')} {relic[kind]}")
+            if relic:
+                relic.setdefault("migrated", True)
+                save_state(save + ".relics", relic)
+            old = (ctx.coop.cache.get(ctx.coop.k("players")) or {}).get(pid) or {}
+            ident.update(player_id=pid, name=old.get("name", ident.get("name")), named=True)
+            coop.save_identity(COOP_IDENTITY, ident)
+            if ctx.coop.store.pop("resume_hold", None):
+                ctx.coop_persist()  # payouts resume from the old PC's counts
+            logger.info(f"Co-op: resumed as {ident['name']}. Rewards already in the copied save: {', '.join(done) or 'none'}"
+                        ". Reconnect the client (or restart it), then /launch.")
+            if held:  # R6 P2: Journal.resume never raises a count while a receipt is unresolved
+                logger.warning("Co-op: not resumed for " + ", ".join(held) + ": a receipt on this PC is unresolved. "
+                               "Check /receipts, then type /coop resume again.")
+            return True
+        if what == "sync":  # D22: catch up now (re-read the party, resend this run's contributions)
+            ctx.coop.on_connected()
+            asyncio.create_task(ctx.coop_flush())
+            logger.info("Co-op: re-reading the party's progress and resending this run's contributions.")
+            return True
+        if what == "name" and coop.clean_name(arg):
+            ident["name"], ident["named"] = coop.clean_name(arg), True
+        elif what == "seat":
+            ident["seat"] = int(arg) if arg.isdigit() and 1 <= int(arg) <= 6 else None
+        elif what == "level" and arg in ("on", "off", "default"):
+            # per seed (D21): one seed's override never applies to another co-op seed on this PC
+            by_seed = dict(ident.get("seed_overrides") or {})
+            overrides = dict(by_seed.get(seed_id(ctx)) or {})
+            if arg == "default":
+                overrides.pop("level_unlocks", None)
+            else:
+                overrides["level_unlocks"] = arg == "on"
+            by_seed[seed_id(ctx)] = overrides
+            ident["seed_overrides"] = by_seed
+            ctx.native_cap_sent = None  # re-apply the cap on the next sync
+        elif what:
+            logger.info("Co-op: use /coop, /coop report, /coop name <name>, /coop seat <1-6|none>, "
+                        "/coop level on|off|default, /coop host, /coop kick|allow <name>, /coop sync, "
+                        "/coop resume <old name>, /coop fresh.")
+            return False
+        if what:
+            coop.save_identity(COOP_IDENTITY, ident)
+            ctx.coop.heartbeat(force=True)
+            asyncio.create_task(ctx.coop_flush())
+        st = ctx.coop.store
+        totals = ctx.coop.totals(load_state(context_save(ctx)).get("counters") or {})
+        players = ctx.coop.cache.get(ctx.coop.k("players")) or {}
+        online = coop.online_others(players, ctx.coop.pid, ctx.coop.now())
+        verdict, why = ctx.coop.gate(ctx.slot_data or {})
+        logger.info("\n".join([
+            f"Co-op: you are {ident.get('name')} (seat {ident.get('seat') or '-'}, id {ctx.coop.pid}).",
+            f"  Level Unlocks for you: {'on' if ctx.coop_level_capped() else 'off'}",
+            f"  Party online now: {', '.join(o.get('name', '?') for o in online) or 'nobody else'}"
+            f" ({len(players)} ever seen). {ctx.coop_party_line()}",
+            f"  Host: {(players.get(ctx.coop.host()) or {}).get('name', '-') if ctx.coop.host() else 'nobody yet (/coop host)'}",
+            f"  Current run: {st.get('run') or st.get('proposed') or 'none (in the Roundtable)'}",
+            "  Pooled: " + ", ".join(f"{k} {totals.get(k, 0)}" for k in coop.POOLED),
+            f"  Same-build check: {verdict}" + "".join(f"\n    - {r}" for r in why)]))
+        return True
+
     def _cmd_layout(self) -> bool:
         """Print the detected map layout and its boss POIs."""
         logger.info(layout.text_summary(mappage.STATE))
@@ -1429,6 +1843,13 @@ class NightreignContext(CommonContext):
     game = GAME
     items_handling = 0b111  # remote items, own items, starting inventory
     command_processor = NightreignCommandProcessor
+    # Co-op defaults at class level too, so test fixtures that skip __init__ still see a solo context (R2).
+    coop = None
+    coop_blocked = False
+    coop_gate_last = None
+    coop_room_time = None
+    coop_refreshed = 0.0
+    running_profile = None
 
     def __init__(self, server_address: Optional[str], password: Optional[str]) -> None:
         super().__init__(server_address, password)
@@ -1477,6 +1898,358 @@ class NightreignContext(CommonContext):
         self.don_range: Optional[tuple] = None
         self.last_layout_label: Optional[str] = None
         mappage.DEPTH_SET = self.set_depth_choice
+        self.coop: Optional[coop.CoopSession] = None  # co-op seeds only (slot data coop_mode = shared_slot, D1)
+        self.coop_blocked = False                     # D6 same-build gate: no checks, pool writes or payouts
+        self.coop_gate_last: Optional[tuple] = None
+        self.coop_room_time: Optional[tuple] = None   # (RoomInfo.time, our clock in ms when it arrived)
+        self.coop_refreshed = 0.0
+        self.running_profile: Optional[str] = None   # game data profile seen by check_data_profile
+
+    # ------------------------------------------------------------------ co-op (shared slot; see coop.py)
+
+    def coop_on(self) -> bool:
+        return bool(self.slot_data) and self.slot_data.get("coop_mode") == "shared_slot"
+
+    def coop_store_path(self) -> Path:
+        return INSTALL_DIR / "state" / f"{context_save(self)}.coop.json"
+
+    def coop_build(self) -> dict:
+        """D6 parts this companion can identify. game_build isn't exposed by the DLL yet (not compared)."""
+        aw = apworld_file()
+        return {"world_version": WORLD_VERSION, "apworld_sha256": file_sha256(aw) if aw else None,
+                "dll_sha256": file_sha256(INSTALL_DIR / "nr_ap_client.dll"),
+                "seamless_sha256": file_sha256(SEAMLESS_DLL) if SEAMLESS_DLL.is_file() else None,
+                "data_profile": self.running_profile, "ap_version": getattr(Utils, "__version__", None)}
+
+    def coop_existing_save(self) -> Optional[str]:
+        """The file name of this seed's save if it already exists on this PC (its co-op save NR0000.<tag>, the
+        prepared <save>.<tag>, or the solo .sl2 that launch_coop would copy), else None."""
+        save = context_save(self)
+        d = save_dir() or legacy_save_directory(save)
+        if not d or not d.is_dir():
+            return None
+        tag = coop.seed_save_tag(save)
+        for name in (f"NR0000.{tag}", f"{save}.{tag}", f"{save}.sl2"):
+            if (d / name).is_file():
+                return name
+        return None
+
+    def coop_start(self) -> None:
+        """On Connected for a co-op seed: identity, the persisted run store, legacy solo progress (D5) once."""
+        path = self.coop_store_path()
+        new_store = not path.exists()
+        try:
+            store = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            store = {}
+        first = not store
+        if not isinstance(store, dict):
+            store = {}
+        # A save for this seed is already here, but this PC's companion has never played it: it was copied from
+        # another PC. Hold reward payouts until the player says /coop resume <old name> or /coop fresh, so the
+        # rewards already in that save aren't paid twice (JP 2026-11-28).
+        copied = self.coop_existing_save() if new_store else None
+        if copied:
+            store["resume_hold"] = copied
+        ident = coop.load_identity(COOP_IDENTITY)
+        self.coop = coop.CoopSession(self.team or 0, self.slot or 0, ident, self.coop_build(),
+                                     store,
+                                     # L3 (live 2026-11-29): every game counts the party's kills, so max when unset
+                                     kills_rule=(lambda r: r if r in coop.KILLS_RULES else "max")(
+                                         (self.slot_data or {}).get("coop_kills_rule", "max")),
+                                     manifest=COOP_PACKAGE)
+        if self.coop_room_time:
+            self.coop.on_room_info(*self.coop_room_time)
+        self.coop_boundary_checked = False  # coop_track_run re-checks for a run that ended unseen
+        self.coop.legacy(load_state(context_save(self)).get("counters") or {})
+        self.coop.on_connected()
+        self.coop_gate()
+        if self.coop.store.get("resume_hold"):
+            self.coop_hold_message()
+        elif first:
+            logger.info("Co-op: this PC pays every reward the slot has received into this character (a fresh start, "
+                        "D7). If you copied your save here from another PC, type /coop resume <your old name> now, "
+                        "before /launch, so nothing is paid twice.")
+        if not ident.get("named"):
+            logger.info("Co-op: type /coop name <your name> so the party can see who you are.")
+        asyncio.create_task(self.coop_flush())
+
+    def coop_hold_message(self) -> None:
+        logger.warning(f"Co-op: this seed's save ({self.coop.store['resume_hold']}) is already on this PC, but this PC "
+                       "has no record of playing it (it was copied from another PC, or the companion was reinstalled). "
+                       "Murk, Shifting Earth and Sovereign Sigil payouts are ON HOLD so nothing is paid twice. If you "
+                       "played this save before, here or on another PC, type /coop resume <the name you played as>. "
+                       "If you never played it, type /coop fresh. Checks and items still work meanwhile.")
+        self.overlay_queue.append(("Co-op: rewards on hold. In the Nightreign Client type /coop resume <old name> "
+                                   "or /coop fresh.", "hint"))
+
+    def coop_persist(self) -> None:
+        if not self.coop:
+            return
+        p = self.coop_store_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.coop.store), encoding="utf-8")
+        os.replace(tmp, p)
+
+    async def coop_flush(self) -> None:
+        if not self.coop:
+            return
+        packets = self.coop.drain()
+        self.coop_persist()
+        if packets:
+            await self.send_msgs(packets)
+
+    def coop_pool_write(self, msg: dict) -> bool:
+        """A Set that changes runs or the pool (blocked by the D6 gate; roster writes still go, so the party sees
+        this player's build)."""
+        if msg.get("cmd") != "Set" or not str(msg.get("key", "")).startswith("nrap_coop_"):
+            return False
+        return not any(str(msg["key"]).endswith(f"_{n}") or f"_{n}_" in str(msg["key"])
+                       for n in ("players", "first"))
+
+    def coop_mine(self, items) -> list:
+        """D28: this player's share of a list of AP choices (shop slots, orb cards); solo / split off: all of them."""
+        co = _coop(self)
+        if not co:
+            return list(items)
+        sd = self.slot_data or {}
+        return co.mine(items, sd.get("coop_split_choices", "off"), int(sd.get("coop_max_players", 3) or 3))
+
+    def coop_level_capped(self) -> bool:
+        """D2/D3: whether Pain: Level Unlocks applies to this player (YAML seat profile, then the local override)."""
+        if not self.coop:
+            return True
+        ident = self.coop.identity
+        view = {**ident, "overrides": (ident.get("seed_overrides") or {}).get(seed_id(self)) or {}}  # D21: per seed
+        profile = coop.resolve_profile((self.slot_data or {}).get("party_profiles"), view)
+        return coop.applies("level_unlocks", profile, True)
+
+    async def send_msgs(self, msgs) -> None:
+        """D6: while this co-op companion's build doesn't match, no checks, goal or pool writes leave this PC."""
+        if self.coop_blocked:
+            msgs = [m for m in msgs if not (m.get("cmd") == "LocationChecks" or self.coop_pool_write(m)
+                                            or (m.get("cmd") == "StatusUpdate"
+                                                and m.get("status") == ClientStatus.CLIENT_GOAL))]
+            if not msgs:
+                return
+        await super().send_msgs(msgs)
+
+    def coop_gate(self) -> None:
+        """D6 same-build gate. Runs at Connected and at the start of every sync, before anything can be sent."""
+        if not self.coop:
+            return
+        verdict, why = self.coop.gate(self.slot_data or {})
+        # Never START a pause mid-expedition (JP 21:15): warn now, pause once back in the Roundtable. A pause that is
+        # already on stays on, and a fixed build resumes at once, wherever the player is.
+        mid_run = self.coop.in_run() or bool(self.coop.store.get("deployed"))
+        state = "ok" if verdict != "block" else ("block" if self.coop_blocked or not mid_run else "deferred")
+        if (state, tuple(why)) != self.coop_gate_last:
+            self.coop_gate_last = (state, tuple(why))
+            if state == "block":
+                logger.warning("Co-op: PAUSED. This PC's own install doesn't match this seed / co-op package, so the "
+                               "companion does nothing in the game (no unlocks, menu locks, level cap, rewards or "
+                               "checks) until it does. Nothing is lost: it all catches up once it matches. Details:")
+                self.overlay_queue.append(("Co-op paused: your install doesn't match. See the Nightreign Client, or "
+                                           "type /coop report there and send it to the host.", "hint"))
+            elif state == "deferred":
+                logger.warning("Co-op: this PC's own install doesn't match. Finish this expedition; co-op will PAUSE "
+                               "when you're back in the Roundtable, until it's fixed. Details:")
+                self.overlay_queue.append(("Co-op: your install doesn't match. It will pause back in the "
+                                           "Roundtable. See the Nightreign Client.", "hint"))
+            elif self.coop_blocked:
+                logger.info("Co-op: install matches again. Resuming.")
+                self.overlay_queue.append(("Co-op: install matches again. Resuming.", "hint"))
+            elif why:
+                logger.warning("Co-op: not paused, but the party isn't on identical builds:")
+            for r in why:
+                logger.warning("Co-op:   - " + r)
+            if why:
+                logger.warning("Co-op: type /coop report for a copyable list of every version and file hash.")
+        build_block = state == "block"
+        # D18 / D19: the party cap and the host's removal (cooperative; every companion checks itself).
+        cap = int((self.slot_data or {}).get("coop_max_players", 3) or 3)
+        seat = self.coop.my_status(cap) if self.coop.registered_at is not None else "in"
+        if seat == "full" and mid_run and not getattr(self, "coop_seat_paused", False):
+            seat = "full_deferred"  # never pause mid-expedition for the cap either
+        if seat != getattr(self, "coop_seat_last", "in"):
+            inside, _waiting = self.coop.party(cap)
+            names = self.coop.cache.get(self.coop.k("players")) or {}
+            playing = ", ".join(str((names.get(p) or {}).get("name", p)) for p in inside if p != self.coop.pid)
+            if seat == "removed":
+                logger.warning("Co-op: PAUSED. The host removed you from this party (/coop kick). Ask them to type "
+                               "/coop allow <your name> if that was a mistake.")
+                self.overlay_queue.append(("Co-op paused: the host removed you from this party.", "hint"))
+            elif seat == "full":
+                logger.warning(f"Co-op: PAUSED. The party is full ({cap} players: {playing or '?'}). You'll join as soon "
+                               "as a seat frees up; nothing you've earned is lost.")
+                self.overlay_queue.append((f"Co-op paused: party full ({cap}/{cap}). You join when a seat frees up.",
+                                           "hint"))
+            elif seat == "full_deferred":
+                logger.warning(f"Co-op: the party is now over its cap of {cap}. Finish this expedition; you'll wait "
+                               "for a free seat back in the Roundtable.")
+            elif getattr(self, "coop_seat_paused", False):
+                logger.info("Co-op: you have a seat in the party again. Resuming.")
+                self.overlay_queue.append(("Co-op: you have a seat in the party. Resuming.", "hint"))
+            self.coop_seat_last = seat
+        self.coop_seat_paused = seat in ("removed", "full")
+        self.coop_build_blocked = build_block
+        self.coop_blocked = build_block or self.coop_seat_paused
+
+    def coop_party_line(self) -> Optional[str]:
+        """'Party 2/3' for the overlay (D22): players online in the party / the cap; ' (Bob offline)' when someone
+        seen in the last hour has dropped, so the party notices."""
+        if not self.coop:
+            return None
+        cap = int((self.slot_data or {}).get("coop_max_players", 3) or 3)
+        inside, waiting = self.coop.party(cap)
+        players = self.coop.cache.get(self.coop.k("players")) or {}
+        now = self.coop.now()
+        def seen(pid):
+            e = players.get(pid)
+            return e.get("last_seen_ms") if isinstance(e, dict) and isinstance(e.get("last_seen_ms"), int) else None
+        connected = [p for p in inside if p == self.coop.pid or (seen(p) is not None
+                                                                   and now - seen(p) <= coop.CONNECTED_MS)]
+        # seat kept (seen in the last 10 min) but not connected right now, or dropped within the last hour
+        away = [p for p in inside if p not in connected]
+        away += [p for p in players if p not in inside and p not in waiting and seen(p) is not None
+                 and coop.ONLINE_MS < now - seen(p) <= 60 * 60 * 1000]
+        line = f"Party {len(connected)}/{cap}"
+        if waiting:
+            line += f" (+{len(waiting)} waiting)"
+        if away:
+            line += " · away: " + ", ".join(sorted(str((players.get(p) or {}).get("name", p)) for p in away)[:3])
+        return line
+
+    async def sync_coop(self) -> None:
+        """Once per sync on co-op seeds, after the counters: roster heartbeat, run start / end, pool refresh."""
+        if not self.coop:
+            return
+        self.coop.heartbeat()
+        relic = load_state(context_save(self) + ".relics")  # D7: Relic Builder use, mirrored for /coop resume
+        for kind in ("relic_builds_used", "relic_builds_bought"):
+            if int(relic.get(kind, 0) or 0) > 0:
+                self.coop.record_payout(kind, int(relic[kind]))
+        await self.coop_track_run()
+        now = time.monotonic()
+        if now - self.coop_refreshed > 30:
+            self.coop_refreshed = now
+            self.coop.refresh()
+        await self.coop_flush()
+
+    async def coop_track_run(self) -> None:
+        """Departure = the deploy flag rising outside the Roundtable; end = back in the Roundtable (UNVERIFIED live:
+        that flag 9012 stays on for the whole expedition). Win = /stats wins rose during the run."""
+        st = self.coop.store
+        vals = await self.read_flags([exppool.DEPLOY, 7502, 7507])
+        raw = await self.dll("/player")
+        try:
+            area = (json.loads(raw).get("map") or "") if raw else ""
+        except ValueError:
+            return
+        if vals is None or not area:
+            return
+        in_hold = area.startswith(("m10_", "m11_"))
+        deployed = vals.get(exppool.DEPLOY) == "1" and not in_hold
+        if in_hold:
+            self.coop.discard_unassigned()  # nothing seen in the Roundtable belongs to a run
+        if not getattr(self, "coop_boundary_checked", False):
+            # First pass since the companion started (R6 P2): a run in the persisted store may have ended while the
+            # companion was closed. The expeditions counter rises at every run end (sync_stats relies on it too).
+            self.coop_boundary_checked = True
+            if (st.get("deployed") or self.coop.in_run()) and isinstance(st.get("exped_at_depart"), int):
+                stats = await self.coop_stats()
+                now_exped = stats.get("expeditions")
+                if isinstance(now_exped, int) and now_exped > st["exped_at_depart"]:
+                    before, after = st.get("wins_at_depart"), stats.get("wins")
+                    won = isinstance(before, int) and isinstance(after, int) and after > before
+                    self.coop.end(won, int(st.get("day", 1)))
+                    for k in ("day", "wins_at_depart", "exped_at_depart"):
+                        st.pop(k, None)
+                    st["deployed"] = False  # a current expedition is a new departure below
+                    st["outcome_for"] = st.get("last_run")
+                    logger.info("Co-op: your last expedition ended while the companion was closed. The party's "
+                                "result is settled when everyone's expedition has ended (or anyone wins).")
+        if not in_hold and (deployed or st.get("deployed") or self.coop.in_run()):
+            # L6 (live 2026-11-29): flag 9012 went off mid-expedition on PC 2, so the day is tracked for the whole run
+            st["day"] = max(int(st.get("day", 1)), 3 if vals.get(7507) == "1" else 2 if vals.get(7502) == "1" else 1)
+        if deployed and not st.get("deployed") and not self.coop.in_run():
+            stats = await self.coop_stats()
+            st["wins_at_depart"] = stats.get("wins")
+            st["exped_at_depart"] = stats.get("expeditions")
+            # The rolled Nightlord: /stats target_row (0.0.116+ DLL: 0-9, +10 for Everdark; -1 = not rolled yet).
+            # Unknown -> None, which matches any target, so grouping falls back to the time window alone.
+            row = stats.get("target_row")
+            self.coop.depart(row if isinstance(row, int) and not isinstance(row, bool) and row >= 0 else None)
+            logger.info("Co-op: expedition started; joining the party's run.")
+        elif in_hold and (st.get("deployed") or st.get("run") or st.get("proposed")):
+            stats = await self.coop_stats()
+            before, after = st.get("wins_at_depart"), stats.get("wins")
+            won = isinstance(before, int) and isinstance(after, int) and after > before
+            self.coop.end(won, int(st.get("day", 1)))
+            st.pop("day", None)
+            st.pop("wins_at_depart", None)
+            st.pop("exped_at_depart", None)
+            st["outcome_for"] = st.get("last_run")
+            logger.info(f"Co-op: your expedition is over ({'won' if won else 'not won'}). The party's result is "
+                        f"settled when everyone's expedition has ended (or anyone wins).")
+        st["deployed"] = deployed
+        self.coop_report_outcome()
+        self.coop_check_save_written()
+
+    def coop_check_save_written(self) -> None:
+        """After a co-op /launch: say once which save the game really writes (2026-11-28: Seamless wrote NR0000.co2
+        on PC 2; on PC 1 the game kept the solo seed save). Logs only; nothing is paused or moved."""
+        watch = getattr(self, "coop_save_watch", None)
+        if not watch:
+            return
+        sdir, save, ext, since = watch
+        mtimes = {}
+        for name in (f"NR0000.{ext}", f"{save}.{ext}", f"NR0000.{coop.DEFAULT_SAVE_EXT}", f"{save}.sl2"):
+            try:
+                mtimes[name] = (sdir / name).stat().st_mtime
+            except OSError:
+                pass
+        written = coop.coop_save_written(mtimes, save, ext, since - 2)
+        if not written:
+            return
+        self.coop_save_watch = None
+        kinds = {k for k, _ in written}
+        names = ", ".join(n for _, n in written)
+        if kinds == {"seed"}:
+            logger.info(f"Co-op save check: the game is saving to this seed's co-op save ({names}), as designed.")
+        if "shared" in kinds:
+            logger.error(f"Co-op save check: Seamless is saving to {names}, not this seed's NR0000.{ext}: our "
+                         "save_file_extension setting didn't apply, so this character isn't tied to this seed. Close "
+                         "the game, /launch again, and tell the developers if it repeats.")
+            self.overlay_queue.append((f"Co-op: the game saves to NR0000.{coop.DEFAULT_SAVE_EXT}, not this seed's "
+                                       "save. See the client.", "hint"))
+        if "solo" in kinds:
+            logger.error(f"Co-op save check: the game is saving co-op progress into this seed's SOLO save "
+                         f"({save}.sl2). Tell the developers.")
+
+    def coop_report_outcome(self) -> None:
+        """D31: say the party's one result once it settles (any member's win, or a loss when the last member's
+        expedition has ended). A player's own early results screen, e.g. after dying under Seamless, isn't it."""
+        st = self.coop.store
+        rid = st.get("outcome_for")
+        if not rid:
+            return
+        out = self.coop.run_outcome(rid)
+        if out is None:
+            return
+        st.pop("outcome_for", None)
+        text = "won" if out["won"] else f"lost on Day {out['day']}"
+        logger.info(f"Co-op: the party's expedition is settled: {text}.")
+        self.overlay_queue.append((f"Party expedition {text}", "hint"))
+
+    async def coop_stats(self) -> dict:
+        r = await self.dll("/stats")
+        try:
+            st = json.loads(r) if r else {}
+        except ValueError:
+            st = {}
+        return st if isinstance(st, dict) and st.get("ok") else {}
 
     async def server_auth(self, password_requested: bool = False) -> None:
         if password_requested and not self.password:
@@ -1504,11 +2277,15 @@ class NightreignContext(CommonContext):
             self.location_flags = {int(k): v for k, v in self.slot_data.get("location_flags", {}).items()}
             self.goal_sent = False
             self.last_lock_state = None
-            if self.slot_data.get("death_link"):
+            self.coop = None
+            self.coop_blocked, self.coop_gate_last = False, None
+            if self.coop_on():
+                self.coop_start()
+            if self.slot_data.get("death_link") and not self.coop_on():  # Death Link is off in co-op (JP)
                 asyncio.create_task(self.update_death_link(True))
             logger.info(f"Nightreign: monitoring {len(self.location_flags)} direct location flags; starting Nightfarer "
                         f"{self.slot_data.get('starting_nightfarer')}. Type /launch to start the game "
-                        f"(save file {context_save(self)}.sl2).")
+                        f"(save file {seed_save_file(self)}).")
             url = mappage.start()
             if url:
                 logger.info(f"Nightreign: map page at {url} (or type /map; /layout prints it here).")
@@ -1548,6 +2325,12 @@ class NightreignContext(CommonContext):
                                                      "create_as_hint": 0}]))
         elif cmd == "ReceivedItems" and self.hero_builder is not None:
             self.sync_builder_receipts()
+        elif cmd == "RoomInfo":
+            # Server time (once per socket, before Connected) so co-op times are server times (R1 answer 4).
+            self.coop_room_time = (args.get("time"), int(time.time() * 1000))
+        elif cmd in ("Retrieved", "SetReply") and self.coop:
+            self.coop.on_package(cmd, args)
+            asyncio.create_task(self.coop_flush())
 
     def preflight_hero_build(self, proposed):
         from . import hero_package
@@ -1601,6 +2384,10 @@ class NightreignContext(CommonContext):
         # CommonClient clears the authenticated team and slot on disconnect. Drop the associated
         # config too, so the next tick can show the disconnected overlay and wait for Connected.
         self.slot_data = None
+        if self.coop:
+            self.coop_persist()  # the run store resumes on the next Connected (resend is idempotent)
+            self.coop = None
+        self.coop_blocked = False
         mappage.STATE = {"in_expedition": False}
         await super().connection_closed()
 
@@ -1676,6 +2463,9 @@ class NightreignContext(CommonContext):
                      "castle_basement": "Basement", "castle_rooftop": "Rooftop", "condemned": "Condemned"}
             line = f"Checks {p['done']}/{p['total']}" + "".join(
                 f" · {names.get(k, k)} {min(v, n)}/{n}" for k, (v, n) in p["counters"].items())
+            party = self.coop_party_line() if _coop(self) else None
+            if party:
+                line = party + " · " + line
         if status != self.overlay_status or line != self.overlay_progress:
             query = f"/overlay?status={q(status)}"
             if line is not None:
@@ -1833,7 +2623,14 @@ class NightreignContext(CommonContext):
         events = await self.read_change_log(state, watch_list, tracked)
         turned_on: Set[int] = set()
         flask_pickups: list = []  # positions (or None) of church flask pickups seen this sync
+        coop_events: list = []  # co-op seeds: shared world events this sync, pooled once per run (coop.py)
         counter_bits = set(gaol_bits) | set(flask_bits) | set(rise_bits) | set(condemned_bits)
+
+        def coop_units() -> None:
+            """Co-op: the per-expedition counters (pooled as one key per unit, from the departure baseline)."""
+            if _coop(self):
+                for key in ("evergaol", "rise", "condemned"):
+                    _coop(self).set_counter(key, int(state.get(f"{key}_value", 0)))
 
         layout_cands = list((getattr(self, "_layout_observation", None) or ([], "", {}))[0] or [])
         try:  # the expedition attempt number (exppool journal): unresolved rooftop kills belong to one attempt
@@ -1867,6 +2664,7 @@ class NightreignContext(CommonContext):
             kills are matched against this run's layout (on_roof)."""
             if f in base_flags:
                 c["castle_basement"] = c.get("castle_basement", 0) + 1
+                coop_events.append(coop.shared_event("castle_basement", f))
                 logger.info("Nightreign: castle basement boss defeated.")
             elif f in roof_flags:
                 if not layout_cands:
@@ -1877,6 +2675,7 @@ class NightreignContext(CommonContext):
                     return
                 if on_roof(f, pos):
                     c["castle_rooftop"] = c.get("castle_rooftop", 0) + 1
+                    coop_events.append(coop.shared_event("castle_rooftop", f))
                     logger.info("Nightreign: castle rooftop boss defeated.")
                 else:
                     logger.debug("Nightreign: a rooftop-family boss died off the castle roof (or the layout isn't "
@@ -1930,12 +2729,17 @@ class NightreignContext(CommonContext):
                         turned_on.add(f)
                         c["field"] += f in field_set
                         c["night"] += f in night_set
+                        if f in field_set:
+                            coop_events.append(coop.shared_event("field", f))
+                        if f in night_set:
+                            coop_events.append(coop.shared_event("night", f))
                         if f in roof_flags or f in base_flags:
                             castle_kill(f, pos)
                 count_up("evergaol", bits_value(bits, gaol_bits))
                 count_up("rise", bits_value(bits, rise_bits))
                 if condemned_bits:
                     count_up("condemned", bits_value(bits, condemned_bits))
+                coop_units()
                 fvalue = bits_value(bits, flask_bits)
                 previous = state.get("flask_value", 0)
                 gain, pos = exppool.church_flask_gain(state, ms, by_pass[ms], previous, fvalue)
@@ -1946,10 +2750,13 @@ class NightreignContext(CommonContext):
         else:
             c["field"] += sum(1 for f in field if f in on and f not in seen)
             c["night"] += sum(1 for f in night if f in on and f not in seen)
+            coop_events.extend(coop.shared_event("field", f) for f in field if f in on and f not in seen)
+            coop_events.extend(coop.shared_event("night", f) for f in night if f in on and f not in seen)
             count_up("evergaol", bits_value(on, gaol_bits))  # 4-bit per-expedition counts
             count_up("rise", bits_value(on, rise_bits))
             if condemned_bits:
                 count_up("condemned", bits_value(on, condemned_bits))
+            coop_units()
             for f in sorted((roof_flags | base_flags) & on - seen):
                 castle_kill(f, self.kill_pos.get(f))
             fvalue = bits_value(on, flask_bits)
@@ -2047,10 +2854,17 @@ class NightreignContext(CommonContext):
         # Every seed: the result history needs /stats too (one read-only request per pass).
         # Day of the run from the in-run night-boss flags: 7502 = Day 1 night boss down, 7507 = Day 2's
         new += await self.sync_stats(state, c, sd.get("deep_of_night"), 3 if 7507 in on else 2 if 7502 in on else 1)
+        if _coop(self) and coop_events:
+            # Into the co-op store and onto disk BEFORE the change-log cursor is committed: a crash in between
+            # only replays events, and a replayed event is the same pool key (idempotent; Claude 1 P1-1).
+            _coop(self).add_events(coop_events)
+            self.coop_persist()
         save_state(save_name, state)  # change-log cursor, counters, church checks and flask debt: one commit
         if replace:
             await self.apply_flask_replace(save_name)
-        new += [loc for loc, (key, n) in counts.items() if loc not in self.checked_locations and c.get(key, 0) >= n]
+        totals = _coop(self).totals(c) if _coop(self) else c  # co-op: pooled counters, flask / don_* stay local
+        new += [loc for loc, (key, n) in counts.items()
+                if loc not in self.checked_locations and totals.get(key, 0) >= n]
         if new:
             await self.send_msgs([{"cmd": "LocationChecks", "locations": new}])
 
@@ -2082,12 +2896,16 @@ class NightreignContext(CommonContext):
             # this run's peak (the session counter resets when the next run starts): for the result history
             state["run_kills_peak"] = kills if kills < previous else max(int(state.get("run_kills_peak", 0)), kills)
             state["kills_value"] = kills
+            if _coop(self):
+                _coop(self).set_kills(kills)  # this player's per-run kills into the party's run (k:<player>)
         if great >= 0:
             previous = int(state.get("great_value", 0))
             state["run_great_peak"] = great if great < previous else max(int(state.get("run_great_peak", 0)), great)
             state["great_value"] = great
         life = [int(st.get(k, -1)) for k in ("life_kills", "life_kills_depths")]
-        if min(life) >= 0 and int(st.get("expeditions", -1)) >= 0:
+        # The lifetime backstop (runs played with the companion closed) is solo only: in co-op those totals include
+        # runs already pooled, so it would count them twice (Claude 1 P0-4). Known limit: such runs aren't pooled.
+        if min(life) >= 0 and int(st.get("expeditions", -1)) >= 0 and not _coop(self):
             # Only once a save is loaded (the title screen may read zeros, then the save's totals)
             lv = await self.dll("/level")
             loaded = bool(lv) and '"ok":true' in lv
@@ -2096,6 +2914,12 @@ class NightreignContext(CommonContext):
                 if sum(life) < base:  # a different / restored save: re-baseline, never subtract
                     state["kills_life_base"] = base = sum(life)
                 c["kills"] = max(c.get("kills", 0), sum(life) - base)
+        elif min(life) >= 0 and int(st.get("expeditions", -1)) >= 0 and _coop(self):
+            # Co-op (D22): kills this player made while the companion was closed = the save's lifetime total minus
+            # everything this player already pooled. Pooled as its own only-growing entry, so never counted twice.
+            lv = await self.dll("/level")
+            if bool(lv) and '"ok":true' in lv:
+                _coop(self).offline_kills(sum(life))
         exped, wins = int(st.get("expeditions", -1)), int(st.get("wins", -1))
         mode, won_byte = int(st.get("session_mode", -1)), int(st.get("session_won", -1))
         try:
@@ -2147,6 +2971,8 @@ class NightreignContext(CommonContext):
                     floor = dn["ratings"][1] if dn.get("depth_floor") and c.get("don_depth", 0) >= 2 else 0
                     rating = max(rating, floor)
                     state["don_rating"] = rating
+                    if _coop(self):  # D12: the party's result, counted once per run
+                        _coop(self).record_don(won, run_depth, run_day)
                 state["don_expeditions"], state["don_wins_seen"] = exped, wins
         quit_entry = await self.track_quit_out(state, st, exped, mode)
         if quit_entry and quit_entry.get("don") and dn:
@@ -2175,6 +3001,10 @@ class NightreignContext(CommonContext):
                 # the first read of each run re-baselines: only flags that turn on during the run count
                 found += await self.sync_don_checklist(state, checklist, in_run and bool(state.get("don_lord_run")))
             state["don_lord_run"] = mode == 2
+        if _coop(self) and dn.get("depth_model") == "ap_rating":
+            party = _coop(self).party_don_rating(dn)  # D12: one rating for the whole party
+            if party is not None:
+                rating = state["don_rating"] = party
         items = sum(1 for i in self.items_received if i.item == dn["depth_item"])
         lo, hi = deepnight.unlocked_range(dn, items, rating)
         self.don_range = (lo, hi)
@@ -2594,6 +3424,10 @@ class NightreignContext(CommonContext):
         known = {(318509889, 16455680, 5037000): "vanilla", (325915486, 16455680, 5037000): "More Map Variations",
                  (318509889, 65411072, 5037000): "MoreWeapons", (318509889, 16455680, 6001700): "Skin Overhaul"}
         running = known.get(tuple(got), "an unknown modded game data set")
+        self.running_profile = running
+        if _coop(self):  # D6: the party sees this player's game data; the gate compares it with the seed's
+            _coop(self).build["data_profile"] = running
+            _coop(self).heartbeat(force=True)
         expected = {"vanilla": "vanilla"}.get((self.slot_data or {}).get("data_profile", "vanilla"), "vanilla")
         if running != expected:
             msg = (f"This seed was made for {expected} game data, but the game is running {running}. Map spots, "
@@ -2790,10 +3624,12 @@ class NightreignContext(CommonContext):
             logger.info("Nightreign: Collector Signboard enabled in the Roundtable (Shifting Earth conjuring).")
         self.signboard_done = True
 
-    async def sync_solo_default(self) -> None:
+    async def sync_solo_default(self, solo: bool = True) -> None:
         """Expeditions -> Number of Players: we're always offline, so set One player once per game session when the
         save is loaded in the Roundtable (DLL /solo, Astra 0g: menu save data byte; the menu reads it when it opens).
-        Once per session only, so a manual change in the menu is respected. Needs the in-game client 13:20+."""
+        Once per session only, so a manual change in the menu is respected. Needs the in-game client 13:20+.
+        Co-op seeds (solo=False) leave Number of Players alone (it would force Seamless's Solo Mission) and only turn
+        the tutorial popups off."""
         session = getattr(self, "shop_session", None) or "?"
         if getattr(self, "solo_session", None) == session:
             return
@@ -2803,6 +3639,11 @@ class NightreignContext(CommonContext):
         except ValueError:
             return
         if not area.startswith(("m10_", "m11_")):
+            return
+        if not solo:
+            t = await self.dll("/tips?set=0")
+            if t is not None:
+                self.solo_session = session
             return
         r = await self.dll("/solo?set=1")
         if r is None:  # older in-game client without /solo: don't keep asking
@@ -3309,6 +4150,9 @@ class NightreignContext(CommonContext):
                    "basement_hard": bool(sd.get("basement_counts_as_hard", True))}
         on = flags_on | field_on
         announced = {}
+        co = _coop(self)
+        if co:  # D20: every companion in the run uses the same spots (the first one stored on the server)
+            tiering = {**tiering, "hold": True, "forced_binds": co.party_binds()}
         if cands is None:
             raw_status = await self.dll("/status")
             status = json.loads(raw_status) if raw_status else {}
@@ -3367,7 +4211,12 @@ class NightreignContext(CommonContext):
                                                    visits=self.church_visited, allowed_rows=rows, **tiering)
         announced.update(new)
         attempt = book.get("attempt", {})
+        if co and attempt.get("unconfirmed") and attempt.get("binds"):
+            co.offer_binds(attempt.get("row"), attempt.get("pattern"), attempt["binds"])
+            await self.coop_flush()
         binds = {int(k): v for k, v in attempt.get("binds", {}).items()}
+        if attempt.get("unconfirmed"):
+            binds, announced = {}, {}  # not shown or completed until the party's choice is back (a moment later)
         if not candidates or (attempt.get("pattern") is not None and candidates != [attempt["pattern"]]):
             binds = {}
         self._layout_observation = (candidates, how, attempt)
@@ -3553,6 +4402,8 @@ class NightreignContext(CommonContext):
             out[cat][0] += loc in checked
         state = load_state(context_save(self))
         counters = state.get("counters", {})
+        if _coop(self):  # co-op: the party's pooled counters (flask / don_* stay this player's own)
+            counters = _coop(self).totals(counters)
         sd = self.slot_data or {}
         targets = {}
         for _, (key, n) in (sd.get("count_locations") or {}).items():
@@ -3624,7 +4475,9 @@ class NightreignContext(CommonContext):
         if getattr(self, "talkmod_launched", False) or getattr(self, "_talk_probed", False):
             return
         self._talk_probed = True
-        prof = INSTALL_DIR / "profiles" / f"{context_save(self)}.me3"
+        # a co-op seed launches from <save>.coop.me3 (launch_coop); reading the solo name there found no file and
+        # turned the launched AP icons off (live 2026-11-29: vanilla orb-card icon on PC 2)
+        prof = INSTALL_DIR / "profiles" / f"{context_save(self)}{'.coop' if _coop_seed(self) else ''}.me3"
         try:
             profile = prof.read_text(encoding="utf-8") if prof.is_file() and game_running() else ""
             self.talkmod_launched = "nightreign-ap-menu" in profile
@@ -3867,7 +4720,7 @@ class NightreignContext(CommonContext):
         Small Jar Bazaar Stock copy arrives). Logs each newly opened listing once per client run."""
         hidden = int(cfg.get("hidden") or 0)
         if not hidden:  # option off / older seed: everything for sale, exactly as before
-            return shopap.open_slots(cfg, 0)
+            return self.shop_share(cfg, shopap.open_slots(cfg, 0))
         received = shopap.stock_received(cfg, (i.item for i in self.items_received))
         seen = self.__dict__.setdefault("shop_stock_seen", {})
         if seen.get(shop) != received:
@@ -3877,7 +4730,13 @@ class NightreignContext(CommonContext):
                     msg += f" {received - hidden} extra Stock item(s) do nothing."
                 logger.info(msg)
             seen[shop] = received
-        return shopap.open_slots(cfg, received)
+        return self.shop_share(cfg, shopap.open_slots(cfg, received))
+
+    def shop_share(self, cfg: dict, open_now: Set[int]) -> Set[int]:
+        """Co-op D28: only this player's share of the shop's AP slots (by slot index); solo: unchanged."""
+        if not _coop(self):
+            return open_now
+        return open_now & set(self.coop_mine(range(len(cfg.get("flags") or []))))
 
     def pending_locs(self) -> Set[int]:
         """Checks seen earned but not yet acknowledged by the server (journaled; see the check loop)."""
@@ -4110,7 +4969,8 @@ class NightreignContext(CommonContext):
                     st["name_idx"] = book["name_idx"]
         flag_loc = {f: loc for loc, f in self.location_flags.items()}
         done = set(self.checked_locations) | self.pending_locs()
-        live = orbap.live_flag(flags, {f for f in flags if flag_loc.get(f) in done})
+        mine = self.coop_mine(flags) if _coop(self) else flags  # D28: this player's orb cards in co-op
+        live = orbap.live_flag(mine, {f for f in mine if flag_loc.get(f) in done})
         P = orbap.PLACEHOLDER
         if live is None:
             orig = st.get("orig")
@@ -4254,6 +5114,9 @@ class NightreignContext(CommonContext):
             return  # loading / no character yet
         unlocks = sum(1 for i in self.items_received if i.item == cfg["item"])
         cap = min(cfg["max_level"], 1 + unlocks)
+        capped = _level_capped(self)  # co-op D2: this player's seat profile / override; always True solo
+        if not capped:
+            cap = cfg["max_level"]  # the unlock items still arrive; they just do nothing for this player
         gate = 1 if level < cap else 0
         r = await self.dll(f"/flag?id={flag}")  # re-read every pass: a save reload resets it
         if r and f'"value":{gate}' not in r.replace(" ", ""):
@@ -4268,6 +5131,8 @@ class NightreignContext(CommonContext):
             elif not getattr(self, "level_cap_warned", False):
                 self.level_cap_warned = True
                 logger.warning("Nightreign: this in-game client can't set the level cap (/levelcap).")
+        if not capped:
+            return  # D3: only players with the level cap send "Highest Level Reached" (and none is journaled)
         state = load_state(context_save(self))
         best = int(state.get("level_best", 1))
         credited = min(level, cap)  # never credit a level the slot hasn't unlocked
@@ -4363,6 +5228,11 @@ class NightreignContext(CommonContext):
                    ("sigil", int(self.slot_data.get("sovereign_sigils_per_item", 1)), names.count("Sovereign Sigil")))
         owner = currency.scope(seed_id(self), self.team, self.slot)
         warnings = []
+        if _coop(self) and _coop(self).store.get("resume_hold"):
+            if not getattr(self, "coop_hold_warned", False):
+                self.coop_hold_warned = True
+                self.coop_hold_message()
+            return  # copied save: nothing is paid until /coop resume or /coop fresh
         for kind, amount, total in amounts:
             if not total or (kind == "earth" and amount == 0):
                 continue
@@ -4381,6 +5251,8 @@ class NightreignContext(CommonContext):
                 current[key] = paid
                 save_state(save_name, current)
                 logger.info("Nightreign: confirmed %s credit through #%d (+%d each).", kind, paid, amount)
+            if _coop(self) and paid:
+                _coop(self).record_payout(kind, paid)  # D7: mirrored so a copied save can /coop resume
             if warning:
                 warnings.append(warning)
         if warnings != getattr(self, "currency_warnings", []):
@@ -4437,8 +5309,15 @@ class NightreignContext(CommonContext):
         if template_start or TEMPLATE.exists() or getattr(self, "nrhelper_active", False):
             return
         folder = save_dir() or legacy_save_directory(save)
-        src = folder / f"{save}.sl2" if folder else None
+        # Co-op seeds play from this seed's own NR0000.<seed tag> (launch_coop sets Seamless to it), never from
+        # NR0000.co2, which can hold another seed's character. The template is the same container either way, and
+        # the template copy only reads this file.
+        name = f"NR0000.{coop.seed_save_tag(save)}" if _coop_seed(self) else f"{save}.sl2"
+        src = folder / name if folder else None
         if not src or not src.is_file():
+            if _coop_seed(self):
+                logger.info(f"Nightreign: no template from this co-op character: {name} isn't in the save folder "
+                            "(see the co-op save check).")
             return
         save_state(save + ".template", {"stage": "armed", "save_path": str(src)})
         self.auto_template_stage, self.template_sig = "armed", None
@@ -4593,6 +5472,18 @@ class NightreignContext(CommonContext):
         await self.sync_minimap()
         if not self.slot_data:
             return
+        if _coop(self):
+            self.coop_gate()  # co-op seeds only: decides, before anything is sent, whether this build may play
+        if getattr(self, "coop_blocked", False):
+            # D6 (JP): block everything (no locks, caps, items, checks or payouts) until the build matches. Only the
+            # roster keeps going, so the party sees this build and the block lifts by itself once it's fixed.
+            _coop(self).heartbeat()
+            if getattr(self, "coop_seat_last", "in") == "full" and not getattr(self, "coop_build_blocked", False):
+                # Waiting for a seat (R6 P2): keep following the party's run (membership only, no events or
+                # rewards), so a seat freed mid-expedition doesn't start a late separate run.
+                await self.coop_track_run()
+            await self.coop_flush()
+            return
 
         have = self.received_names()
         await self.apply_locks(have)
@@ -4623,7 +5514,7 @@ class NightreignContext(CommonContext):
         await self.check_loadout_reset()
         if self.slot_data.get("armory"):
             await self.sync_armory_goods()
-        await self.sync_solo_default()
+        await self.sync_solo_default(solo=not _coop(self))
         await self.check_data_profile()
         await self.sync_signboard()
         await self.sync_favors()
@@ -4673,6 +5564,8 @@ class NightreignContext(CommonContext):
 
         await self.sync_death_link()
         await self.sync_counters(context_save(self))
+        if _coop(self):
+            await self.sync_coop()  # after the counters: replayed kills land in the run they belong to
         await self.sync_layout()
         self.probe_talkmod()
         if not await self.reset_custom_flags(context_save(self)):
@@ -4683,7 +5576,8 @@ class NightreignContext(CommonContext):
         await self.sync_scarab()
 
         save_name = context_save(self)
-        await self.sync_currency(save_name, info.get("credit_session") if process_scope else None)
+        if not getattr(self, "coop_blocked", False):  # D6: no payouts while the co-op build doesn't match (they catch up afterwards)
+            await self.sync_currency(save_name, info.get("credit_session") if process_scope else None)
 
         # Checks.
         ids = list(self.location_flags.items())
@@ -4710,7 +5604,8 @@ class NightreignContext(CommonContext):
             await self.send_msgs([{"cmd": "LocationChecks", "locations": new_checks}])
 
         # Goal (a Deep of Night goal is judged in sync_stats instead).
-        if not self.goal_sent and not (self.slot_data.get("deep_of_night") or {}).get("goal"):
+        if (not self.goal_sent and not getattr(self, "coop_blocked", False)
+                and not (self.slot_data.get("deep_of_night") or {}).get("goal")):
             goal = int(self.slot_data.get("goal", 2))
             if goal == 4:  # boss_count: any N of the slot's boss defeat flags
                 goal_flags = self.slot_data.get("boss_flags", [])

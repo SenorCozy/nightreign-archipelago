@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from Options import Choice, DeathLink, DefaultOnToggle, OptionGroup, OptionSet, PerGameCommonOptions, Range, Toggle
+from Options import Choice, DeathLink, DefaultOnToggle, OptionDict, OptionGroup, OptionSet, PerGameCommonOptions, Range, Toggle
 from .hero_budget_options import HeroRebuildBazaarStock, HeroRebuildCost, HeroRebuildTokenCount, HeroRebuildTokenSource
 
 
@@ -1098,6 +1098,63 @@ class LevelUnlocks(Toggle):
     display_name = "Pain: Level Unlocks"
 
 
+
+class CoopMode(Choice):
+    """Co-op (experimental). shared_slot: a party plays ONE slot together. Every player
+    connects their own Nightreign Client to this slot; checks are shared, kills pool, every player gets every reward
+    in their own game. Needs the same co-op package on every PC, plus Seamless Co-op, which each player downloads
+    themselves (Nexus Mods) into the folder NightreignAP-coop / seamless / SeamlessCoop under %LOCALAPPDATA%
+    (see the setup guide). Death Link must be off."""
+    display_name = "Co-op Mode"
+    option_off = 0
+    option_shared_slot = 1
+    default = 0
+
+
+class CoopMaxPlayers(Range):
+    """Co-op only: how many players may play the slot at the same time. Anyone else who connects waits (their
+    companion pauses with a "party full" message) until a seat frees up. Subs are fine: it counts players online
+    now, not everyone who ever joined."""
+    display_name = "Co-op Max Players"
+    range_start = 1
+    range_end = 6
+    default = 3
+
+
+class CoopKillsRule(Choice):
+    """Co-op only: how the party's Enemies Felled count is pooled. max (default): take the highest, because under
+    Seamless Co-op every game counts the whole party's kills (live test 2026-11-29: the idle player's game also
+    reported all 17 kills, so sum showed 34). sum: add every player's kills (only right if each game counted just its
+    own player's kills)."""
+    display_name = "Co-op Kills Rule"
+    option_sum = 0
+    option_max = 1
+    default = 1
+
+
+class CoopSplitChoices(Choice):
+    """Co-op only: split the AP choices between players so nobody sees the same one: AP shop listings (merchants and
+    the Bazaar) and orb AP cards (field-boss orbs and the Scale-Bearing Merchant's orb). Each player gets their own
+    share, so the party works together instead of competing for the same listing.
+    by_online: shared among the players online right now (alone you see everything; with 2 online, half each).
+    by_seat: fixed per seat for the whole seed (seat 1 / 2 / 3 of Co-op Max Players); a seat nobody is playing keeps
+    its share untouched until someone plays it (/coop seat N). off: everyone sees everything (first buyer wins)."""
+    display_name = "Co-op Split Choices"
+    option_off = 0
+    option_by_online = 1
+    option_by_seat = 2
+    default = 1
+
+
+class PartyProfiles(OptionDict):
+    """Co-op only: per-seat difficulty. Keys: default, seat1 ... seat6; values: settings for that seat. Supported
+    setting: level_unlocks (true/false), which applies Pain: Level Unlocks only to that seat. Each player can still
+    override their own seat in the Nightreign Client. Example: {"default": {"level_unlocks": false},
+    "seat1": {"level_unlocks": true}}"""
+    display_name = "Co-op Party Profiles"
+    default = {}
+
+
 class LevelUnlockMercy(Range):
     """With Level Unlocks: how many Progressive Level Unlocks are guaranteed early (see Level Unlock Mercy Placement).
     5 means level 6 is reachable on your first expedition."""
@@ -1365,6 +1422,11 @@ class NightreignOptions(PerGameCommonOptions):
     murk_cache_amount: MurkCacheAmount
     skip_tutorial: SkipTutorial
     death_link: DeathLink
+    coop_mode: CoopMode
+    coop_max_players: CoopMaxPlayers
+    coop_kills_rule: CoopKillsRule
+    coop_split_choices: CoopSplitChoices
+    party_profiles: PartyProfiles
     level_unlocks: LevelUnlocks
     level_unlock_mercy: LevelUnlockMercy
     level_unlock_mercy_placement: LevelUnlockMercyPlacement
@@ -1451,6 +1513,7 @@ OPTION_GROUPS = [
                 start_collapsed=True),
     OptionGroup("Pain (difficulty)", [LevelUnlocks, LevelUnlockMercy, LevelUnlockMercyPlacement, LevelChecks],
                 start_collapsed=True),
+    OptionGroup("Co-op (experimental)", [CoopMode, CoopMaxPlayers, CoopKillsRule, CoopSplitChoices, PartyProfiles], start_collapsed=True),
 ]
 
 # Ready-made setups (WebWorld.options_presets). Anything not listed keeps its default.

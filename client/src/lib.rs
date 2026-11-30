@@ -12,6 +12,7 @@
 
 mod credit;
 mod overlay;
+mod prologue;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -29,6 +30,7 @@ use std::time::{Duration, Instant};
 unsafe extern "system" {
     fn GetModuleHandleW(name: *const u16) -> *mut c_void;
     fn GetModuleFileNameW(module: *mut c_void, buf: *mut u16, size: u32) -> u32;
+    fn GetModuleHandleExW(flags: u32, name: *const u16, module: *mut *mut c_void) -> i32;
     fn DisableThreadLibraryCalls(module: *mut c_void) -> i32;
     fn ReadProcessMemory(process: *mut c_void, base: *const c_void, buf: *mut c_void, size: usize, read: *mut usize) -> i32;
     fn GetCurrentProcess() -> *mut c_void;
@@ -2143,12 +2145,48 @@ fn find(hay: &[u8], pat: &[Option<u8>]) -> Vec<usize> {
     hits
 }
 
+/// Entry points whose prologue another DLL had detoured when we resolved them ("Name:owner.dll"), for /status.
+static HOOKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn exe_path() -> PathBuf {
+    let mut buf = [0u16; 1024];
+    let n = unsafe { GetModuleFileNameW(std::ptr::null_mut(), buf.as_mut_ptr(), 1024) } as usize;
+    PathBuf::from(String::from_utf16_lossy(&buf[..n]))
+}
+
+/// File name (no path) of the module containing `addr`, or None for private (VirtualAlloc'd) memory.
+fn module_owner(addr: usize) -> Option<String> {
+    let mut h: *mut c_void = std::ptr::null_mut();
+    // GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS (4) | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT (2)
+    if unsafe { GetModuleHandleExW(0x4 | 0x2, addr as *const u16, &mut h) } == 0 || h.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 512];
+    let n = unsafe { GetModuleFileNameW(h, buf.as_mut_ptr(), 512) } as usize;
+    let p = String::from_utf16_lossy(&buf[..n]);
+    p.rsplit(['\\', '/']).next().map(|s| s.to_string())
+}
+
+/// Who a detour at `addr` leads to: the target's module, or one more hop through a relay stub (MinHook style).
+fn detour_owner(addr: usize, mem: &[u8]) -> String {
+    let Some(t) = prologue::jump_target(addr, mem) else { return "?".into() };
+    if let Some(m) = module_owner(t) {
+        return m;
+    }
+    rd_bytes(t, prologue::DETOUR_MAX)
+        .and_then(|b| prologue::jump_target(t, &b))
+        .and_then(module_owner)
+        .map(|m| format!("{m} (via relay)"))
+        .unwrap_or_else(|| format!("private memory {t:#x}"))
+}
+
 fn resolve() -> Result<Game, String> {
     let base = unsafe { GetModuleHandleW(std::ptr::null()) } as usize;
     let (start, size) = unsafe { text_section(base) };
     if start == 0 {
         return Err("no .text section".into());
     }
+    HOOKED.lock().unwrap().clear(); // resolve() is retried; only the successful attempt's list counts
     let text = unsafe { std::slice::from_raw_parts(start as *const u8, size) };
     let one = |name: &str, pat: &str| -> Result<usize, String> {
         let hits = find(text, &parse_pattern(pat));
@@ -2160,11 +2198,56 @@ fn resolve() -> Result<Game, String> {
             n => Err(format!("pattern {name}: {n} matches (need exactly 1)")),
         }
     };
+    // Patterns that start at a function entry: same strict scan, then the hooked-prologue fallback (prologue.rs)
+    // when it finds 0 matches. Only reached after EventFlagMan resolved strictly, so .text is unpacked by then.
+    let disk: std::cell::OnceCell<Result<prologue::DiskText, String>> = std::cell::OnceCell::new();
+    let entry = |name: &str, pat: &str| -> Result<usize, String> {
+        let p = parse_pattern(pat);
+        let hits = find(text, &p);
+        match hits.len() {
+            1 => {
+                log(&format!("pattern {name}: rva {:#x}", start + hits[0] - base));
+                return Ok(start + hits[0]);
+            }
+            0 => {}
+            n => return Err(format!("pattern {name}: {n} matches (need exactly 1)")),
+        }
+        let d = disk.get_or_init(|| {
+            let head = unsafe { std::slice::from_raw_parts(base as *const u8, 0x1000) };
+            let h = prologue::parse_headers(head).ok_or_else(|| "no PE32+ header in memory".to_string())?;
+            let d = prologue::DiskText::load(&exe_path(), &h);
+            if let Ok(d) = &d {
+                log(&format!("hooked-prologue fallback: read {} MB of .text from the exe on disk", d.bytes.len() >> 20));
+            }
+            d
+        });
+        let d = d.as_ref().map_err(|e| format!("pattern {name}: 0 matches in memory; exe on disk not usable: {e}"))?;
+        let dh = find(&d.bytes, &p);
+        if dh.len() != 1 {
+            return Err(format!("pattern {name}: 0 matches in memory, {} on disk (need exactly 1)", dh.len()));
+        }
+        let rva = d.rva + dh[0];
+        let addr = base + rva;
+        if addr + prologue::WINDOW > start + size || dh[0] + prologue::WINDOW > d.bytes.len() {
+            return Err(format!("pattern {name}: disk match at rva {rva:#x} is too close to the end of .text"));
+        }
+        let mem = unsafe { std::slice::from_raw_parts(addr as *const u8, prologue::WINDOW) };
+        match prologue::verify(mem, &d.bytes[dh[0]..dh[0] + prologue::WINDOW]) {
+            Ok(kind) => {
+                let owner = detour_owner(addr, mem);
+                log(&format!("pattern {name}: rva {rva:#x} (0 matches in memory, found on disk; entry detoured by \
+                              {owner} via {kind}; our calls go through that detour like the game's own)"));
+                HOOKED.lock().unwrap().push(format!("{name}:{owner}"));
+                Ok(addr)
+            }
+            Err(why) => Err(format!("pattern {name}: 0 matches in memory; disk rva {rva:#x} rejected: {why}")),
+        }
+    };
     // From the Hexinton cheat table; verified unique against nightreign.exe on disk.
     let flag_man_insn = one("EventFlagMan", "48 8B 1D ?? ?? ?? ?? 49 8B F0 48 8B F9")?;
-    let set_flag = one("SetEventFlag", "48 89 5C 24 08 44 8B 49 1C 44")?;
+    let set_flag = entry("SetEventFlag", "48 89 5C 24 08 44 8B 49 1C 44")?;
     // Elden Ring's CSEventFlagMan::GetEventFlag shape; unique, starts a function, sits beside the setter.
-    let get_flag = one("GetEventFlag", "44 8B 41 1C 44 8B DA 33 D2 41 8B C3 41 F7 F0")?;
+    let get_flag = entry("GetEventFlag", "44 8B 41 1C 44 8B DA 33 D2 41 8B C3 41 F7 F0")?;
     let disp = unsafe { *((flag_man_insn + 3) as *const i32) } as isize;
     let flag_man_global = (flag_man_insn as isize + 7 + disp) as usize;
     log(&format!("EventFlagMan global at rva {:#x}", flag_man_global - base));
@@ -2176,7 +2259,7 @@ fn resolve() -> Result<Game, String> {
     let gdisp = unsafe { *((gdm_insn + 3) as *const i32) } as isize;
     let game_data_man_global = (gdm_insn as isize + 7 + gdisp) as usize;
     // Hexinton table: AddSoul(..., target=1) calls this with (PlayerGameData, amount).
-    let add_murk = one("AddMurk", "?? 8b 81 d0 00 00 00 ?? 8b d1 b9")?;
+    let add_murk = entry("AddMurk", "?? 8b 81 d0 00 00 00 ?? 8b d1 b9")?;
     let wcm_insn = one("WorldChrMan", "48 8B 05 ?? ?? ?? ?? 0F 28 F1 48 85 C0")?;
     let wdisp = unsafe { *((wcm_insn + 3) as *const i32) } as isize;
     let world_chr_man_global = (wcm_insn as isize + 7 + wdisp) as usize;
@@ -2211,7 +2294,7 @@ fn resolve() -> Result<Game, String> {
         if get_bytes != [0x48, 0x8D, 0x41, 0x30, 0xC3] {
             return Err(format!("Everdark list getter at rva {:#x} is not `lea rax,[rcx+30h]; ret`", get - base));
         }
-        let set = one("EverdarkListSet", "48 89 5C 24 10 57 48 83 EC 20 48 8D 79 30 48 8B DA 48 3B FA 74 ?? 4C 8B 42 10 48 8B CF 48 8B 52 08 44 0F B6 4C 24 30 E8 ?? ?? ?? ?? 8B 43 20 89 47 20 8B 43 24")?;
+        let set = entry("EverdarkListSet", "48 89 5C 24 10 57 48 83 EC 20 48 8D 79 30 48 8B DA 48 3B FA 74 ?? 4C 8B 42 10 48 8B CF 48 8B 52 08 44 0F B6 4C 24 30 E8 ?? ?? ?? ?? 8B 43 20 89 47 20 8B 43 24")?;
         log(&format!("Everdark schedule manager global at rva {:#x}", manager_global - base));
         Ok(EverdarkFns { manager_global, set: unsafe { std::mem::transmute::<usize, EverdarkSetFn>(set) } })
     })();
@@ -2562,9 +2645,9 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
         "/status" => {
             let sh = SHARED.get().unwrap().lock().unwrap();
             (200, format!(
-                "{{\"flag_man\":\"{:#x}\",\"flag_man_global_rva\":\"{:#x}\",\"watch\":\"{:?}\",\"watched\":{},\"changes\":{},\"allow_write\":{},\"credit_session\":\"{}\",\"credit_scope\":\"{}\"}}",
+                "{{\"flag_man\":\"{:#x}\",\"flag_man_global_rva\":\"{:#x}\",\"watch\":\"{:?}\",\"watched\":{},\"changes\":{},\"allow_write\":{},\"credit_session\":\"{}\",\"credit_scope\":\"{}\",\"hooked\":{:?}}}",
                 game.man(), game.flag_man_global - game.base, sh.watch, sh.last.len(), sh.seq, allow_write,
-                credit::session(), credit::scope()))
+                credit::session(), credit::scope(), *HOOKED.lock().unwrap()))
         }
         "/apcredit" => {
             let kind = query(q, "kind").unwrap_or_default();

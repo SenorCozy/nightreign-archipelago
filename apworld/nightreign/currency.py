@@ -48,6 +48,16 @@ class Journal:
             return db.execute("""SELECT kind,paid,session,amount FROM credits
                                  WHERE owner=? AND session IS NOT NULL ORDER BY kind""", (owner,)).fetchall()
 
+    def resume(self, owner, kind, paid):
+        """Co-op /coop resume (a save copied from another PC): mark receipts 1..paid as already in the save. Only raises
+        the count, and never while an operation is unresolved. Returns the count now recorded."""
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT OR IGNORE INTO credits VALUES (?,?,0,NULL,NULL)", (owner, kind))
+            db.execute("UPDATE credits SET paid=MAX(paid,?) WHERE owner=? AND kind=? AND session IS NULL",
+                       (int(paid), owner, kind))
+            return db.execute("SELECT paid FROM credits WHERE owner=? AND kind=?", (owner, kind)).fetchone()[0]
+
 
 async def deliver(journal, dll, owner, runtime, kind, amount, total, legacy_paid):
     """Return confirmed count and an actionable message for an ambiguous previous-process grant."""
