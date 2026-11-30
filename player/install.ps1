@@ -1,8 +1,9 @@
 # Nightreign Archipelago: player installer.
 # Copies the in-game client and the pause mod to %LOCALAPPDATA%\NightreignAP and the apworld to Archipelago's
 # custom_worlds folder. It never touches the game folder or your vanilla save, and downloads nothing.
-# Usage: double-click Install.bat (or: powershell -ExecutionPolicy Bypass -File install.ps1 [-ArchipelagoDir <dir>])
-param([string]$ArchipelagoDir = "")
+# Usage: double-click Install.bat (or: powershell -ExecutionPolicy Bypass -File install.ps1 [-ArchipelagoDir <dir>]
+#        [-KeepMe3CrashReporting])
+param([string]$ArchipelagoDir = "", [switch]$KeepMe3CrashReporting)
 $ErrorActionPreference = "Stop"
 $here = $PSScriptRoot
 $dst = Join-Path $env:LOCALAPPDATA "NightreignAP"
@@ -97,6 +98,31 @@ if ($me3) {
     Write-Host "  me3 (ModEngine 3) not found. Install it with me3_installer.exe from its official GitHub releases" -ForegroundColor Yellow
     Write-Host "  (garyttierney/me3). It installs to $(Join-Path $env:LOCALAPPDATA 'Programs\garyttierney\me3'). If me3 is" -ForegroundColor Yellow
     Write-Host "  somewhere else, set NIGHTREIGN_AP_ME3 to the full path of me3.exe." -ForegroundColor Yellow
+}
+
+# 5. me3's installer turns on its crash reporting (crash_reporting = true in me3.toml), which sends crash reports to
+#    an online error-reporting service. Turn it off (JP, 2026-11-29). Only an existing "crash_reporting = true" line
+#    changes; nothing else in the file, and no file is created. A backup is kept. -KeepMe3CrashReporting skips this.
+if (-not $KeepMe3CrashReporting) {
+    $tomls = @((Join-Path $env:LOCALAPPDATA "Programs\garyttierney\me3\config\me3.toml"),
+               (Join-Path $env:LOCALAPPDATA "garyttierney\me3\config\me3.toml")) |
+             Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -Unique
+    foreach ($toml in $tomls) {
+        try {
+            $text = [IO.File]::ReadAllText($toml)
+            $rx = '(?m)^([ \t]*crash_reporting[ \t]*=[ \t]*)true([ \t]*(#[^\r\n]*)?)(?=\r?$)'
+            if ($text -match $rx) {
+                $bak = "$toml.before-nightreignap"
+                if (-not (Test-Path -LiteralPath $bak)) { Copy-Item -LiteralPath $toml -Destination $bak }
+                $new = [regex]::Replace($text, $rx, '${1}false${2}')
+                [IO.File]::WriteAllText($toml, $new, (New-Object System.Text.UTF8Encoding($false)))
+                Write-Host "  me3 crash reporting turned off -> $toml (backup: $bak)"
+            }
+        } catch {
+            Write-Host "  Couldn't turn off me3's crash reporting in $toml ($($_.Exception.Message))." -ForegroundColor Yellow
+            Write-Host "  Set crash_reporting = false in that file yourself if you want it off." -ForegroundColor Yellow
+        }
+    }
 }
 
 Write-Host ""
