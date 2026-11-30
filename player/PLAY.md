@@ -14,10 +14,12 @@ For Everdark targets, connect the Nightreign Client to your room, use `/launch` 
    open the Archipelago Launcher, or restart the Launcher afterwards. A me3 zip unpacked to
    `%LOCALAPPDATA%\Programs\me3\` also works. For any other folder, set the `NIGHTREIGN_AP_ME3` environment variable
    to the full path of `me3.exe`.
-   - me3's installer turns on me3's crash reporting: its config file
-     `%LOCALAPPDATA%\Programs\garyttierney\me3\config\me3.toml` contains `crash_reporting = true`, and me3 then
-     sends reports to an online error-reporting service (Sentry). To turn it off, open that file in a text editor and
-     change the line to `crash_reporting = false`. This is a me3 setting; the Nightreign AP files don't change it.
+   - me3's installer turns on me3's crash reporting (`crash_reporting = true` in
+     `%LOCALAPPDATA%\Programs\garyttierney\me3\config\me3.toml`), which sends reports to an online
+     error-reporting service (Sentry). **Our installer turns it off** if that line is there, and keeps the old file as
+     `me3.toml.before-nightreignap`. Install me3 before running our installer, or set the line to
+     `crash_reporting = false` yourself. To keep crash reporting on, run the installer with `-KeepMe3CrashReporting`
+     or set the line back to `true`.
 3. Unzip this release anywhere, close Nightreign, and double-click **Install.bat**. It copies:
    - the in-game client + settings to `%LOCALAPPDATA%\NightreignAP\`
    - the pause mod to `%LOCALAPPDATA%\NightreignAP\nrpause\`

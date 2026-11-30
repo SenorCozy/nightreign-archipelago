@@ -11,7 +11,8 @@
   `NIGHTREIGN_AP_ME3` environment variable to the full path of `me3.exe`.
   me3's installer turns on its crash reporting (`crash_reporting = true` in
   `%LOCALAPPDATA%\Programs\garyttierney\me3\config\me3.toml`), which sends reports to an online error-reporting
-  service. Change the line to `crash_reporting = false` to turn it off.
+  service. The Nightreign AP installer turns it off (it changes only that line and keeps a backup,
+  `me3.toml.before-nightreignap`); run it with `-KeepMe3CrashReporting` to leave it on.
 - Optional, not included: esdtool (for the `/buildmods` Bazaar menu) and thefifthmatt's
   NightreignRandomizerHelper.dll (for `pinned_layouts: seeded`). See "Optional helpers" in PLAY.md.
 - The Nightreign AP release zip (in-game client, pause mod, apworld, installer).
