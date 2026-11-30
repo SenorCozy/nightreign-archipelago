@@ -265,6 +265,48 @@ class ShippedTemplateTests(LaunchTemplateBase):
         self.assertEqual(self.seed(spare).read_bytes(), self.N.rebind_bytes(self.base, SPARE))
         self.assertIn(client.TEMPLATE_START_MESSAGE, log)
 
+    def test_own_template_from_another_account_is_bound_to_this_one(self):
+        # The co-op PC 1 failure (2026-11-29), solo path: a player's OWN template (no shipped marker) made on the
+        # main account, used by the spare account on the same PC. The new seed save must belong to the spare account.
+        spare = self.account(SPARE)
+        self.active = SPARE
+        own = self.N.rebind_bytes(self.base, MAIN)
+        self.template.parent.mkdir(parents=True)
+        self.template.write_bytes(own)
+        self.template.with_name(self.template.name + ".bak").write_bytes(own)
+        self.assertIsNone(client.shipped_template_steamid())
+        ctx, log = self.launch({"starting_nightfarer": "Wylder"})
+        seed = self.N.Save(self.seed(spare).read_bytes())
+        self.assertEqual(seed.steamid(), SPARE)
+        self.assertEqual(seed.steamid_locations(MAIN), [])
+        self.assertEqual(self.N.Save((spare / "NR_AP_fixture.sl2.bak").read_bytes()).steamid(), SPARE)
+        self.assertEqual((spare / "NR_AP_fixture.sl2.pre-rebind").read_bytes(), own)
+        self.assertIn(f"it now belongs to {SPARE}", log)
+        self.assertIn(client.TEMPLATE_START_MESSAGE, log)
+        self.assertEqual(self.template.read_bytes(), own)  # the template itself is never changed
+
+    def test_own_template_of_this_account_is_not_rebound(self):
+        main = self.account(MAIN)
+        own = self.N.rebind_bytes(self.base, MAIN)
+        self.template.parent.mkdir(parents=True)
+        self.template.write_bytes(own)
+        ctx, log = self.launch({"starting_nightfarer": "Wylder"})
+        self.assertEqual(self.seed(main).read_bytes(), own)
+        self.assertFalse((main / "NR_AP_fixture.sl2.pre-rebind").exists())
+        self.assertNotIn("another Steam account", log)
+
+    def test_own_template_that_cannot_be_bound_falls_back_to_new_game(self):
+        spare = self.account(SPARE)
+        self.active = SPARE
+        self.template.parent.mkdir(parents=True)
+        self.template.write_bytes(self.N.rebind_bytes(self.base, MAIN))
+        with patch.object(self.N, "rebind_save", return_value=self.N.RebindResult("failed", "disk full")):
+            ctx, log = self.launch({"starting_nightfarer": "Wylder"})
+        self.assertFalse(self.seed(spare).exists())  # the copy this launch made is removed
+        self.assertIn("couldn't bind this seed's save", log)
+        self.assertIn(client.NEW_SEED_MESSAGE, log)
+        self.assertFalse(client.load_state("NR_AP_fixture")["template_start"])
+
     def test_failures_fall_back_to_new_game_and_leave_nothing(self):
         main = self.account(MAIN)
         cases = {

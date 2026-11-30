@@ -392,13 +392,17 @@ def verify_cleaned(before: Save, after: Save, keep: int) -> None:
         raise SaveError(f"Continue points at slot {after.last_slot()}, expected {keep}")
 
 
-def guard_save_path(path, roots: Iterable) -> Path:
-    """Only NR_AP*.sl2 / NR_AP*.sl2.bak directly inside one of roots (the game's save folder, the AP template
-    folder). Never NR0000*, never anything else."""
+def guard_save_path(path, roots: Iterable, exts: Iterable[str] = ("sl2",)) -> Path:
+    """Only NR_AP*.<ext> / NR_AP*.<ext>.bak directly inside one of roots (the game's save folder, the AP template
+    folder), ext from `exts` (default sl2; a co-op launch passes Seamless's extension, e.g. co2). Never NR0000*, never
+    anything else."""
     p = _refuse_vanilla(path)
     name = p.name
-    if not name.upper().startswith("NR_AP") or not (name.lower().endswith(".sl2") or name.lower().endswith(".sl2.bak")):
-        raise PermissionError(f"refusing to edit {name}: only NR_AP*.sl2 saves")
+    exts = [e.lower() for e in exts if isinstance(e, str) and 1 <= len(e) <= 120 and e.isalnum() and e.isascii()]
+    low = name.lower()
+    if not name.upper().startswith("NR_AP") or not any(low.endswith(f".{e}") or low.endswith(f".{e}.bak")
+                                                        for e in exts):
+        raise PermissionError(f"refusing to edit {name}: only NR_AP*.{'/'.join(exts) or 'sl2'} saves")
     parent = os.path.normcase(str(p.resolve().parent))
     allowed = [os.path.normcase(str(Path(r).resolve())) for r in roots if r]
     if parent not in allowed:
@@ -450,20 +454,20 @@ def _write_atomic(p: Path, data: bytes) -> None:
 
 
 def clean_vanilla_slot(path, roots: Iterable, game_running: Callable[[], bool], backups: int = 3,
-                       include_bak: bool = True) -> CleanResult:
+                       include_bak: bool = True, exts: Iterable[str] = ("sl2",)) -> CleanResult:
     """Remove the game's copy of the normal character (slot 0) from an AP save and its .bak, so Continue loads the AP
     character. All or nothing: each edit is verified from a fresh decrypt of the file on disk; on any failure every
     file is put back byte for byte. The untouched original is kept beside it as <name>.pre-clean (rotated)."""
     roots = list(roots)
     try:
-        main = guard_save_path(path, roots)
+        main = guard_save_path(path, roots, exts)
     except PermissionError as e:
         return CleanResult("refused", str(e))
     files = [main]
     bak = main.with_name(main.name + ".bak")
     if include_bak and not main.name.lower().endswith(".bak") and bak.is_file():
         try:
-            files.append(guard_save_path(bak, roots))
+            files.append(guard_save_path(bak, roots, exts))
         except PermissionError as e:
             return CleanResult("refused", str(e))
     if game_running():
@@ -804,7 +808,8 @@ class HeroResult:
 
 
 def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], hero: int, backups: int = 1,
-                     include_bak: bool = True, equipment: bool = True, require_kit: bool = False) -> HeroResult:
+                     include_bak: bool = True, equipment: bool = True, require_kit: bool = False,
+                     exts: Iterable[str] = ("sl2",)) -> HeroResult:
     """Make an AP save (and its .bak) start as Nightfarer `hero` (1..10): CharaInitParam row (+0xE8, default garb
     unless the save already has that hero), heroId (+0xC7), body type (+0xBE), the profile-summary copies and, with
     equipment (default), the equipped kit: the old hero's default kit becomes the new hero's (_kit_edits).
@@ -812,7 +817,7 @@ def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], he
     Wylder save: their kits have a different set of slots), change nothing and return "unsupported", so the new
     hero's body never wears the old hero's gear.
     Game closed only; same all-or-nothing, verify-from-disk and restore rules as clean_vanilla_slot. The untouched
-    file is kept as <name>.pre-hero."""
+    file is kept as <name>.pre-hero. exts: the save extensions allowed (default sl2; co-op passes Seamless's)."""
     try:
         hero = int(hero)
     except (TypeError, ValueError):
@@ -821,11 +826,11 @@ def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], he
         return HeroResult("refused", f"hero must be 1..{len(HERO_NAMES)}")
     roots = list(roots)
     try:
-        main = guard_save_path(path, roots)
+        main = guard_save_path(path, roots, exts)
         files = [main]
         bak = main.with_name(main.name + ".bak")
         if include_bak and not main.name.lower().endswith(".bak") and bak.is_file():
-            files.append(guard_save_path(bak, roots))
+            files.append(guard_save_path(bak, roots, exts))
     except PermissionError as e:
         return HeroResult("refused", str(e))
     if game_running():
@@ -1039,15 +1044,18 @@ class RebindResult:
         return self.status in ("written", "exists")
 
 
-def rebind(template, steamid64: int, out, overwrite: bool = False, with_bak: bool = True) -> RebindResult:
+def rebind(template, steamid64: int, out, overwrite: bool = False, with_bak: bool = True,
+           exts: Iterable[str] = ("sl2",)) -> RebindResult:
     """Write out (and out.bak, as the game keeps both) = template bound to steamid64. Refuses NR0000* names, names
-    that are not NR_AP*.sl2, and an existing out unless overwrite (then the old file is kept as .pre-rebind).
-    Each written file is re-read and verified; on failure both are removed or restored."""
+    that are not NR_AP*.<ext> (exts: default sl2; co-op passes Seamless's), and an existing out unless overwrite (then
+    the old file is kept as .pre-rebind). Each written file is re-read and verified; on failure both are removed or
+    restored."""
     try:
         src = _refuse_vanilla(template)
         dst = _refuse_vanilla(out)
-        if not dst.name.upper().startswith("NR_AP") or not dst.name.lower().endswith(".sl2"):
-            raise PermissionError(f"refusing to write {dst.name}: only NR_AP*.sl2")
+        exts = [e.lower() for e in exts if isinstance(e, str) and 1 <= len(e) <= 120 and e.isalnum() and e.isascii()]
+        if not dst.name.upper().startswith("NR_AP") or not any(dst.name.lower().endswith("." + e) for e in exts):
+            raise PermissionError(f"refusing to write {dst.name}: only NR_AP*.{'/'.join(exts) or 'sl2'}")
         new = rebind_bytes(src.read_bytes(), steamid64, src.name)
     except (PermissionError, SaveError, OSError, ValueError, struct.error) as e:
         return RebindResult("refused", str(e))
@@ -1082,6 +1090,62 @@ def rebind(template, steamid64: int, out, overwrite: bool = False, with_bak: boo
                 pass
         return RebindResult("failed", str(e))
     return RebindResult("written", f"bound to {steamid64}", int(steamid64), [str(t) for t in targets])
+
+
+def rebind_save(path, roots: Iterable, game_running: Callable[[], bool], steamid64: int,
+                exts: Iterable[str] = ("sl2",)) -> RebindResult:
+    """A player's own AP save (not the placeholder template) bound in place to steamid64, with its .bak: every 8-byte
+    record of its current SteamID becomes the new one (replace_sid; Claude 1's manual fix on PC 1, 2026-11-29: a
+    co-op save copied from the main account's template failed to load on the spare account). Only NR_AP_*.<ext> names
+    in roots (guard_save_path), never while the game runs. Each changed file is kept as <name>.pre-rebind, rebuilt,
+    re-read and verified (same slots, no old SteamID left); on failure every file is put back."""
+    try:
+        p = guard_save_path(path, roots, exts)
+        sid = int(steamid64)
+        if not is_individual_sid(sid):
+            raise SaveError(f"{sid} is not an individual-account SteamID64")
+        if game_running():
+            raise SaveError("the game is running")
+        targets = [p] + [b for b in (p.with_name(p.name + ".bak"),) if b.is_file()]
+        planned = {}
+        for t in targets:
+            raw = t.read_bytes()
+            s = Save(raw, t.name)
+            s.validate()
+            old = s.steamid()
+            if old == sid:
+                continue
+            if not is_individual_sid(old):
+                raise SaveError(f"{t.name} holds SteamID {old}, not an individual account")
+            before = Save(raw, t.name)
+            hits = replace_sid(s, old, sid)
+            out = s.build()
+            a = Save(out, "rebound")
+            a.validate()
+            if (a.steamid() != sid or a.steamid_locations(old) or a.steamid_locations(sid) != hits
+                    or a.occupancy() != before.occupancy() or a.last_slot() != before.last_slot()):
+                raise SaveError(f"{t.name}: rebind verification failed")
+            planned[t] = (raw, out)
+    except (PermissionError, SaveError, OSError, ValueError, struct.error) as e:
+        return RebindResult("refused", str(e))
+    if not planned:
+        return RebindResult("exists", "already bound", sid, [str(t) for t in targets])
+    written = []
+    try:
+        for t, (raw, out) in planned.items():
+            _write_atomic(t.with_name(t.name + REBIND_BACKUP_SUFFIX), raw)
+            _write_atomic(t, out)
+            written.append(t)
+            if t.read_bytes() != out or Save(t.read_bytes(), t.name).steamid() != sid:
+                raise SaveError(f"{t.name} could not be verified")
+    except Exception as e:
+        for t in written:
+            try:
+                _write_atomic(t, planned[t][0])
+            except OSError:
+                pass
+        return RebindResult("failed", str(e))
+    return RebindResult("written", f"bound to {sid}", sid, [str(t) for t in planned])
 
 
 class AmbiguousSteamID(SaveError):
