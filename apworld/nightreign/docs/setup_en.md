@@ -64,6 +64,37 @@ In game:
 - **F9** pauses.
 - **F8** shows or hides the Archipelago overlay.
 
+## Co-op (experimental)
+
+A party of 2-3 players (the default cap; `coop_max_players` in the YAML) can play **one** slot together. Generate
+it with `coop_mode: shared_slot` (Death Link must be off). Everyone needs the **same co-op package**: the same
+APWorld, in-game client and Seamless Co-op version. The client checks this and pauses (it never starts a pause
+mid-expedition) with the exact difference if not. `/coop report` prints it for the host.
+
+1. **Seamless Co-op is a separate mod. Download it yourself** from its Nexus Mods page (Nightreign Seamless Co-op
+   by Yui). Unzip it so that `nrsc.dll`, `nrsc_settings.ini` and the `locale` folder sit together in
+   `%LOCALAPPDATA%\NightreignAP-coop\seamless\SeamlessCoop\`, or set `NIGHTREIGN_AP_SEAMLESS` to that `nrsc.dll`.
+   Don't run its own launcher: `/launch` starts it.
+2. Every player connects their own Nightreign Client to the **same slot** and types `/launch`. The co-op save is
+   this seed's own file, named `NR0000.ap<seed tag>`. Continue loads your character.
+3. One player types `/coop host`: the host is the one who picks the expedition at the table. Everyone types
+   `/coop name <name>`.
+
+Co-op commands: `/coop` (party, host, pooled counts, build check), `/coop report`, `/coop name`, `/coop seat`,
+`/coop level on|off|default` (your own Level Unlocks for this seed), `/coop sync` (catch up now),
+`/coop resume <old name>` (you copied your save from another PC: type it before `/launch` so no reward is paid
+twice), `/coop fresh` (see below), and for the host `/coop kick <name>` and `/coop allow <name>`. The overlay shows `Party 2/3` and who's away.
+
+If this seed's save is already on the PC the first time the client connects (you copied it, or reinstalled the
+companion), Murk, Shifting Earth and Sovereign Sigil payouts wait. Type `/coop resume <the name you played as>` if
+you played that save before, here or on another PC, or `/coop fresh` if you never did. Checks and items work
+meanwhile.
+
+In co-op, checks, kills and milestones are shared; every reward reaches every player's own game, and you spend
+only your own Murk. F9 pause, Death Link and fixed layouts are off. With `coop_split_choices` (on by default) each
+player sees their **own** share of the AP shop listings and orb AP cards, so nobody buys or picks the same one:
+work together. Level Unlocks can differ per player (`party_profiles`, `/coop level`).
+
 ## Tracker
 
 A PopTracker pack ships alongside the release (`NightreignAP-PopTracker-<version>.zip`). Put it in PopTracker's

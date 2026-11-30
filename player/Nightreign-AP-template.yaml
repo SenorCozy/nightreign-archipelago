@@ -164,3 +164,5 @@ Elden Ring Nightreign:
   deep_of_night_goal_depth: 3                    # 1-5
   deep_of_night_checklist: off                   # off | nightlords | nightlords_and_everdark
   death_link: false
+  # For a two-PC party using one AP slot, choose shared_slot. Both PCs need Seamless Co-op.
+  coop_mode: "off"

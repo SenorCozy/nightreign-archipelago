@@ -265,16 +265,49 @@ def church_flask_gain(state, ms, entries, previous, value):
     return value - previous, grant_pos
 
 
+def complete_spots(book, attempt, p, checked):
+    """Mark every bound spot of this attempt that is done as pending (p = the attempt's map pattern)."""
+    kills, clears = set(attempt["kills"]), set(attempt["clears"])
+    kill_pos = {int(f): pos for f, pos in attempt["positions"].items()}
+    pending = set(book.get("pending", ()))
+    for key, spot in attempt["binds"].items():
+        loc = int(key)
+        if loc in checked or loc in pending:
+            continue
+        if spot["kind"] != "encounter" and p is None:
+            continue  # no map pattern to judge a tile spot by (never bound that way; damaged data)
+        done = (len(attempt.get("hard_tiles" if spot.get("hard") else "boss_tiles", [])) >= spot["count"]
+                if spot["kind"] == "encounter" else
+                spot_done(spot, p, kills, kill_pos, attempt["churches"], clears))
+        if done:
+            pending.add(loc)
+    book["pending"] = sorted(pending)
+
+
+def release_unconfirmed(book, checked):
+    """Co-op (R6 P1-2): the attempt is about to be dropped or replaced while the party's choice never arrived.
+    Complete it on its own spots, as solo would, rather than earn nothing."""
+    attempt = book.get("attempt")
+    if attempt and attempt.pop("unconfirmed", None):
+        complete_spots(book, attempt, attempt.get("pattern"), checked)
+
+
 def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checked,
             candidates=None, visits=(), baseline=False, allowed_rows=None, in_hold=False, tier_mode="any",
-            prog=(), basement_hard=True):
-    """Apply one chronological observation; all persisted values are JSON-native. Return the map and new bindings."""
+            prog=(), basement_hard=True, forced_binds=None, hold=False):
+    """Apply one chronological observation; all persisted values are JSON-native. Return the map and new bindings.
+
+    Co-op (D20; solo passes neither argument): hold=True marks bindings made here as unconfirmed (attempt
+    "unconfirmed") and completes nothing while they are; forced_binds = {"row", "pattern", "binds"} is the party's
+    stored choice (first writer wins in AP DataStorage). It replaces unconfirmed local bindings on the same row, so
+    every companion in the run uses the same spots."""
     previous = set(book.get("on", ()))
     fresh = set() if baseline or "on" not in book else on - previous
     book["on"] = sorted(on)
     has_map = bool(on.intersection(layout.SIGNATURE_FLAGS)) if candidates is None else bool(candidates)
     if in_hold or (not has_map and not on.intersection(DAY_STARTS | {DEPLOY})):
         if in_hold or candidates is not None or book.get("attempt", {}).get("result"):
+            release_unconfirmed(book, checked)
             book.pop("attempt", None)
         elif "attempt" in book:
             book["on"] = sorted(previous)  # a missing sample must not create fresh kill edges on respawn
@@ -283,6 +316,8 @@ def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checke
     redeploy = attempt and ((DEPLOY in fresh and (attempt.get("deployed") or attempt["kills"] or attempt["clears"])) or
                             (7500 in fresh and attempt.get("result")))
     if not attempt or redeploy:
+        if attempt:
+            release_unconfirmed(book, checked)
         book["number"] = book.get("number", 0) + 1
         attempt = book["attempt"] = {"binds": {}, "kills": [], "arenas": [[], []], "clears": [],
                                      "positions": {}, "churches": [], "boss_tiles": []}
@@ -345,6 +380,19 @@ def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checke
         return cands, how, {}
     pending = set(book.get("pending", ()))
     new_bindings = {}
+    fb = forced_binds if isinstance(forced_binds, dict) and isinstance(forced_binds.get("binds"), dict) else None
+    if fb and (not binds or attempt.get("unconfirmed")):
+        if fb.get("row") == row and (fb.get("pattern") is None or fb.get("pattern") in possible):
+            adopted = {str(k): v for k, v in fb["binds"].items()}
+            if adopted != binds or attempt.get("unconfirmed"):  # our own held spots won: announce them now (R6 P1-1)
+                new_bindings = {int(k): v for k, v in adopted.items()}
+            binds.clear()
+            binds.update(adopted)
+            attempt["row"], attempt["pattern"] = row, fb.get("pattern")
+            attempt.pop("unconfirmed", None)
+        elif attempt.get("unconfirmed"):
+            attempt.pop("unconfirmed", None)  # the party's choice is for another map: keep ours rather than none
+            new_bindings = {int(k): v for k, v in binds.items()}  # and announce them (R6 P1-1)
     if not binds:
         open_ids = sorted(loc for loc, owner in pool.items() if owner == row and loc not in checked | pending)
         if not open_ids:
@@ -389,6 +437,8 @@ def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checke
         attempt["row"] = row
         attempt["pattern"] = p if any(s["kind"] != "encounter" for s in new_bindings.values()) else None
         binds.update({str(k): v for k, v in new_bindings.items()})
+        if hold and new_bindings:
+            attempt["unconfirmed"] = True  # co-op: published by the caller, adopted or replaced by the party's choice
 
     if any(s["kind"] == "encounter" for s in binds.values()):
         tiles = {s["tile"] for c in possible for s in eligible_spots(c, kinds) if s["kind"] == "tile"
@@ -398,15 +448,12 @@ def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checke
         if any(s.get("hard") for s in binds.values()):
             hard_tiles = consensus_hard_tiles(possible, kinds, basement_hard) & tiles
             attempt["hard_tiles"] = sorted(set(attempt.get("hard_tiles", [])) | killed & hard_tiles)
-    kill_pos = {int(f): pos for f, pos in attempt["positions"].items()}
-    for key, spot in binds.items():
-        loc = int(key)
-        if loc in checked or loc in pending:
-            continue
-        done = (len(attempt.get("hard_tiles" if spot.get("hard") else "boss_tiles", [])) >= spot["count"]
-                if spot["kind"] == "encounter" else
-                spot_done(spot, p, kills, kill_pos, attempt["churches"], clears))
-        if done:
-            pending.add(loc)
-    book["pending"] = sorted(pending)
+    if attempt.get("unconfirmed") and attempt.get("result"):
+        # co-op: the expedition ended with no party choice: complete on our own spots (R6 P1-2) and announce them.
+        # A party choice arriving later is ignored for this attempt.
+        attempt.pop("unconfirmed", None)
+        new_bindings = {int(k): v for k, v in binds.items()}
+    if attempt.get("unconfirmed"):
+        return cands, how, {}  # co-op: nothing completes on spots the party hasn't confirmed yet
+    complete_spots(book, attempt, p, checked)
     return cands, how, new_bindings

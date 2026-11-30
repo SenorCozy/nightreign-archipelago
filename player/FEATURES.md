@@ -4,7 +4,9 @@ Nightreign AP ships no game files. Everything below "Works out of the box" runs 
 (Archipelago + me3 + this mod). A few extras are built **on your machine, from your own game files**, with free
 tools you download yourself; we don't bundle them (they're game data, or their licences don't allow it or aren't settled).
 
-## Solo alpha test notes
+## Player test notes
+
+0.0.125 combines the solo player client and experimental shared-slot co-op. The same installer supports both modes. See PLAY.md for the two-PC setup.
 
 0.0.123: no New Game step: the release includes a base template (one fresh "Nightfarer" in the Roundtable Hold, made on an unused Steam account, no personal data); on the first `/launch` the client binds it to your Steam account and installs it as your Archipelago template (never over an existing one), so every seed is just Continue; new seed saves start as the seed's starting Nightfarer with their default equipment (not yet for Ironeye, Revenant or Executor); `/launch` finds the right save folder when a PC has several Steam accounts (the one Steam is logged into) and says Continue whenever the seed save comes from the template; quitting to the title or desktop mid-run is recorded in `/results` as "quit out (Day N, ...)" and, for Deep of Night with the `ap_rating` model, counts as a loss at that day; the Deep of Night card reads "(limit 3)" with one unlocked depth.
 0.0.124: a seed save made from your own template is bound to the Steam account you play on (a PC with two Steam accounts no longer gets "Failed to load save data"); the installer turns off me3's crash reporting (`crash_reporting = false` in me3.toml, backup kept; `-KeepMe3CrashReporting` to leave it on).

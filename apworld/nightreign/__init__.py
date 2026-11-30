@@ -4,7 +4,9 @@ Items unlock expeditions (Nightlords), Nightfarers, Shifting Earth and Deep of N
 enforces them by rewriting the menus' unlock-flag fields at runtime (see game_data.py).
 Checks are Nightlord / Everdark defeats and Remembrance steps, all detected from event flags.
 """
+import json
 import logging
+import pkgutil
 from typing import Dict, List, Set
 
 from BaseClasses import Item, ItemClassification, Location, Region, Tutorial
@@ -477,6 +479,35 @@ components.append(Component("Nightreign Client", func=launch_client, component_t
                             game_name=GAME, supports_uri=True, description="Connect Nightreign to Archipelago."))
 
 
+def _world_version() -> str:
+    """world_version from this APWorld's own archipelago.json (the co-op same-build gate compares it, D6)."""
+    try:
+        raw = pkgutil.get_data(__name__, "archipelago.json") or b"{}"
+        return str(json.loads(raw.decode("utf-8-sig")).get("world_version", ""))
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+WORLD_VERSION = _world_version()
+COOP_PROFILE_KEYS = {"level_unlocks"}
+
+
+def _coop_package() -> dict:
+    """coop_package.json, written into the APWorld by the co-op package build: the SHA-256 of the in-game DLL and
+    of Seamless's nrsc.dll that ship in the same package ({"dll_sha256": ..., "seamless_sha256": ...}). Missing in
+    development builds: then the gate can't verify those files and only warns (D6)."""
+    try:
+        raw = pkgutil.get_data(__name__, "coop_package.json")
+        data = json.loads(raw.decode("utf-8-sig")) if raw else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {k: str(v).lower() for k, v in data.items() if k in ("dll_sha256", "seamless_sha256") and v} \
+        if isinstance(data, dict) else {}
+
+
+COOP_PACKAGE = _coop_package()
+
+
 class NightreignItem(Item):
     game = GAME
 
@@ -658,6 +689,20 @@ class NightreignWorld(World):
 
     # ------------------------------------------------------------ generation steps
     def generate_early(self) -> None:
+        if self.options.coop_mode:
+            if self.options.death_link:
+                raise OptionError(f"{self.player_name}: coop_mode: shared_slot needs death_link off (co-op rule).")
+            for name, prof in dict(self.options.party_profiles.value).items():
+                # default, seat1 ... seat6, or a lowercase profile name a player picks locally (not seat-like, so a
+                # typo such as seat7 / Seat1 / seat1x is an error instead of a profile nobody uses: R2 note)
+                seat_ok = name in {f"seat{n}" for n in range(1, 7)}
+                named_ok = (name.isidentifier() and name == name.lower() and not name.startswith("seat")
+                            and name != "default")
+                if not (name == "default" or seat_ok or named_ok):
+                    raise OptionError(f"{self.player_name}: party_profiles key {name!r} must be default, seat1 to "
+                                      "seat6, or a lowercase profile name.")
+                if not isinstance(prof, dict) or not set(prof) <= COOP_PROFILE_KEYS:
+                    raise OptionError(f"{self.player_name}: party_profiles {name!r} may only set {sorted(COOP_PROFILE_KEYS)}.")
         if self.options.deep_of_night:
             o = self.options
             if o.deep_of_night_start_depth.value > o.deep_of_night_depth_limit.value:
@@ -1348,6 +1393,13 @@ class NightreignWorld(World):
             "goal": self.options.goal.value,
             "forsaken_hollows": bool(self.options.forsaken_hollows),
             "death_link": bool(self.options.death_link),
+            "world_version": WORLD_VERSION,  # co-op same-build gate (D6); harmless for solo
+            **({"coop_mode": "shared_slot", "coop_max_players": int(self.options.coop_max_players.value),
+                "coop_kills_rule": self.options.coop_kills_rule.current_key,
+                "coop_split_choices": self.options.coop_split_choices.current_key,
+                "party_profiles": {k: {kk: bool(vv) for kk, vv in v.items()}
+                                   for k, v in dict(self.options.party_profiles.value).items()}}
+               if self.options.coop_mode else {}),
             "starting_nightfarer": self.starting_farer,
             **({"hero_builder": self.hero_builder_config} if self.hero_builder_config else {}),
             "skip_tutorial": bool(self.options.skip_tutorial),
