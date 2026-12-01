@@ -668,10 +668,85 @@ def _gaitem_type_bits(handle: int) -> int:
     return {0x8: 0x00000000, 0x9: 0x10000000}.get(handle >> 28, -1)
 
 
+_INVENTORY_ROW = struct.Struct("<IIIBB")
+_CHRASM_INDICES = 0x4B8
+_INVENTORY_START = 0x658
+_INVENTORY_BASE_INDEX = 384
+
+
+def _wylder_special_slot(buf, pgd, slot, k, dst):
+    """Plan the one extra/missing ability weapon on a clean default Wylder kit.
+
+    Use a dormant native weapon record already present in the template. An equipped
+    weapon has an inventory row as well as its ChrAsm index, ID and gaitem handle.
+    Only use the dense inventory layout observed in the two starter templates.
+    """
+    count, = struct.unpack_from("<I", buf, pgd + _INVENTORY_START - 4)
+    last, serial = struct.unpack_from("<II", buf, pgd + 0xAE5C)
+    if not 1 <= count < 384 or last != _INVENTORY_BASE_INDEX + count - 1:
+        return []
+    start = pgd + _INVENTORY_START
+    end = start + count * _INVENTORY_ROW.size
+    rows = list(_INVENTORY_ROW.iter_unpack(buf[start:end]))
+    if (not all(row[0] and row[1] for row in rows) or
+            len({row[0] for row in rows}) != count or any(buf[end:pgd + 0xAE58]) or
+            not max(row[2] for row in rows) < serial < 0xFFFFFFFF):
+        return []
+    indices = struct.unpack_from("<32i", buf, pgd + _CHRASM_INDICES)
+    handles = struct.unpack_from("<32I", buf, pgd + CHRASM_HANDLES_OFF)
+    for index, handle in zip(indices, handles):
+        if handle == 0 and index == -1:
+            continue
+        pos = index - _INVENTORY_BASE_INDEX
+        if not handle or not 0 <= pos < count or rows[pos][0] != handle:
+            return []
+    if k == 8:
+        if handles[k] or indices[k] != -1:
+            return []
+        # Native weapon records in a default kit are contiguous 0x58-byte
+        # records. Identify the helper by both adjacent weapons and handles.
+        needle = struct.pack("<I", dst[k])
+        candidates = []
+        i = buf.find(needle, 0, pgd)
+        while i >= 0:
+            rec = i - 4
+            if rec >= 0xB0 and rec % 4 == 0 and rec + 0x60 <= pgd:
+                handle, = struct.unpack_from("<I", buf, rec)
+                if (handle >> 20 == 0x808 and
+                        all(struct.unpack_from("<II", buf, rec + delta * 0x58) == (handle + delta, item)
+                            for delta, item in ((-2, dst[6]), (-1, dst[7]), (1, 65000000))) and
+                        buf.count(struct.pack("<I", handle)) == 1):
+                    candidates.append(handle)
+            i = buf.find(needle, i + 1, pgd)
+        if len(candidates) != 1:
+            return []
+        handle = candidates[0]
+        index = last + 1
+        changes = [(end, _INVENTORY_ROW.pack(handle, 1, serial, 0, 0)),
+                   (pgd + 0xAE5C, struct.pack("<II", index, serial + 1))]
+        count += 1
+    else:
+        old = handles[k]
+        pos = indices[k] - _INVENTORY_BASE_INDEX
+        if (not old or buf.count(struct.pack("<I", old)) != 3 or
+                rows[pos][1] != 1 or rows[pos][3:] != (0, 0) or
+                buf.count(struct.pack("<II", old, default_kit(1)[k]), 0, pgd) != 1):
+            return []
+        handle, index = 0, -1
+        # Native inventories permit holes. Other equipped rows keep their indices.
+        changes = [(start + pos * _INVENTORY_ROW.size, bytes(_INVENTORY_ROW.size))]
+        count -= 1
+    changes.extend([(start - 4, struct.pack("<I", count)),
+                    (pgd + _CHRASM_INDICES + 4 * k, struct.pack("<i", index)),
+                    (pgd + CHRASM_IDS_OFF + 4 * k, struct.pack("<i", dst[k])),
+                    (pgd + CHRASM_HANDLES_OFF + 4 * k, struct.pack("<I", handle))])
+    return [(slot, offset, data) for offset, data in changes]
+
+
 def _kit_edits(s: Save, slot: int, pgd: int, src_hero: int, hero: int):
     """([(slot, offset, bytes)], note) replacing src_hero's default kit with hero's, in place: the ChrAsm ids and the
-    item id of each equipped gaitem record. No record is created or removed, so a slot that is empty in one kit but
-    not in the other (e.g. Ironeye's helper weapon, Executor's missing ultimate) means no kit edit at all."""
+    item id of each equipped gaitem record. The supported default Wylder templates can also equip a dormant helper
+    weapon or clear the extra ultimate slot. Unsupported inventory shapes produce no edits."""
     buf = bytes(s.entries[slot].plain)
     src, dst = default_kit(src_hero), default_kit(hero)
     edits = []
@@ -681,7 +756,13 @@ def _kit_edits(s: Save, slot: int, pgd: int, src_hero: int, hero: int):
         if cur_id != src[k]:
             return [], f"kit left as is: slot {k} holds {cur_id}, not {HERO_NAMES[src_hero - 1]}'s default {src[k]}"
         if (src[k] == -1) != (dst[k] == -1):
-            return [], f"kit left as is: slot {k} is empty in only one of the two kits"
+            special = []
+            if src_hero == 1 and (hero, k) in ((3, 8), (6, 8), (8, 7)):
+                special = _wylder_special_slot(buf, pgd, slot, k, dst)
+            if not special:
+                return [], f"kit left as is: slot {k} is empty in only one of the two kits"
+            edits.extend(special)
+            continue
         if src[k] == -1:
             if handle != 0:
                 return [], f"kit left as is: empty slot {k} has handle {handle:#x}"
@@ -699,7 +780,8 @@ def _kit_edits(s: Save, slot: int, pgd: int, src_hero: int, hero: int):
         if dst[k] != src[k]:
             edits += [(slot, hits[0] + 4, struct.pack("<I", (bits | dst[k]) & 0xFFFFFFFF)),
                       (slot, pgd + CHRASM_IDS_OFF + 4 * k, struct.pack("<i", dst[k]))]
-    return edits, f"kit set to {HERO_NAMES[hero - 1]}'s default ({len(edits) // 2} slots changed)"
+    changed = sum(src[k] != dst[k] for k in KIT_SLOTS)
+    return edits, f"kit set to {HERO_NAMES[hero - 1]}'s default ({changed} slots changed)"
 
 
 def _hero_edits(s: Save, slot: int, hero: int, row: Optional[int], equipment: bool = True):
@@ -813,8 +895,7 @@ def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], he
     """Make an AP save (and its .bak) start as Nightfarer `hero` (1..10): CharaInitParam row (+0xE8, default garb
     unless the save already has that hero), heroId (+0xC7), body type (+0xBE), the profile-summary copies and, with
     equipment (default), the equipped kit: the old hero's default kit becomes the new hero's (_kit_edits).
-    require_kit (the companion, 0.0.123): when the kit can't follow (e.g. Ironeye, Revenant or Executor from a
-    Wylder save: their kits have a different set of slots), change nothing and return "unsupported", so the new
+    require_kit (the companion, 0.0.123): when the kit can't follow, change nothing and return "unsupported", so the new
     hero's body never wears the old hero's gear.
     Game closed only; same all-or-nothing, verify-from-disk and restore rules as clean_vanilla_slot. The untouched
     file is kept as <name>.pre-hero. exts: the save extensions allowed (default sl2; co-op passes Seamless's)."""

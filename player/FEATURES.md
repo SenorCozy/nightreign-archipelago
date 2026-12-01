@@ -6,6 +6,8 @@ tools you download yourself; we don't bundle them (they're game data, or their l
 
 ## Player test notes
 
+0.0.126 prepares the starting model and kit for Revenant, Ironeye and Executor on supported fresh Wylder templates.
+
 0.0.125 combines the solo player client and experimental shared-slot co-op. The same installer supports both modes. See PLAY.md for the two-PC setup.
 
 0.0.123: no New Game step: the release includes a base template (one fresh "Nightfarer" in the Roundtable Hold, made on an unused Steam account, no personal data); on the first `/launch` the client binds it to your Steam account and installs it as your Archipelago template (never over an existing one), so every seed is just Continue; new seed saves start as the seed's starting Nightfarer with their default equipment (not yet for Ironeye, Revenant or Executor); `/launch` finds the right save folder when a PC has several Steam accounts (the one Steam is logged into) and says Continue whenever the seed save comes from the template; quitting to the title or desktop mid-run is recorded in `/results` as "quit out (Day N, ...)" and, for Deep of Night with the `ap_rating` model, counts as a loss at that day; the Deep of Night card reads "(limit 3)" with one unlocked depth.
