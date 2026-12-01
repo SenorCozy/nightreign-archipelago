@@ -6,6 +6,8 @@ tools you download yourself; we don't bundle them (they're game data, or their l
 
 ## Player test notes
 
+0.0.127 uses the Starting Nightfarer setting when Hero Builder is enabled. Named starters and both random pools follow the same rules in newly generated rooms.
+
 0.0.126 prepares the starting model and kit for Revenant, Ironeye and Executor on supported fresh Wylder templates.
 
 0.0.125 combines the solo player client and experimental shared-slot co-op. The same installer supports both modes. See PLAY.md for the two-PC setup.
