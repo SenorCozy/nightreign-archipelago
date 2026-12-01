@@ -231,15 +231,18 @@ class ShippedTemplateTests(LaunchTemplateBase):
         self.assertEqual(self.seed(main).read_bytes(), b"JP's own template")
         self.assertNotIn("installed the Archipelago template", log)
 
-    def test_starter_whose_kit_cannot_follow_keeps_wylder(self):
+    def test_starters_with_different_equipment_slots_get_their_full_kit(self):
         main = self.account(MAIN)
         for start in ("Executor", "Ironeye", "Revenant"):
             for p in list(main.iterdir()):
                 if p.name.startswith("NR_AP_"):
                     p.unlink()
             ctx, log = self.launch({"starting_nightfarer": start})
-            self.assertEqual(self.seed(main).read_bytes(), self.template.read_bytes(), start)
-            self.assertIn(f"can't be switched to {start}'s", log)
+            save = self.N.Save(self.seed(main).read_bytes())
+            hero = self.N.HERO_NAMES.index(start) + 1
+            self.assertEqual(self.N.current_hero(save)["hero"], hero, start)
+            self.assertEqual({k: row[0] for k, row in self.N.current_kit(save).items()}, self.N.default_kit(hero))
+            self.assertIn(f"this seed's save starts as {start}", log)
             self.assertIn(client.TEMPLATE_START_MESSAGE, log)
 
     def test_ambiguous_accounts_install_nothing(self):
