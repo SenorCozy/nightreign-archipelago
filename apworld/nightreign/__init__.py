@@ -738,10 +738,7 @@ class NightreignWorld(World):
         parts = self.options.hero_builder_parts.value if self.options.hero_builder else set()
         if self.ability_gates["passive"] != "off" and "passive" not in parts:
             raise OptionError(f"{self.player_name}: passive_unlocks requires hero_builder and its passive category.")
-        if self.options.hero_builder and key not in ("random_base", "random_any"):
-            logging.getLogger(__name__).warning(f"{self.player_name}: hero_builder rolls the starting Nightfarer; "
-                        f"starting_nightfarer: {key} is ignored.")
-        if self.options.hero_builder or key == "random_any":
+        if key == "random_any":
             self.starting_farer = self.random.choice(playable)
         elif key == "random_base" or key.capitalize() not in playable:  # e.g. Scholar without the DLC
             self.starting_farer = self.random.choice(BASE_STARTERS)

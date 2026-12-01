@@ -1046,11 +1046,11 @@ class CondemnedCountChecks(Range):
 
 
 class HeroBuilder(Toggle):
-    """Roll an eligible base Nightfarer and customize its selected categories in the Roundtable Hold.
+    """Customize your Nightfarer's selected categories in the Roundtable Hold.
     Every slot starts on the Nightfarer's own passive, skill, ultimate and loadout ("Own: ..."; an Empty slot means
     the same). The Hero Builder never disables an ability: only Ability Locks / Skill and Ultimate Unlocks can.
     Hero Builder Donor Access determines how other Nightfarers' parts are earned.
-    Scholar and Undertaker require both DLC options. Enabling Hero Builder overrides Starting Nightfarer.
+    Scholar and Undertaker require both DLC options. Starting Nightfarer determines your hero, including the random starter pool.
     Mixed action and movement trials require the compatible development client."""
     display_name = "Hero Builder"
 
