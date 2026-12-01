@@ -144,11 +144,14 @@ class CoopLaunchTemplateTests(unittest.TestCase):
             probe(solo)  # solo reads <save>.me3, which isn't there: icons off, as before
             self.assertFalse(solo.ap_icon_launched)
 
-    def test_starter_whose_kit_cannot_follow_keeps_the_template_hero(self):
+    def test_ironeye_starts_with_his_full_kit_in_the_live_save(self):
         main = self.account(MAIN)
         ctx, log = self.launch("Ironeye")
-        self.assertEqual((main / LIVE).read_bytes(), self.template.read_bytes())
-        self.assertIn("can't be switched to Ironeye's", log)
+        save = N.Save((main / LIVE).read_bytes())
+        hero = N.HERO_NAMES.index("Ironeye") + 1
+        self.assertEqual(N.current_hero(save)["hero"], hero)
+        self.assertEqual({k: row[0] for k, row in N.current_kit(save).items()}, N.default_kit(hero))
+        self.assertIn("this seed's save starts as Ironeye", log)
         self.assertIn(client.TEMPLATE_START_MESSAGE, log)
 
     def test_other_account_gets_the_base_bound_to_it(self):
