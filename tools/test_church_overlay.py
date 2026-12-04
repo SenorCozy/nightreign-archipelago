@@ -6,6 +6,9 @@ import unittest
 
 # Load the shipped map code directly, without launching Archipelago or the game.
 world = Path(__file__).resolve().parents[1] / "player" / "nightreign.apworld"
+if "--source" in sys.argv:
+    sys.argv.remove("--source")
+    world = Path(__file__).resolve().parents[1] / "apworld"
 package = ModuleType("map_fixture")
 package.__path__ = [str(world / "nightreign")]
 sys.modules[package.__name__] = package
@@ -32,6 +35,17 @@ class ChurchOverlayTest(unittest.TestCase):
             self.assertIsNone(state["pattern"])
             self.assertTrue(state["ambiguous"])
         self.assertEqual(self.display(self.candidates, self.visits, "off")["pois"], [])
+
+    def test_equilibrious_beast_outer_south(self):
+        south = (11242.0, 9144.0)
+        southeast = (11309.0, 9314.0)
+        state = layout.build_state([175], "exact", set(), {}, {1}, {1: "Outer South", 2: "Outer Southeast"},
+                                   church_locs={1: south, 2: southeast}, church_visited=[south])
+        layout.apply_native_map_points(state, set())
+        church = next(p for p in state["pois"] if p["slot"] == 307)
+        self.assertEqual(church["open_checks"], [])
+        self.assertEqual(church["done_checks"], ["Outer South"])
+        self.assertTrue(church["killed"])
 
     def test_ties_keep_existing_layout_and_resolved_pattern_is_respected(self):
         first = self.display(self.candidates, self.visits[:1])

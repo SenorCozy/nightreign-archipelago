@@ -2223,7 +2223,7 @@ class NightreignContext(CommonContext):
         if waiting:
             line += f" (+{len(waiting)} waiting)"
         if away:
-            line += " Â· away: " + ", ".join(sorted(str((players.get(p) or {}).get("name", p)) for p in away)[:3])
+            line += " · away: " + ", ".join(sorted(str((players.get(p) or {}).get("name", p)) for p in away)[:3])
         return line
 
     async def sync_coop(self) -> None:
@@ -2574,10 +2574,10 @@ class NightreignContext(CommonContext):
                      "ruins": "Ruins", "great_church": "Great church", "camp": "Camp",
                      "fort": "Fort", "chest": "Treasure"}
             line = f"Checks {p['done']}/{p['total']}" + "".join(
-                f" Â· {names.get(k, k)} {min(v, n)}/{n}" for k, (v, n) in p["counters"].items())
+                f" · {names.get(k, k)} {min(v, n)}/{n}" for k, (v, n) in p["counters"].items())
             party = self.coop_party_line() if _coop(self) else None
             if party:
-                line = party + " Â· " + line
+                line = party + " · " + line
         if status != self.overlay_status or line != self.overlay_progress:
             query = f"/overlay?status={q(status)}"
             if line is not None:
