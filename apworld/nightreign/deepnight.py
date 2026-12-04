@@ -9,6 +9,24 @@ from typing import Iterable, List, Optional, Tuple
 HISTORY_KEY = "results"  # per-seed state: list of finished expeditions, oldest first
 HISTORY_CAP = 300        # keep the state file small; the oldest entries drop off first
 
+# Base engus CL_Dialogues.fmg, verified from its binary header and message 138200.
+RESULT_DIALOG = (45, 364, 138200)
+RESULT_DIALOG_ORIGINAL = "Cannot show result history in offline mode"
+
+
+def journal_text(entries: list) -> str:
+    """Short enough for the Journal's offline Result History message box."""
+    lines = ["Archipelago expedition results"]
+    for e in reversed(entries[-3:]):
+        target = str(e.get("target") or "Expedition")
+        outcome = "Quit" if e.get("quit") else "Win" if e.get("won") else "Loss"
+        depth = f" D{e['depth']}" if e.get("don") and e.get("depth") else ""
+        lines.append(f"{target}{depth} - {outcome}, Day {e.get('day', 1)}, {e.get('kills', 0)} felled")
+    if not entries:
+        lines.append("No expeditions recorded for this seed yet.")
+    lines.append("Detailed save records: /results native in the AP client")
+    return "\n".join(lines)
+
 
 def unlocked_range(dn: dict, depth_items: int, rating: int) -> Tuple[int, int]:
     """(lowest, highest) depth the player may choose this seed.

@@ -1,4 +1,4 @@
-﻿# Player options for Elden Ring Nightreign (hooked Archipelago world, early alpha).
+# Player options for Elden Ring Nightreign (hooked Archipelago world, early alpha).
 # Copy this file, rename it (e.g. YourName.yaml) and set "name".
 name: YourName
 game: Elden Ring Nightreign
@@ -22,6 +22,12 @@ Elden Ring Nightreign:
   starting_nightfarer: random_base
   # true (default): the other Nightfarers are items; false: all unlocked from the start
   nightfarer_items: true
+  # Extra victories per base Nightlord on different assigned characters. /checks heroes lists the pairs.
+  nightfarers_per_nightlord: 0
+  # vanilla or ap_items. In ap_items mode each Nightfarer keeps their starter Urn.
+  chalice_unlocks: vanilla
+  # vanilla | purchase_checks (one per bought outfit) | vouchers (find an outfit and claim it for free)
+  garb_unlocks: vanilla
   # EXPERIMENTAL: tricephalos (vanilla) | random_base | random_any | gaping_jaw | sentient_pest | augur | equilibrious_beast | darkdrift_knight | fissure_in_the_fog | balancers | dreglord  (not Tricephalos = Tricephalos becomes an item)
   starting_expedition: tricephalos
   # Fresh saves: client marks the tutorial cleared (quit to title + Continue). Experimental.
@@ -38,6 +44,10 @@ Elden Ring Nightreign:
   event_checks: true
   # Cumulative count checks across all expeditions (0 = off)
   field_boss_count_checks: 10
+  # Only listed categories override their count settings. Example: {field: [10, 20, 40], flask: [5, 10], ruins: [3, 6]}
+  milestone_thresholds: {}
+  second_tier_milestones: true
+  condemned_count_checks: 2
   night_boss_count_checks: 6
   evergaol_count_checks: 3
   rise_count_checks: 3
@@ -56,6 +66,7 @@ Elden Ring Nightreign:
   # Nightlord-locked checks: N per expedition, placed on each run's map (bosses/churches/Evergaols/night bosses); 0 = off
   expedition_checks: 0
   expedition_checks_per_run: 3
+  expedition_permits_first: true
   # all | bosses | bosses_and_churches
   expedition_check_spots: all
   # Map layouts: unseeded (default: fresh random layouts, needs nothing) | seeded (EXPERIMENTAL: each expedition
@@ -83,6 +94,7 @@ Elden Ring Nightreign:
   # | relic_builder_super_free (Super Free builder, EXPERIMENTAL: every effect open from the start)
   relic_mode: vanilla
   # relic_builder: Relic Build items in the pool, Murk price per extra build (0 = can't buy), effect groups you start with
+  starting_art_unlocks: "off"     # ashes | spells | both for individual starting-art recipes
   relic_builds: 6
   relic_build_murk_cost: 15000
   # most builds you can buy with Murk over the whole seed (0 = buying off)
@@ -91,9 +103,18 @@ Elden Ring Nightreign:
   # EXPERIMENTAL Armory: "Armory: <weapon/talisman/item>" unlocks; pick each Nightfarer's starting loadout on the
   # /armory page (extra weapons, talismans, Wending Grace, pots, Small Pouch...). Each filled slot uses one Armory slot.
   armory: false
-  armory_weapons: 12            # weapon unlocks in the pool (0-150, shields included)
+  armory_pool_mode: fill        # fill | counts | all
+  armory_murk_percent: 15       # fill mode targets this percentage of checks as Murk
+  armory_kinds: [weapon, goods, talisman]
+  armory_groups: []             # melee, ranged, shields, catalysts; empty includes all
+  armory_families: []           # e.g. [katanas, greatbows, staves, sacred_seals]
+  armory_rarities: []           # e.g. [rare, legendary]
+  armory_category_rarities: {}  # e.g. {melee: [white, blue], staves: [epic, legendary], goods: [normal, rare]}
+  armory_check_expansion: 100   # extra expedition checks per 100 selected rewards; 0 keeps the original check count
+  armory_bundles: false         # group themed equipment into a single reward
+  armory_weapons: 12            # counts mode: number of individual armaments to sample
   armory_weapon_rarity: legendary   # highest rarity allowed: common | uncommon | rare | legendary
-  armory_items: 10              # consumable/key-item unlocks (0-67); each slot holds a full stack
+  armory_items: 10              # consumable/key-item unlocks in counts mode; each slot holds a full stack
   armory_talismans: 6           # talisman unlocks (0-61)
   armory_starting_unlocks: 2    # of those, how many you start with
   armory_slot_mode: per_category   # per_category: limits per kind below | total: one shared budget
@@ -105,6 +126,10 @@ Elden Ring Nightreign:
   armory_main_hand: false       # true: an Armory weapon may replace the signature weapon
   # clear the Armory loadouts when you come back from an expedition (pick again each run; title + Continue keeps them)
   armory_loadout_reset: false
+  # Rent permanently unlocked gear for one expedition at the Small Jar Bazaar. Paid mode always resets loadouts.
+  armory_equip_murk: false
+  armory_equip_prices: {normal: 100, rare: 250, epic: 500, legendary: 1000}
+  armory_equip_price_percent: 100  # 50 halves the listed prices, 200 doubles them
   # EXPERIMENTAL check budget (design may change): target total checks, 0 = off. Spreads budget_nightlord_checks
   # (Nightlord-locked expedition checks) evenly over your goal's Nightlords, then trims random "any expedition"
   # checks (bosses, events, churches, top milestones) to fit. Nightlord/Everdark defeats are always kept.
@@ -120,21 +145,24 @@ Elden Ring Nightreign:
   shifting_earth_sigils: 1
   # EXPERIMENTAL: buying a limited merchant item is a check: off | castle_and_shelter | all (all = + field merchants)
   merchant_checks: off
+  # Fixed gives each merchant permanent listings.
+  merchant_listing_mode: fixed
   # EXPERIMENTAL: Archipelago items for sale, shown in the shop as "<item> for <player>"; buying one is the check.
   # Castle + Spirit Shelter merchants (runes) and the Small Jar Bazaar in the Roundtable (Murk): 0-3 each
-  merchant_ap_items: 0
+  merchant_ap_items: 2
   merchant_ap_price: 3000
   # the Wandering Merchant (field merchant, only on some maps): AP items for runes, never progression
-  wandering_merchant_ap_items: 0
+  wandering_merchant_ap_items: 2
   wandering_merchant_ap_price: 3000
   # Bazaar AP items can only be bought through the in-game menu (/buildmods, needs the optional esdtool)
   bazaar_ap_items: 0
   bazaar_ap_price: 1000
   # looking at the Bazaar's Archipelago Shop page (in-game menu) hints its items to the players they're for
   shop_hints: true
-  # AP cards in dormant power orbs (experimental): the next field-boss orb offers "<item> for <player>" as a
-  # passive-style card; choosing it sends the check (0-10)
-  orb_ap_items: 0
+  # Total AP cards in eligible field-boss orbs. Choosing the card sends the check (0-10).
+  orb_ap_items: 10
+  # Chance per eligible orb while at least one AP card remains (1-100 percent).
+  orb_ap_offer_chance: 33
   # orb AP cards may hold progression items
   orb_ap_progression: true
   # EXPERIMENTAL (0.0.118): the first scarab talisman you pick up is also a check, once per seed (filler only)

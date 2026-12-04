@@ -17,6 +17,8 @@ from worlds.LauncherComponents import Component, Type, components, launch as lau
 from .game_data import (BASE_STARTERS, DEEP_OF_NIGHT_FLAG, EVENT_CHECKS, EVENT_ENCOUNTER_NAMES, FREE_EXPEDITION,
                         GREAT_HOLLOW, NIGHTFARERS, NIGHTLORDS, SHIFTING_EARTH)
 from . import herobuilder
+from .garbs import GARBS
+from .options import MAX_MILESTONE_THRESHOLD, MILESTONE_CATEGORIES, POI_MILESTONES
 from . import scarabap
 from .hero_budget import TOKEN as HERO_REBUILD_TOKEN
 from .options import (OPTION_GROUPS, OPTION_PRESETS, DeepOfNight, DeepOfNightDepthModel, EverdarkUnlocks, Goal,
@@ -25,9 +27,11 @@ from .remembrance_data import REMEMBRANCE_STEPS
 from .remembrance_dlc_data import REMEMBRANCE_DLC
 from .remembrance_gates import NATIVE_HERO_FLAGS, gate_for
 from .field_boss_data import EVERGAOL_BOSSES, FIELD_BOSSES, NIGHT_BOSSES
-from .relic_data import RELIC_GROUPS
-from .relics import rules_groups
-from .armory import ENTRIES as ARMORY_ENTRIES, SLOT_ITEM as ARMORY_SLOT, item_id as armory_item_id,     kind_entries as armory_kind_entries, weapon_entries as armory_weapon_entries
+from .relic_data import RELIC_GROUPS, RELIC_EFFECTS
+from .relics import rules_effects, rules_groups
+from .starting_arts import STARTING_ART_ITEMS, individual_groups
+from .armory_catalog import BUNDLE_IDS, RARITIES, eligible_rarities, filtered_weapons, theme_bundles
+from .armory import ENTRIES as ARMORY_ENTRIES, SLOT_ITEM as ARMORY_SLOT, item_id as armory_item_id,     kind_entries as armory_kind_entries
 from .weapon_data import STARTING_KITS, WEAPON_POOL, WEAPON_TYPES
 from .map_data import CHURCH_SITES, DLC_CHURCH_SITES, DLC_TILES, FLAG_TILE, PATTERNS, SLOTS
 from .layout import TILE_FLAGS
@@ -70,6 +74,13 @@ def nightlord_loc(nl) -> str:
     return f"Defeat {nl.boss} ({nl.expedition})"
 
 
+# Stable IDs across seeds and character pools. Each pair is an extra AP check only.
+NIGHTFARER_WINS = {f"Defeat {nl.boss} as {nf.name}": (nl.menu_row, nf.hero_row)
+                   for nl in NIGHTLORDS if not nl.dlc for nf in NIGHTFARERS}
+for _name, (_row, _hero) in NIGHTFARER_WINS.items():
+    LOCATION_TABLE[_name] = BASE_ID + 0xD00000 + _row * 0x100 + _hero
+
+
 def everdark_loc(nl) -> str:
     return f"Defeat Everdark Sovereign {nl.boss}"
 
@@ -108,6 +119,7 @@ for _a in ABILITY_ITEMS:
     _item(_a)
 # Armory (0.0.30): loadout-slot item (sequential) + one unlock per weapon / goods / talisman (IDs from game IDs).
 _item(ARMORY_SLOT)
+ITEM_TABLE.update({name: BASE_ID + offset for name, offset in BUNDLE_IDS.items()})
 for _name in ARMORY_ENTRIES:
     ITEM_TABLE[_name] = armory_item_id(BASE_ID, _name)
 SOVEREIGN_SIGIL = "Sovereign Sigil"  # 0.0.37: Collector Signboard currency (client gives sovereign_sigils_per_item)
@@ -174,6 +186,13 @@ MAX_LEVEL = 15
 # Deep of Night options (Opus Nov 27, staged lab only; re-append after the dev line's last item when promoting).
 DEPTH_ITEM = "Progressive Depth"
 _item(DEPTH_ITEM)
+for _recipe in STARTING_ART_ITEMS.values():
+    _item(_recipe)
+GARB_VOUCHERS = {goods: f"Garb Voucher: {hero} - {garb}" for goods, hero, garb, _, _ in GARBS}
+GARB_PURCHASES = {goods: f"Buy Garb: {hero} - {garb}" for goods, hero, garb, _, _ in GARBS}
+for _goods, _, _, _stock_flag, _ in GARBS:
+    _item(GARB_VOUCHERS[_goods])
+    _loc(GARB_PURCHASES[_goods], _stock_flag)
 DEPTH_RATINGS = (0, 1000, 2000, 4000, 6000)  # vanilla rating at which Depth 1..5 begins
 HERO_COMPONENTS = set(herobuilder.component_items(herobuilder.FULL_ROSTER, herobuilder.ALL_PARTS))
 assert len(set(ITEM_TABLE.values())) == len(ITEM_TABLE), "item id collision"
@@ -262,16 +281,16 @@ for _ev, (_flags, _dlc) in EVENT_CHECKS.items():
         EVENT_DLC.add(_name)
 
 # Nightlord-locked expedition checks (0.0.26): abstract per-expedition slots the client binds to this run's spots.
-# IDs = BASE + 0xA00000 + menu_row * 0x100 + n (n = 1..20).
+# The low byte is the check number. Armory expansion may extend the ordinary 20 checks per row.
 EXP_POOL_LOCS: Dict[str, tuple] = {}
 for _nl in NIGHTLORDS:
-    for _n in range(1, 21):
+    for _n in range(1, 256):
         _name = f"{_nl.expedition} Expedition: Check {_n:02d}"
         LOCATION_TABLE[_name] = BASE_ID + 0xA00000 + _nl.menu_row * 0x100 + _n
         EXP_POOL_LOCS[_name] = (_nl.menu_row, _n)
 
 # Global bag entries use their own permanent IDs. Row -1 means any included expedition.
-for _n in range(1, 201):
+for _n in range(1, 201 + len(ARMORY_ENTRIES)):
     _name = f"Expedition Check {_n:03d}"
     LOCATION_TABLE[_name] = BASE_ID + 0xB00000 + _n
     EXP_POOL_LOCS[_name] = (-1, _n)
@@ -341,10 +360,15 @@ COUNT_KINDS = {"field": ("Field Bosses Defeated", 0), "night": ("Night Bosses De
                # Deep of Night (companion-kept): best depth won at, best depth reached, Deep of Night wins
                "don_depth_won": ("Deep of Night Depth Won", 10),
                "don_depth": ("Deep of Night Depth Reached", 11),
-               "don_wins": ("Deep of Night Wins", 12)}
+               "don_wins": ("Deep of Night Wins", 12),
+               # 13 is reserved for the Deep of Night target checklist.
+               "ruins": ("Ruins Cleared", 14), "great_church": ("Great Churches Cleared", 15),
+               "camp": ("Camps Cleared", 16), "fort": ("Forts Cleared", 17),
+               "chest": ("Buried Treasure Chests Opened", 18)}
 COUNT_LOCS: Dict[str, tuple] = {}
 for _key, (_label, _k) in COUNT_KINDS.items():
-    for _n in range(1, 6 if _key in ("don_depth_won", "don_depth") else 51):
+    _limit = MAX_MILESTONE_THRESHOLD if _key in MILESTONE_CATEGORIES else 5 if _key in ("don_depth_won", "don_depth") else 50
+    for _n in range(1, _limit + 1):
         _name = f"{_label}: {_n}"
         LOCATION_TABLE[_name] = BASE_ID + 0x500000 + _k * 0x100 + _n
         COUNT_LOCS[_name] = (_key, _n)
@@ -396,6 +420,14 @@ SHOP_AP_SLOTS = {  # shop -> (lineup block, display name, [stock flag per slot],
     # him on expeditions (shopap.NAME_CONTEXT). Flags 90880+: no param or event uses them (checked 2026-11-22).
     "wandering": (1000, "Wandering Merchant", [90880, 90890, 90900], 66),
 }
+# Entire stock-counter decades audited against event, talk, named-flag and regulation data.
+SHARED_MERCHANT_FLAGS = [90830, 90840, *range(90910, 90990, 10)]
+SHARED_MERCHANT_LOCS = {}
+for _k, _flag in enumerate(SHARED_MERCHANT_FLAGS, 1):
+    _name = f"Expedition Merchant: Shared Listing {_k:02d}"
+    _loc(_name, _flag)
+    SHARED_MERCHANT_LOCS[_name] = _flag
+
 SHOP_FILLER_ONLY = {"wandering"}  # not on every map: never progression there
 
 # AP cards in dormant power orbs (orbap.py). Flag = the card's getItemFlagId: the first flag of a free decade from
@@ -428,21 +460,23 @@ ITEM_GROUPS: Dict[str, Set[str]] = {
     "Everdark Expeditions": {everdark_item(nl) for nl in NIGHTLORDS if nl.everdark_flag},
     "Nightfarers": {nf.name for nf in NIGHTFARERS},
     "Shifting Earth": {f"Shifting Earth: {se}" for se, _ in SHIFTING_EARTH} | {f"Shifting Earth: {GREAT_HOLLOW[0]}"},
-    "Relic Effects": set(RELIC_GROUP_ITEMS.values()),
+    "Relic Effects": set(RELIC_GROUP_ITEMS.values()) | set(STARTING_ART_ITEMS.values()),
     "Abilities": set(ABILITY_ITEMS) | {i for pair in NF_ABILITY_ITEMS.values() for i in pair},
     "Hero Builder Components": HERO_COMPONENTS,
     "Remembrance Chapters": set(CHAPTER_ITEMS.values()),
     "Chalices": set(CHALICE_ITEMS.values()),
+    "Garb Vouchers": set(GARB_VOUCHERS.values()),
     "Favors": set(FAVOR_ITEMS.values()),
     "Shop Stock": {BAZAAR_STOCK_ITEM},
     "Remembrance Unlocks": set(CHAPTER_ITEMS.values()) | set(REM_NF_ITEMS.values()) | {REM_GLOBAL_ITEM},
-    "Armory": set(ARMORY_ENTRIES) | {ARMORY_SLOT},
+    "Armory": set(ARMORY_ENTRIES) | set(BUNDLE_IDS) | {ARMORY_SLOT},
     "Armory Weapons": {n for n, (k, _g) in ARMORY_ENTRIES.items() if k == "weapon"},
     "Armory Items": {n for n, (k, _g) in ARMORY_ENTRIES.items() if k == "goods"},
     "Armory Talismans": {n for n, (k, _g) in ARMORY_ENTRIES.items() if k == "talisman"},
 }
 LOCATION_GROUPS: Dict[str, Set[str]] = {
     "Nightlords": {nightlord_loc(nl) for nl in NIGHTLORDS},
+    "Nightfarer Victories": set(NIGHTFARER_WINS),
     "Everdark Sovereigns": {everdark_loc(nl) for nl in NIGHTLORDS if nl.everdark_flag},
     "Remembrances": {n for n in LOCATION_FLAGS if " Remembrance " in n},
     "Remembrance Fights": set(REM_FIGHT_LOCS),
@@ -455,7 +489,7 @@ LOCATION_GROUPS: Dict[str, Set[str]] = {
     "Castle Bosses": {n for n, (k, _n) in COUNT_LOCS.items() if k.startswith("castle_")},
     "Churches": set(CHURCH_LOCS),
     "Milestones": set(COUNT_LOCS),
-    "Merchants": set(MERCHANT_LOCS) | set(SHOP_AP_LOCS),
+    "Merchants": set(MERCHANT_LOCS) | set(SHOP_AP_LOCS) | set(SHARED_MERCHANT_LOCS),
     "Dormant Power Cards": set(ORB_AP_LOCS),
     "Scarabs": {SCARAB_LOC},
     "Expedition Checks": set(EXP_POOL_LOCS),
@@ -845,6 +879,12 @@ class NightreignWorld(World):
             add(name, lambda s: True)  # any Deep of Night run may roll it (Deep of Night is precollected)
         for nl in ([] if self._don_only() else self._nightlords()):
             add(nightlord_loc(nl), lambda s, nl=nl: self._can_reach_expedition(s, nl))
+            if self.options.nightfarers_per_nightlord and not nl.dlc:
+                farers = self._farers()
+                count = min(self.options.nightfarers_per_nightlord.value, len(farers))
+                for nf in self.random.sample(farers, count):
+                    add(f"Defeat {nl.boss} as {nf.name}",
+                        lambda s, nl=nl, nf=nf: self._can_reach_expedition(s, nl) and s.has(nf.name, self.player))
             if self.options.everdark_checks and nl.everdark_flag:
                 if self.options.everdark_unlocks == EverdarkUnlocks.option_separate_items:
                     add(everdark_loc(nl), lambda s, nl=nl: s.has(everdark_item(nl), self.player))
@@ -909,6 +949,17 @@ class NightreignWorld(World):
                   "castle_basement": self.options.castle_basement_checks.value,
                   "castle_rooftop": self.options.castle_rooftop_checks.value,
                   "condemned": self.options.condemned_count_checks.value}
+        counts.update(dict.fromkeys(POI_MILESTONES, 0))
+        thresholds = {key: set(self.options.milestone_thresholds.value.get(key, range(1, limit + 1)))
+                      for key, limit in counts.items()}
+        self.active_tier_tracks = set(self.options.milestone_thresholds.value)
+        if self.options.second_tier_milestones:
+            for key in ("field", "night", "evergaol", "flask", "rise", "condemned"):
+                if counts[key] and key not in self.active_tier_tracks:
+                    if key == "condemned":
+                        thresholds[key] = {counts[key]}
+                    thresholds[key].add(2 * counts[key])
+                    self.active_tier_tracks.add(key)
         for name, (key, n) in COUNT_LOCS.items():
             if key == "kills":
                 if n <= self.options.enemies_felled_checks.value:
@@ -926,9 +977,9 @@ class NightreignWorld(World):
                     else:
                         add(name, lambda s: True)
                 continue
-            if n <= counts[key]:
+            if n in thresholds[key]:
                 add(name, lambda s: True)
-                if key == "condemned":  # Night's Condemned are random invaders: filler only
+                if key == "condemned" or key in POI_MILESTONES:  # availability depends on the rolled layout
                     roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
         for n in range(1, self.global_pool_count + 1):
             add(f"Expedition Check {n:03d}", lambda s: any(self._can_reach_expedition(s, nl) for nl in self._nightlords()))
@@ -937,12 +988,25 @@ class NightreignWorld(World):
                 for n in range(1, self.exp_pool_counts.get(nl.expedition, 0) + 1):
                     # Reachable by playing that expedition: every run places open checks on its own map.
                     add(f"{nl.expedition} Expedition: Check {n:02d}", lambda s, nl=nl: self._can_reach_expedition(s, nl))
+        if self.options.garb_unlocks == "purchase_checks":
+            playable = {f.name for f in self._farers()}
+            for goods, hero, _, _, _ in GARBS:
+                if hero in playable:
+                    add(GARB_PURCHASES[goods], lambda s: True)
+                    # Native wardrobe access and listing prerequisites vary, including post-game unlocks.
+                    roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
         if self.options.merchant_checks:
             for name, block in MERCHANT_LOCS.items():
                 if block == 1000 and self.options.merchant_checks.value < 2:
                     continue  # field merchants: only with merchant_checks: all
                 add(name, lambda s: True)
                 if block == 1000:  # field merchants aren't on every map: filler only
+                    roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
+        shared = self._shared_merchant_config()
+        for name, flag in SHARED_MERCHANT_LOCS.items():
+            if flag in shared.get("flags", ()):
+                add(name, lambda s: True)
+                if shared["shops"] == ["wandering"]:
                     roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
         for name, (shop, k) in SHOP_AP_LOCS.items():
             if k < self._shop_ap_count(shop):
@@ -1008,6 +1072,50 @@ class NightreignWorld(World):
                 roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
         if self.options.check_budget:
             self._trim_to_budget(roundtable)
+
+    def _expand_armory_checks(self, extra: int) -> None:
+        region = self.multiworld.get_region("Roundtable Hold", self.player)
+
+        def add(name, access):
+            location = NightreignLocation(self.player, name, LOCATION_TABLE[name], region)
+            location.access_rule = access
+            region.locations.append(location)
+
+        if self.exp_pool_counts:
+            lords = self._nightlords()
+            for i in range(extra):
+                nl = lords[i % len(lords)]
+                self.exp_pool_counts[nl.expedition] += 1
+                n = self.exp_pool_counts[nl.expedition]
+                add(f"{nl.expedition} Expedition: Check {n:02d}", lambda s, nl=nl: self._can_reach_expedition(s, nl))
+        else:
+            for n in range(self.global_pool_count + 1, self.global_pool_count + extra + 1):
+                add(f"Expedition Check {n:03d}", lambda s: any(self._can_reach_expedition(s, nl) for nl in self._nightlords()))
+            self.global_pool_count += extra
+
+    def _select_armory_rewards(self) -> list:
+        o = self.options
+        weapons = filtered_weapons(o.armory_weapon_rarity.value, families=o.armory_families.value,
+                                   groups=o.armory_groups.value,
+                                   rarities=[RARITIES.index(r) for r in o.armory_rarities.value])
+        picks = []
+        for kind, names, count in (("weapon", weapons, o.armory_weapons.value),
+                                   ("goods", armory_kind_entries("goods"), o.armory_items.value),
+                                   ("talisman", armory_kind_entries("talisman"), o.armory_talismans.value)):
+            if kind in o.armory_kinds.value:
+                names = eligible_rarities(names, o.armory_category_rarities.value)
+                picks.extend(self.random.sample(names, min(count, len(names)))
+                             if o.armory_pool_mode == "counts" else names)
+        start = set(self.random.sample(picks, min(o.armory_starting_unlocks.value, len(picks))))
+        for name in sorted(start):
+            self.multiworld.push_precollected(self.create_item(name))
+        remaining = [name for name in picks if name not in start]
+        if o.armory_bundles:
+            self.armory_bundles = theme_bundles(remaining)
+            armory_rewards = list(self.armory_bundles)
+        else:
+            armory_rewards = remaining
+        return armory_rewards
 
     def _depths(self) -> tuple:
         """(start, limit) of the Deep of Night depth range; start is clamped to the limit."""
@@ -1081,9 +1189,10 @@ class NightreignWorld(World):
         unless budget_include_remembrances, then they count and can be trimmed.
         Milestones go from the top: picking one removes the highest count of that kind. Never trims below the
         number of unlock items the pool needs."""
-        keep = (set(self._boss_locations()) | set(EXP_POOL_LOCS) | set(SHOP_AP_LOCS)  # shop slots: an exact count you set
+        keep = (set(self._boss_locations()) | set(EXP_POOL_LOCS) | set(SHOP_AP_LOCS) | set(SHARED_MERCHANT_LOCS)  # shop slots: an exact count you set
                 | set(ORB_AP_LOCS) | set(ALL_SET_PIECES)  # set pieces: picked one by one
                 | set(NIGHT_FLASK_LOCS)  # a seed-fixed reward role
+                | set(NIGHTFARER_WINS)  # exact number of assigned Nightfarers per boss
                 | set(DON_CHECKLIST_LOCS)  # Deep of Night checklist: picked as a whole
                 | {n for n, (k, _n) in COUNT_LOCS.items() if k.startswith(("castle_", "don_"))}  # exact counts
                 | (set(self.church_roles) if self.options.church_check_percent.value < 100 else set())
@@ -1167,12 +1276,17 @@ class NightreignWorld(World):
         useful.extend(self.create_item(item) for item in native_abilities)
         if self.options.relic_mode in (RelicMode.option_relic_builder, RelicMode.option_relic_builder_rules):
             playable = {f.name for f in self._farers()}
-            groups = [g for g in RELIC_GROUPS if g not in ("Scholar", "Undertaker") or g in playable]
+            individual = individual_groups(self.options.starting_art_unlocks.current_key)
+            groups = [g for g in RELIC_GROUPS if g not in individual and
+                      (g not in ("Scholar", "Undertaker") or g in playable)]
+            recipes = {e for e in STARTING_ART_ITEMS if RELIC_EFFECTS[e][1] in individual}
             if self.options.relic_mode == RelicMode.option_relic_builder_rules:
                 # Rules mode: a group the game's relic tables never roll would unlock nothing (Advanced, Starting
                 # Armaments (Spell); Scholar/Undertaker without the DLC). Leave it out; the pool fills with filler.
                 rollable = rules_groups(bool(self.options.forsaken_hollows))
                 groups = [g for g in groups if g in rollable]
+                recipes &= rules_effects(bool(self.options.forsaken_hollows))
+            useful.extend(self.create_item(STARTING_ART_ITEMS[e]) for e in sorted(recipes))
             start = self.random.sample(groups, min(self.options.relic_starting_groups.value, len(groups)))
             for g in groups:
                 item = self.create_item(RELIC_GROUP_ITEMS[g])
@@ -1182,19 +1296,10 @@ class NightreignWorld(World):
                     useful.append(item)
         if self.options.relic_mode != RelicMode.option_vanilla:  # super_free: builds only, every group open
             useful += [self.create_item(RELIC_BUILD) for _ in range(self.options.relic_builds.value)]
+        self.armory_bundles = {}
+        armory_rewards = []
         if self.options.armory:
-            picks = []
-            for names, n in ((armory_weapon_entries(self.options.armory_weapon_rarity.value),
-                              self.options.armory_weapons.value),
-                             (armory_kind_entries("goods"), self.options.armory_items.value),
-                             (armory_kind_entries("talisman"), self.options.armory_talismans.value)):
-                picks += self.random.sample(names, min(n, len(names)))
-            start = set(self.random.sample(picks, min(self.options.armory_starting_unlocks.value, len(picks))))
-            for name in picks:
-                if name in start:
-                    self.multiworld.push_precollected(self.create_item(name))
-                else:
-                    useful.append(self.create_item(name))
+            armory_rewards = self._select_armory_rewards()
             useful += [self.create_item(ARMORY_SLOT) for _ in range(self.options.armory_slot_items.value)]
         useful += [self.create_item(SOVEREIGN_SIGIL) for _ in range(self.options.sovereign_sigil_items.value)]
         if don_mode == DeepOfNight.option_only:
@@ -1207,12 +1312,30 @@ class NightreignWorld(World):
             self.multiworld.push_precollected(self.create_item("Deep of Night"))
         useful += [self.create_item(FAVOR_ITEMS[s]) for s, r in getattr(self, "set_piece_roles", {}).items()
                    if r == "replaced" and s in FAVOR_ITEMS]
+        if self.options.garb_unlocks == "vouchers":
+            playable = {f.name for f in self._farers()}
+            useful += [self.create_item(GARB_VOUCHERS[g]) for g, hero, _, _, _ in GARBS if hero in playable]
         if self.options.chalice_unlocks:
             playable = {f.name for f in self._farers()}
             useful += [self.create_item(CHALICE_ITEMS[st]) for st, farer, _v, _f, kind in CHALICES
                        if kind != "default" and (farer == "All" or farer in playable)]
 
         locations = self.multiworld.get_unfilled_locations(self.player)
+        if armory_rewards and self.options.armory_check_expansion:
+            extra = (len(armory_rewards) * self.options.armory_check_expansion.value + 50) // 100
+            target_murk = self.options.armory_murk_percent.value
+            if self.options.armory_pool_mode == "fill" and target_murk < 100:
+                # Stop expanding once every eligible item would already be needed to reach the filler target.
+                # A fill-mode kit may split into individual entries; those are all distinct possible rewards.
+                armory_items = sum(map(len, self.armory_bundles.values())) if self.armory_bundles else len(armory_rewards)
+                unlocks = len(progression) + len(self.hero_component_pool) + len(useful) + armory_items
+                max_checks = unlocks * 100 // (100 - target_murk)
+                extra = min(extra, max(0, max_checks - len(locations)))
+            if self.options.armory_pool_mode == "fill" and target_murk == 100:
+                extra = 0
+            if extra:
+                self._expand_armory_checks(extra)
+                locations = self.multiworld.get_unfilled_locations(self.player)
         slots = len(locations)
         useful_limit = slots
         if len(progression) > slots:
@@ -1235,7 +1358,40 @@ class NightreignWorld(World):
                 pool.append(item)
             else:
                 self.multiworld.push_precollected(item)
+        if self.options.armory:
+            available = max(0, slots - len(pool))
+            if self.options.armory_pool_mode == "fill":
+                target = (slots * self.options.armory_murk_percent.value + 50) // 100
+                budget = max(0, available - target)
+                # Keep recognizable kits while there is room for both kits and individual discoveries.
+                # Split the largest kit first. Its final member becomes an individual reward as well.
+                while self.armory_bundles and len(armory_rewards) < budget:
+                    candidates = [name for name, items in self.armory_bundles.items() if len(items) > 1]
+                    if not candidates:
+                        break
+                    largest = max(candidates, key=lambda name: len(self.armory_bundles[name]))
+                    members = self.armory_bundles[largest]
+                    armory_rewards.append(members.pop(self.random.randrange(len(members))))
+                    if len(members) == 1:
+                        armory_rewards[armory_rewards.index(largest)] = members[0]
+                        del self.armory_bundles[largest]
+                armory_rewards = self.random.sample(armory_rewards, min(len(armory_rewards), budget))
+                selected = set(armory_rewards)
+                self.armory_bundles = {name: items for name, items in self.armory_bundles.items() if name in selected}
+            elif self.options.armory_pool_mode == "all" and len(armory_rewards) > available:
+                raise OptionError(f"{self.player_name}: all selected Armory rewards need {len(armory_rewards)} "
+                                  f"checks but {available} remain. Enable more checks, narrow the selection, "
+                                  "or use themed bundles.")
+            if self.options.armory_pool_mode == "counts":
+                for name in armory_rewards[available:]:
+                    self.multiworld.push_precollected(self.create_item(name))
+            pool.extend(self.create_item(n) for n in armory_rewards[:available])
         self._cover_excluded(pool, locations)
+        if self.options.armory and self.options.armory_pool_mode == "all":
+            placed = {item.name for item in pool}
+            if any(name not in placed for name in armory_rewards):
+                raise OptionError(f"{self.player_name}: excluded checks prevent placing the full Armory selection. "
+                                  "Enable more checks, select fewer entries, or use themed bundles.")
         pool += [self.create_item(FILLER) for _ in range(slots - len(pool))]
         self.multiworld.itempool += pool
 
@@ -1247,8 +1403,9 @@ class NightreignWorld(World):
         return [("field boss", set(FIELD_BOSS_LOCS)), ("Evergaol", set(EVERGAOL_LOCS)),
                 ("night boss", set(NIGHT_BOSS_LOCS)), ("church", set(CHURCH_LOCS)),
                 ("set piece", set(ALL_SET_PIECES)), ("field merchant", set(MERCHANT_LOCS)),
-                ("AP shop", set(SHOP_AP_LOCS) | set(ORB_AP_LOCS)), ("event", set(EVENT_LOCS) | set(LIBRA_LOCS)),
+                ("AP shop", set(SHOP_AP_LOCS) | set(SHARED_MERCHANT_LOCS) | set(ORB_AP_LOCS)), ("event", set(EVENT_LOCS) | set(LIBRA_LOCS)),
                 ("Night's Condemned", {n for n, (k, _n) in COUNT_LOCS.items() if k == "condemned"}),
+                ("POI milestones", {n for n, (k, _n) in COUNT_LOCS.items() if k in POI_MILESTONES}),
                 ("scarab", {SCARAB_LOC})]
 
     def _cover_excluded(self, pool: List[Item], locations: List[Location]) -> None:
@@ -1342,7 +1499,7 @@ class NightreignWorld(World):
         self.multiworld.completion_condition[self.player] = lambda s: all(l.can_reach(s) for l in needed_locs)
 
     def create_item(self, name: str) -> Item:
-        if name == HERO_REBUILD_TOKEN:
+        if name == HERO_REBUILD_TOKEN or name in STARTING_ART_ITEMS.values() or name in GARB_VOUCHERS.values():
             cls = ItemClassification.useful
         elif name == FILLER:
             cls = ItemClassification.filler
@@ -1363,10 +1520,22 @@ class NightreignWorld(World):
     def get_filler_item_name(self) -> str:
         return FILLER
 
+    def _shared_merchant_config(self):
+        o = self.options
+        shops = (["castle", "shelter"] if o.merchant_ap_items.value else [])
+        if o.wandering_merchant_ap_items.value:
+            shops.append("wandering")
+        if not shops or not o.merchant_listing_mode.value or not o.merchant_pool_size.value:
+            return {}
+        return {"shops": shops, "flags": SHARED_MERCHANT_FLAGS[:o.merchant_pool_size.value],
+                "offers": o.merchant_offers.value}
+
     def _shop_ap_count(self, shop: str) -> int:
         o = self.options
         if shop == "bazaar":
             return max(o.bazaar_ap_items.value, self.hero_token_stock)
+        if o.merchant_listing_mode.value:
+            return 0
         return o.wandering_merchant_ap_items.value if shop == "wandering" else o.merchant_ap_items.value
 
     def _shop_ap_price(self, shop: str) -> int:
@@ -1384,6 +1553,26 @@ class NightreignWorld(World):
         first = self._shop_ap_count("bazaar") - self._bazaar_stock_count()
         return max(0, k - first + 1)
 
+    def extend_hint_information(self, hint_data):
+        hints = hint_data.setdefault(self.player, {})
+        cap = self.options.expedition_checks_per_run.value
+        for location in self.multiworld.get_locations(self.player):
+            if location.name in EXP_POOL_LOCS:
+                target, _ = EXP_POOL_LOCS[location.name]
+                where = "any eligible expedition" if target == -1 else location.name.split(" Expedition:")[0]
+                hints[location.address] = (f"Run {where}. Up to {cap} open objectives are assigned per expedition. "
+                                           "See /checks expedition for this run's targets.")
+
+    def _armory_rental_flags(self):
+        from .armory import BY_GAME_ID
+        from .talkmenu import OVERFLOW, WANT_MORE, SHOWING_MORE, PICK_FLAGS
+        # The purchase bit belongs to the equipment even when newer unlocks shift its display row.
+        # Pin this map into each paid seed so a later catalog expansion cannot move an existing receipt.
+        flags = [f for f in PICK_FLAGS if f not in (OVERFLOW, WANT_MORE, SHOWING_MORE)]
+        if len(flags) < len(BY_GAME_ID):
+            raise ValueError("The paid Armory catalog needs additional audited purchase flags.")
+        return {f"{kind}/{gid}": flag for (kind, gid), flag in zip(sorted(BY_GAME_ID), flags)}
+
     def fill_slot_data(self) -> dict:
         # Everything the client needs to detect checks and apply items without its own copy of the tables.
         return {
@@ -1397,6 +1586,8 @@ class NightreignWorld(World):
                 "party_profiles": {k: {kk: bool(vv) for kk, vv in v.items()}
                                    for k, v in dict(self.options.party_profiles.value).items()}}
                if self.options.coop_mode else {}),
+            "nightfarer_wins": {("%d/%d" % NIGHTFARER_WINS[loc.name]): loc.address
+                                for loc in self.multiworld.get_locations(self.player) if loc.name in NIGHTFARER_WINS},
             "starting_nightfarer": self.starting_farer,
             **({"hero_builder": self.hero_builder_config} if self.hero_builder_config else {}),
             "skip_tutorial": bool(self.options.skip_tutorial),
@@ -1410,6 +1601,7 @@ class NightreignWorld(World):
             # Enemies felled milestones carry their kill target (N x step) so the client's ">= n" test applies as is.
             "count_locations": {str(LOCATION_TABLE[l.name]): self._count_target(l.name)
                                 for l in self.multiworld.get_locations(self.player) if l.name in COUNT_LOCS},
+            "tiered_milestones": sorted(self.active_tier_tracks),
             # Flags that count toward "Field Bosses Defeated" (night arenas only if the option says so).
             "field_flags": ALL_FIELD_FLAGS + (ALL_NIGHT_FLAGS if self.options.night_bosses_count_as_field else []),
             "night_boss_flags": ALL_NIGHT_FLAGS,
@@ -1429,6 +1621,9 @@ class NightreignWorld(World):
             "exp_pool": {str(LOCATION_TABLE[l.name]): EXP_POOL_LOCS[l.name][0]
                          for l in self.multiworld.get_locations(self.player) if l.name in EXP_POOL_LOCS},
             "exp_per_run": self.options.expedition_checks_per_run.value,
+            "exp_permits": [loc.address for loc in self.multiworld.get_locations(self.player)
+                            if loc.name in EXP_POOL_LOCS and loc.item and loc.item.game == self.game
+                            and loc.item.name.startswith("Expedition: ")] if self.options.expedition_permits_first else [],
             "expedition_check_scope": self.options.expedition_check_scope.current_key,
             "expedition_rows": [nl.menu_row for nl in self._nightlords()],
             "exp_kinds": {0: ["field", "evergaol", "church", "night"], 1: ["field", "evergaol"],
@@ -1437,6 +1632,7 @@ class NightreignWorld(World):
             "ability_gates": dict(self.ability_gates),
             "skill_lock_exempt": sorted(self.options.skill_lock_exempt.value),
             "starting_weapons": {str(k): v for k, v in self.starting_weapons.items()},
+            "shared_merchant": self._shared_merchant_config(),
             "shop_ap": {shop: {"block": block, "flags": flags[:self._shop_ap_count(shop)], "goods": goods,
                                "price": self._shop_ap_price(shop),
                                # bazaar_stock_listings (0.0.92): the last `hidden` listings open one per received
@@ -1446,6 +1642,7 @@ class NightreignWorld(World):
                         for shop, (block, _d, flags, goods) in SHOP_AP_SLOTS.items()},
             "shop_hints": bool(self.options.shop_hints),
             "orb_ap": {"flags": ORB_AP_FLAGS[:self.options.orb_ap_items.value],
+                       "offer_chance": self.options.orb_ap_offer_chance.value,
                        "extra_lots": [6320001] if self.options.orb_ap_scale_merchant else []},
             # scarab_check: absent when off, so an option-off seed's slot data is unchanged.
             **({"scarab": {"flag": SCARAB_FLAG, "rows": sorted(scarabap.ROWS)}} if self.options.scarab_check else {}),
@@ -1456,6 +1653,9 @@ class NightreignWorld(World):
             "remembrance_chapter_items": self._rem_mode() == "per_chapter",
             "remembrance_unlocks": self._rem_mode(),
             "chalice_unlocks": self.options.chalice_unlocks.current_key,
+            **({"garb_vouchers": {str(g): ITEM_TABLE[GARB_VOUCHERS[g]] for g, hero, _, _, _ in GARBS
+                                  if hero in {f.name for f in self._farers()}}}
+               if self.options.garb_unlocks == "vouchers" else {}),
             "set_piece_roles": dict(getattr(self, "set_piece_roles", {})),
             "night_flask_roles": dict(getattr(self, "night_flask_roles", {})),
             **({"restore_cleared_rewards": True} if self.options.restore_cleared_rewards else {}),
@@ -1464,6 +1664,7 @@ class NightreignWorld(World):
                             if r == "replaced" and s in FAVOR_ITEMS},
             "data_profile": "vanilla",  # mod support plan: the client checks the running game against it
             "armory": bool(self.options.armory),
+            "armory_bundles": self.armory_bundles,
             "armory_starting_slots": self.options.armory_starting_slots.value,
             "armory_slot_mode": self.options.armory_slot_mode.current_key,
             "armory_category_slots": {"weapon": self.options.armory_weapon_slots.value,
@@ -1471,7 +1672,13 @@ class NightreignWorld(World):
                                       "goods": self.options.armory_item_slots.value},
             "armory_main_hand": bool(self.options.armory_main_hand),
             "armory_loadout_reset": bool(self.options.armory_loadout_reset),
+            **({"armory_equip_prices": {tier: (price * self.options.armory_equip_price_percent.value + 50) // 100
+                                        for tier, price in self.options.armory_equip_prices.value.items()},
+                "armory_priced_kinds": ["weapon"],
+                "armory_rental_flags": self._armory_rental_flags()}
+               if self.options.armory and self.options.armory_equip_murk else {}),
             "relic_mode": self.options.relic_mode.current_key,
+            "starting_art_unlocks": self.options.starting_art_unlocks.current_key,
             "relic_build_murk_cost": self.options.relic_build_murk_cost.value,
             "relic_build_purchase_limit": self.options.relic_build_purchase_limit.value,
             "church_locations": {str(LOCATION_TABLE[l.name]): list(CHURCH_LOCS[l.name])

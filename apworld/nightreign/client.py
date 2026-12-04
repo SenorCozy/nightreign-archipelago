@@ -32,7 +32,7 @@ from NetUtils import ClientStatus
 
 from . import COOP_PACKAGE, GAME, ITEM_TABLE, LOCATION_TABLE, WORLD_VERSION, everdark_item, expedition_item
 from . import armory, coop, currency, exppool, layout, mappage, relics, orbap, seedpaths, setpieces, shopap, talkmenu, tier_data
-from . import deepnight, player_icons, scarabap
+from . import deepnight, player_icons, scarabap, site_milestones
 from .hero_session import HOLD_MAP, HeroSession, edit_area
 from .shifted_data import EARTH_NAMES, PATTERN_EARTH, SHIFTED_POIS
 from .armory_data import KIT_FIELDS
@@ -144,6 +144,18 @@ def context_save(ctx) -> str:
     return seed_save_name(seed_id(ctx), ctx.slot or 0, getattr(ctx, "team", 0))
 
 
+def native_result_save(ctx) -> Optional[Path]:
+    folder = save_dir()
+    if not folder:
+        return None
+    name = context_save(ctx)
+    paths = [path for ext in ("sl2", NRHELPER_EXT) if (path := folder / f"{name}.{ext}").is_file()]
+    if len(paths) > 1 and hasattr(ctx, "nrhelper_active"):
+        extension = NRHELPER_EXT if ctx.nrhelper_active else "sl2"
+        paths = [p for p in paths if p.suffix == "." + extension]
+    return paths[0] if len(paths) == 1 else None
+
+
 def seed_save_file(ctx) -> str:
     """The save file the game uses for this seed, for messages: solo <save>.sl2; a co-op seed Seamless's per-seed
     NR0000.<tag> (launch_coop)."""
@@ -192,6 +204,9 @@ def hidden_formidable(ctx, spot: dict) -> bool:
 
 def spot_label(ctx, spot: dict) -> str:
     """A bound spot's label; formidable_reveal: unmarked drops the "formidable" word (Astra's review)."""
+    if spot.get("kind") == "encounter":
+        return exppool.encounter_objective(spot["count"], spot.get("hard", False),
+                                           (ctx.slot_data or {}).get("exp_kinds", exppool.KINDS_ALL))
     label = spot.get("label", "")
     if (ctx.slot_data or {}).get("formidable_reveal") == "unmarked" and label.startswith("formidable "):
         label = label[len("formidable "):]
@@ -257,9 +272,7 @@ def apply_church_roles(state: dict, sd: dict, checked, labels=None) -> None:
                 if label not in poi[bucket]:
                     poi[bucket].append(label)
         elif poi.get("tile", 0) // 100 == 41:
-            # Named procedural locations use the attach point, even when the native icon is offset.
-            x, z = SLOTS.get(poi.get("slot"), (poi["x"], poi["z"]))
-            loc = next((l for l, (cx, cz) in churches.items() if (cx - x) ** 2 + (cz - z) ** 2 < 25), None)
+            loc = church_location_at((poi["x"], poi["z"]), all_sites, churches)
         else:
             continue
         # A local visit can precede (or miss) the AP check. Both maps and automatic
@@ -294,8 +307,9 @@ def apply_formidable_reveal(state: dict, mode: str, revealed: bool, seen_slots=(
         if tier in ("H", "?H") and (roof or revealed):
             if poi.get("type") == "Field Boss":
                 poi["type"] = "Formidable Field Boss" if tier == "H" else "Possible formidable field boss"
-        elif not revealed and not roof and poi.get("open_checks"):
-            hidden += len(poi["open_checks"])
+        elif not revealed and not roof:
+            hidden += len(poi.get("possible_checks", [])) + len(poi["open_checks"])
+            poi["possible_checks"] = []
             poi["open_checks"] = []
     state["pois"] = keep
     if hidden:
@@ -321,6 +335,10 @@ def replaced_set_pieces(slot_data) -> List[str]:
             roles["revive_expiry_v1"] = "replaced"
     if shop_placeholder_cleanup_wanted(sd):
         roles[setpieces.SHOP_PLACEHOLDER_CLEANUP] = "replaced"  # removes bought shop placeholders in game
+    if sd.get("data_profile", "vanilla") == "vanilla":
+        flags = {f for group in (sd.get("location_flag_sets") or {}).values() for f in group}
+        if any(local in flags for _, local, _, _ in setpieces.BOSS_RECEIPTS):
+            roles[setpieces.NAMED_BOSS_WITNESSES] = "replaced"
     return sorted(s for s, r in roles.items() if r == "replaced")
 
 
@@ -328,7 +346,8 @@ def shop_placeholder_cleanup_wanted(slot_data) -> bool:
     """Any AP shop listing in this seed (shop_ap with flags): a purchase hands over a placeholder goods row (60-68),
     which the package's common events then take back out of the inventory (setpieces.SHOP_PLACEHOLDER_CLEANUP)."""
     shops = (slot_data or {}).get("shop_ap") or {}
-    return any((c or {}).get("flags") for c in shops.values() if isinstance(c, dict))
+    return bool((slot_data or {}).get("shared_merchant")) or any(
+        (c or {}).get("flags") for c in shops.values() if isinstance(c, dict))
 
 
 def launch_setpiece_choice(pkg: Path, sites: List[str]) -> str:
@@ -338,6 +357,10 @@ def launch_setpiece_choice(pkg: Path, sites: List[str]) -> str:
     "missing" (the old warning: replaced set pieces would give their normal power)."""
     if setpiece_package_ok(pkg, sites):
         return "include"
+    if setpieces.NAMED_BOSS_WITNESSES in sites:
+        prior = [s for s in sites if s != setpieces.NAMED_BOSS_WITNESSES]
+        if prior and launch_setpiece_choice(pkg, prior) in ("include", "include_old"):
+            return "include_old"
     older = [s for s in sites if s != setpieces.SHOP_PLACEHOLDER_CLEANUP]
     if older == sites:
         return "missing"
@@ -397,9 +420,9 @@ def save_dir() -> Optional[Path]:
     accounts on this PC (0.0.123: JP's main + a spare test account), the one Steam is logged into; None if that can't
     be told (Steam not running): then /launch can't prepare the seed save and the New Game path applies."""
     dirs = save_folders()
-    if len(dirs) == 1:
-        return dirs[0]
     active = steam_active_account() if dirs else None
+    if not active and len(dirs) == 1:
+        return dirs[0]
     match = [d for d in dirs if active and d.name == str(active)]
     return match[0] if len(match) == 1 else None
 
@@ -870,7 +893,7 @@ def prepare_nrhelper(slot_data: dict, seed_name: str, slot: int, save: str, sdir
     if sdir:
         pinned, plain = sdir / f"{save}.{NRHELPER_EXT}", sdir / f"{save}.sl2"
         if not pinned.exists():
-            src = plain if plain.exists() else (TEMPLATE if TEMPLATE.is_file() else None)
+            src = plain if plain.is_file() else None
             if src:
                 shutil.copy2(src, pinned)
                 bak = src.with_name(src.name + ".bak")
@@ -1080,16 +1103,22 @@ def launch_packages(ctx, trial):
             if trial:
                 trial_conflicts.append(spkg)
             packages += f'[[packages]]\nid = "nightreign-ap-setpieces"\npath = {json.dumps(str(spkg))}\n\n'
-            included = [s for s in sites if choice != "include_old" or s != setpieces.SHOP_PLACEHOLDER_CLEANUP]
+            included = (spkg / "REPLACED.txt").read_text(encoding="utf-8").split()
             logger.info(f"Nightreign: replaced set pieces included ({', '.join(included)}).")
-            if choice == "include_old":
+            if setpieces.SHOP_PLACEHOLDER_CLEANUP in sites and setpieces.SHOP_PLACEHOLDER_CLEANUP not in included:
                 logger.info("Nightreign: this package predates the AP shop placeholder cleanup, so a bought AP "
                             "listing leaves a harmless \"Archipelago Item\" in your inventory. Close the game "
                             "and run /buildmods to add it.")
+            if setpieces.NAMED_BOSS_WITNESSES in sites and setpieces.NAMED_BOSS_WITNESSES not in included:
+                logger.info("Nightreign: run /buildmods with the game closed to recognize named boss kills "
+                            "on repeated expedition tiles.")
         elif choice == "cleanup_only":
             logger.info("Nightreign: run /buildmods (with the game closed) to add the AP shop placeholder "
                         "cleanup. Without it a bought AP listing leaves a harmless \"Archipelago Item\" in "
                         "your inventory; the purchase and its check are unaffected.")
+        elif sites == [setpieces.NAMED_BOSS_WITNESSES]:
+            logger.info("Nightreign: run /buildmods with the game closed to recognize named boss kills "
+                        "on repeated expedition tiles.")
         else:
             logger.warning("Nightreign: this seed replaces set pieces (" + ", ".join(sites) + ") but their package "
                            "isn't built yet: close the game, run /buildmods, then /launch again. Without it the "
@@ -1275,7 +1304,29 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         existing_plain = bool(existing_dir and (existing_dir / f"{save}.sl2").is_file())
         existing_pinned = bool(existing_dir and (existing_dir / f"{save}.{NRHELPER_EXT}").is_file())
         helper = prepare_nrhelper(ctx.slot_data or {}, seed_id(ctx), ctx.slot, save, sdir)
-        new_seed_save = bool(sdir and not helper and not (sdir / f"{save}.sl2").exists())
+        ext = NRHELPER_EXT if helper else "sl2"
+        target = sdir / f"{save}.{ext}" if sdir else None
+        if helper and not sdir:
+            logger.error("Cannot identify the active Steam save folder for this pinned campaign. Sign into Steam and retry /launch.")
+            return False
+        new_seed_save = bool(target and not target.exists())
+        recovered_template = False
+        if helper:
+            from . import nr_save
+            account = folder_steamid(sdir)
+            if account is None or (steam_active_account() not in (None, account)):
+                logger.error("Steam account changed during campaign preparation. Retry /launch.")
+                return False
+        if helper and target.is_file():
+            journal = load_state(save)
+            # Older pinned launches copied the template verbatim but recorded a New Game start.
+            # Only finish template initialization when the seed file still exactly matches it.
+            recovered_template = bool(journal.get("verify_new_save") and not journal.get("template_start")
+                                      and TEMPLATE.is_file() and _sha256(target) == _sha256(TEMPLATE))
+            bound = nr_save.rebind_save(target, [sdir], game_running_strict, account, exts=(ext,))
+            if not bound.ok:
+                logger.error(f"Cannot verify the pinned campaign save for this Steam account: {bound.detail}")
+                return False
         if sdir is None and len(save_folders()) > 1 and not helper and (TEMPLATE.is_file()
                                                                         or base_template_path().is_file()):
             logger.warning("Nightreign: this PC has Nightreign saves for several Steam accounts and Steam doesn't say "
@@ -1284,24 +1335,37 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                            "choose New Game at the title screen.")
         if new_seed_save and mode == "" and not TEMPLATE.exists():
             install_base_template(sdir)  # 0.0.123: the shipped template, bound to this account (once)
-        use_template = bool(new_seed_save and TEMPLATE.is_file())
+        use_template = bool((new_seed_save or recovered_template) and TEMPLATE.is_file())
         cleaned = None
         shipped = shipped_template_steamid() if use_template else None
-        if use_template:
+        if use_template and not recovered_template:
             here = folder_steamid(sdir)
             if shipped is not None and here is not None and here != shipped:
-                use_template = seed_from_base(sdir / f"{save}.sl2", here)  # another account on this PC
+                use_template = seed_from_base(target, here, exts=(ext,))  # another account on this PC
             else:
-                use_template = copy_template_to_seed(sdir / f"{save}.sl2")
+                use_template = copy_template_to_seed(target)
                 # The player's own template may come from another Steam account on this PC: such a copy fails to
                 # load (live in co-op 2026-11-29, PC 1's spare account). Bind it here; on failure, New Game.
-                if use_template and not bind_seed_save(sdir, f"{save}.sl2", "sl2", "this seed's save"):
-                    _remove_quietly(sdir / f"{save}.sl2", sdir / f"{save}.sl2.bak")  # only the copy just made
+                if use_template and helper:
+                    bound = nr_save.rebind_save(target, [sdir], game_running_strict, folder_steamid(sdir), exts=(ext,))
+                    if not bound.ok:
+                        logger.error(f"Cannot prepare the pinned template: {bound.detail}")
+                        return False
+                elif use_template and not bind_seed_save(sdir, target.name, ext, "this seed's save"):
+                    _remove_quietly(target, target.with_name(target.name + ".bak"))  # only the copy just made
                     use_template = False
-        if not existing_plain and not (helper and existing_pinned):
+        if recovered_template or (not existing_plain and not (helper and existing_pinned)):
             journal = load_state(save)
             journal["verify_new_save"] = True
             journal["template_start"] = use_template  # what /launch says: Continue (template) or New Game
+            if use_template and target and target.is_file() and "result_cache_baseline" not in journal:
+                from . import native_results
+                try:
+                    records = native_results.read_records(target)
+                    journal["result_cache_baseline"] = [
+                        {"serial": r["serial"], "stamp": r["stamp"]} for r in records]
+                except native_results.READ_ERRORS as exc:
+                    logger.info("Native Journal baseline unavailable: %s", exc)
             save_state(save, journal)
             ctx.verify_new_save = True
         if use_template and shipped is not None:
@@ -1310,10 +1374,10 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                         "copy of your normal character).")
         elif use_template:
             # Option A: the new seed save only, before me3 starts (the game is closed: checked above and again here).
-            cleaned = clean_copied_character(sdir / f"{save}.sl2", "this seed's save")
+            cleaned = clean_copied_character(target, "this seed's save", exts=(ext,))
         if use_template:
             # 0.0.123: then the seed's starting Nightfarer (and their default kit), with the same game-closed rules.
-            set_seed_hero(sdir / f"{save}.sl2", ctx.slot_data or {})
+            set_seed_hero(target, ctx.slot_data or {}, exts=(ext,))
         if getattr(ctx, "verify_new_save", False):
             # Still unverified: a new save, or one whose New Game hasn't happened yet (e.g. Continue last time).
             queue = getattr(ctx, "overlay_queue", None)
@@ -1331,8 +1395,7 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                             "it cleared and asks you to quit to the title and choose Continue."
                             if (ctx.slot_data or {}).get("skip_tutorial") else
                             "New Game starts the game's tutorial; play it through to reach the Roundtable Hold.")
-                once = ("Seeds with pinned layouts (the layout helper) don't use a template, so each one needs New "
-                        "Game." if helper else
+                once = ("No usable template was available for this pinned campaign." if helper else
                         "You only need New Game once: when the new character reaches the Roundtable Hold, the client "
                         "saves it as your Archipelago template and later seeds start from it: for every new seed "
                         "after this one, just press Continue.")
@@ -1366,7 +1429,7 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         ctx.nrhelper_active = bool(helper)
         # The old param-rewrite pins never changed the roll; only use them when the seed helper isn't running.
         write_boot_params({} if helper else (ctx.slot_data or {}))
-        logger.info(f"Launching Nightreign (offline, save file {save}.sl2) ...")
+        logger.info(f"Launching Nightreign (offline, save file {save}.{ext}) ...")
         child_env = os.environ.copy()
         child_env["NIGHTREIGN_AP_CREDIT_SCOPE"] = currency.scope(seed_id(ctx), getattr(ctx, "team", 0), ctx.slot)
         if trial:
@@ -1652,14 +1715,29 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         logger.info("Recovery decision recorded." if ok else "Receipt state changed. Check /receipts again.")
         return ok
 
-    def _cmd_checks(self) -> bool:
-        """Show checks done/total by type and the count-check counters."""
+    def _cmd_checks(self, kind: str = "") -> bool:
+        """Show progress by type. Use /checks expedition for current targets, or /checks heroes for Nightfarer pairs."""
+        if kind.strip().lower() == "expedition":
+            frame = mappage.STATE or {}
+            for spot in frame.get("pool", []):
+                logger.info(f"{'Done' if spot['done'] else 'Open'}  {spot['label']} -> {spot['where']}")
+            if not frame.get("pool"):
+                logger.info("No expedition targets are visible. Enter an expedition with open checks and map information enabled.")
+            return True
+        if kind.strip().lower() == "heroes":
+            pairs = (self.ctx.slot_data or {}).get("nightfarer_wins", {}).values()
+            lines = [f"{'Done' if loc in self.ctx.checked_locations else 'Open'}  {ID_TO_LOCATION[loc]}"
+                     for loc in sorted(pairs) if loc in ID_TO_LOCATION]
+            logger.info("\n".join(lines) or "This seed has no assigned Nightfarer victories.")
+            return True
         p = self.ctx.progress()
         lines = [f"Checks: {p['done']}/{p['total']}"]
         lines += [f"  {cat}: {d}/{t}" for cat, (d, t) in sorted(p["checks"].items())]
         names = {"field": "Field bosses", "night": "Night bosses", "evergaol": "Evergaols", "flask": "Flask charges",
                  "rise": "Sorcerer's Rises", "castle_basement": "Castle basement bosses",
-                 "castle_rooftop": "Castle rooftop bosses", "condemned": "Night's Condemned"}
+                 "castle_rooftop": "Castle rooftop bosses", "condemned": "Night's Condemned",
+                 "ruins": "Ruins", "great_church": "Great churches", "camp": "Camps",
+                 "fort": "Forts", "chest": "Buried treasure chests"}
         if p["counters"]:
             lines.append("Counters: " + ", ".join(f"{names.get(k, k)} {min(v, n)}/{n}" for k, (v, n) in p["counters"].items()))
         logger.info("\n".join(lines))
@@ -1693,7 +1771,32 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         return True
 
     def _cmd_results(self, count: str = "10") -> bool:
-        """Show the last finished expeditions of this seed (AP-side result history); '/results 30' shows more."""
+        """Show recorded expeditions; /results native opens the detailed offline save view."""
+        if count.strip().lower() == "native":
+            from . import native_results
+            import webbrowser
+            ctx = self.ctx
+            if not ctx.slot or _coop_seed(ctx):
+                logger.info("Open this command from the solo campaign's connected client.")
+                return False
+            name = context_save(ctx)
+            path = native_result_save(ctx)
+            if path is None:
+                logger.info("Launch this solo seed to identify its active modded save.")
+                return False
+            try:
+                state = load_state(name)
+                rows = native_results.seed_records(native_results.read_records(path),
+                                                   state.get("results", []), state.get("result_cache_baseline"))
+                output = INSTALL_DIR / "state" / (name + "-results.html")
+                output.parent.mkdir(parents=True, exist_ok=True)
+                native_results.write_report(output, rows, str(ctx.auth))
+            except native_results.READ_ERRORS as exc:
+                logger.error("Unable to open native results: %s", exc)
+                return False
+            webbrowser.open(output.resolve().as_uri())
+            logger.info("Offline native results (%d records): %s", len(rows), output)
+            return True
         hist = load_state(context_save(self.ctx)).get(deepnight.HISTORY_KEY, [])
         if not hist:
             logger.info("No finished expeditions recorded for this seed yet.")
@@ -1860,6 +1963,8 @@ class NightreignContext(CommonContext):
         self.shop_icons = False
         self.shop_text_failed = False
         self.shop_session: Optional[str] = None  # game session (flag_man) the shop/menu bookkeeping belongs to
+        self.ordinary_icon_rows = set()
+        self.ordinary_icon_sent = {}
         self.shop_touched: Set[int] = set()  # rows that may hold non-vanilla values (written, not yet restored)
         self.talkmod_launched = False  # /launch added the Archipelago talk-menu package (Small Jar Bazaar menu)
         self.talk_written: Dict[int, object] = {}  # Armory page row -> entry in memory
@@ -2118,7 +2223,7 @@ class NightreignContext(CommonContext):
         if waiting:
             line += f" (+{len(waiting)} waiting)"
         if away:
-            line += " · away: " + ", ".join(sorted(str((players.get(p) or {}).get("name", p)) for p in away)[:3])
+            line += " Â· away: " + ", ".join(sorted(str((players.get(p) or {}).get("name", p)) for p in away)[:3])
         return line
 
     async def sync_coop(self) -> None:
@@ -2259,6 +2364,9 @@ class NightreignContext(CommonContext):
 
     def on_package(self, cmd: str, args: dict) -> None:
         if cmd == "Connected":
+            self.merchant_deals = {}
+            self._layout_frame = None
+            self.minimap_sent = None
             self.close_hero_builder()
             self.slot_data = args.get("slot_data", {})
             if config := self.slot_data.get("hero_builder"):
@@ -2311,7 +2419,8 @@ class NightreignContext(CommonContext):
                 heroes=self.unlocked_heroes,
                 # Own file: the sync loop saves its whole state dict and would undo a loadout picked meanwhile.
                 load_journal=lambda: load_state(save + ".armory"),
-                save_journal=lambda st: save_state(save + ".armory", st))
+                save_journal=lambda st: save_state(save + ".armory", st),
+                in_hold=lambda: self.rental_edit_allowed(save))
             self.armory_applied = None
             if self.slot_data.get("armory") and url:
                 logger.info(f"Nightreign: Armory at {url}armory (or type /armory): pick your starting loadouts.")
@@ -2323,6 +2432,8 @@ class NightreignContext(CommonContext):
             if missing:
                 asyncio.create_task(self.send_msgs([{"cmd": "LocationScouts", "locations": missing,
                                                      "create_as_hint": 0}]))
+        elif cmd == "RoomUpdate" and args.get("checked_locations") and getattr(self, "_layout_frame", None):
+            self.publish_layout(*self._layout_frame)
         elif cmd == "ReceivedItems" and self.hero_builder is not None:
             self.sync_builder_receipts()
         elif cmd == "RoomInfo":
@@ -2425,8 +2536,7 @@ class NightreignContext(CommonContext):
             for p in st["pois"]:
                 if p.get("type") == "Night Horde" and not p.get("open_checks"):
                     continue  # night horde spawn points: dozens per map, not places to visit (user 2026-11-23)
-                k = ("d" if p.get("killed") else "c" if p.get("open_checks") else "d" if p.get("done_checks")
-                     else "b" if p.get("bosses") else "p")
+                k = p["status"]
                 # map_info_level presence: "something is here" only, so no spot types (icons / legend) either
                 code = "." if st.get("level") == "presence" else MINIMAP_TYPE.get(p.get("type", ""), ".")
                 marks.append(f"{p['x']:.0f},{p['z']:.0f},{k},{code}")
@@ -2460,18 +2570,26 @@ class NightreignContext(CommonContext):
         if self.slot_data:
             p = self.progress()
             names = {"field": "Field", "night": "Night", "evergaol": "Evergaol", "flask": "Flask", "rise": "Rise",
-                     "castle_basement": "Basement", "castle_rooftop": "Rooftop", "condemned": "Condemned"}
+                     "castle_basement": "Basement", "castle_rooftop": "Rooftop", "condemned": "Condemned",
+                     "ruins": "Ruins", "great_church": "Great church", "camp": "Camp",
+                     "fort": "Fort", "chest": "Treasure"}
             line = f"Checks {p['done']}/{p['total']}" + "".join(
-                f" · {names.get(k, k)} {min(v, n)}/{n}" for k, (v, n) in p["counters"].items())
+                f" Â· {names.get(k, k)} {min(v, n)}/{n}" for k, (v, n) in p["counters"].items())
             party = self.coop_party_line() if _coop(self) else None
             if party:
-                line = party + " · " + line
+                line = party + " Â· " + line
         if status != self.overlay_status or line != self.overlay_progress:
             query = f"/overlay?status={q(status)}"
             if line is not None:
                 query += f"&progress={q(line)}"
             if await self.dll(query) is not None:
                 self.overlay_status, self.overlay_progress = status, line
+
+        level = self.map_level or (self.slot_data or {}).get("map_info_level", "full")
+        purchases = "\n".join(mappage.ordinary_purchases(self, level)[2]) if self.slot_data else ""
+        if purchases != getattr(self, "merchant_overlay_sent", None):
+            if await self.dll("/overlay?merchantchecks=" + q(purchases, safe="")) is not None:
+                self.merchant_overlay_sent = purchases
 
     def on_deathlink(self, data: dict) -> None:
         super().on_deathlink(data)
@@ -2511,7 +2629,7 @@ class NightreignContext(CommonContext):
                     vals[int(k)] = v
         return vals
 
-    async def read_change_log(self, state: dict, field: list, tracked: Set[int]) -> Optional[list]:
+    async def read_change_log(self, state: dict, tracked: Set[int]) -> Optional[list]:
         """Events [(ms, flag, on)] for tracked flags from the DLL's own flag-change log since the last one we
         processed, or None if the log can't be used (then we fall back to polling).
 
@@ -2528,9 +2646,9 @@ class NightreignContext(CommonContext):
         session = status.get("flag_man")
         if not session:
             return None
-        if field and f"({field[0]}, {field[0]})" not in status.get("watch", ""):
-            extra = sorted(tracked - set(field))  # night/Evergaol flags: in the default watch, re-added to be safe
-            todo = list(field) + extra
+        watched = [(int(a), int(b)) for a, b in re.findall(r"\((\d+),\s*(\d+)\)", status.get("watch", ""))]
+        todo = sorted(f for f in tracked if not any(a <= f <= b for a, b in watched))
+        if todo:
             for i in range(0, len(todo), 60):
                 await self.dll("/watch?add=" + ",".join(map(str, todo[i:i + 60])))
             await asyncio.sleep(0.6)  # let the DLL's watcher record their current values
@@ -2550,6 +2668,7 @@ class NightreignContext(CommonContext):
             state["dll_process_session"] = process
         if restarted:
             state["change_seq"] = 0
+            state.pop("site_ordered", None)
             state.pop("flask_skip_seq", None)
             state.pop("flask_request", None)
             state.pop("night_boss_ms", None)
@@ -2593,12 +2712,21 @@ class NightreignContext(CommonContext):
         Counting replays the DLL's change log (catches kills made while this client was closed); without it,
         it falls back to polling with the set of currently-ON flags persisted per seed."""
         sd = self.slot_data or {}
-        sets = {int(k): v for k, v in sd.get("location_flag_sets", {}).items()}
+        sets = setpieces.named_boss_sets(sd)
         counts = {int(k): v for k, v in sd.get("count_locations", {}).items()}
-        field = sorted(sd.get("field_flags", []))
+        site_units = site_milestones.flag_units({kind for kind, _ in counts.values()})
         if not sets and not counts and not sd.get("church_locations") and not sd.get("exp_pool") \
-                and not sd.get("deep_of_night"):
+                and not sd.get("deep_of_night") and not sd.get("nightfarer_wins"):
+            # Even a seed without counter checks can show its recorded expeditions.
+            vals = await self.read_flags([7502, 7507])
+            if vals is None:
+                return
+            day = 3 if vals.get(7507) == "1" else 2 if vals.get(7502) == "1" else 1
+            state = load_state(save_name)
+            await self.sync_stats(state, state.setdefault("counters", {}), None, day)
+            save_state(save_name, state)
             return
+        field = sorted(sd.get("field_flags", []))
         night = (7502, 7507)
         gaol_bits = (8145, 8146, 8147, 8148)
         flask_bits = FLASK_BITS
@@ -2609,9 +2737,9 @@ class NightreignContext(CommonContext):
         roof_flags, base_flags = set(castle.get("roof_flags", ())), set(castle.get("basement_flags", ()))
         condemned_bits = tuple(sd.get("condemned_bits", ()))
         set_flags = {f for flags in sets.values() for f in flags}  # field + night boss check flags
-        watch_list = sorted(set(field) | set_flags | roof_flags | base_flags)
         tracked = (set(field) | set_flags | set(night) | set(gaol_bits) | set(flask_bits) | {exppool.FLASK_REQUEST} | set(rise_bits)
                    | roof_flags | base_flags | set(condemned_bits))
+        tracked.update(site_units)
         vals = await self.read_flags(sorted(tracked))
         if vals is None:
             return
@@ -2620,10 +2748,13 @@ class NightreignContext(CommonContext):
         c = state.setdefault("counters", {"field": 0, "night": 0, "evergaol": 0})
         c.setdefault("flask", 0)
         c.setdefault("rise", 0)
-        events = await self.read_change_log(state, watch_list, tracked)
+        events = await self.read_change_log(state, tracked)
         turned_on: Set[int] = set()
         flask_pickups: list = []  # positions (or None) of church flask pickups seen this sync
         coop_events: list = []  # co-op seeds: shared world events this sync, pooled once per run (coop.py)
+        for kind, unit in site_milestones.collect(state, site_units, vals, events):
+            c[kind] = c.get(kind, 0) + 1
+            coop_events.append(coop.shared_event(kind, unit))
         counter_bits = set(gaol_bits) | set(flask_bits) | set(rise_bits) | set(condemned_bits)
 
         def coop_units() -> None:
@@ -2939,6 +3070,17 @@ class NightreignContext(CommonContext):
                 state["don_expeditions"], state["don_wins_seen"] = exped, wins
             elif exped > last:
                 won = wins > int(state.get("don_wins_seen", wins)) or won_byte > 0
+                # Only attribute a single observed victory to the hero from that expedition.
+                # A counter jump while offline can't identify the winners of intervening runs.
+                run = state.get("quit_run") or {}
+                if (exped == last + 1 and run.get("exped") == last and not run.get("don")
+                        and wins == run.get("pair_start_wins", -2) + 1):
+                    pair = run.get("nightfarer_pair")
+                    location = (self.slot_data or {}).get("nightfarer_wins", {}).get(pair)
+                    if location is not None and location not in self.checked_locations:
+                        found.append(location)
+                        state["pending_locs"] = sorted(set(state.get("pending_locs", [])) | {location})
+                        logger.info("Nightreign: %s.", ID_TO_LOCATION.get(location, location))
                 is_don = mode == 2
                 run_depth = int(state.pop("don_actual_depth", 0) or 0) or \
                     int(state.get("don_run_depth", start)) if is_don else None
@@ -2975,6 +3117,8 @@ class NightreignContext(CommonContext):
                         _coop(self).record_don(won, run_depth, run_day)
                 state["don_expeditions"], state["don_wins_seen"] = exped, wins
         quit_entry = await self.track_quit_out(state, st, exped, mode)
+        if getattr(self, "journal_in_hold", False):
+            await self.sync_native_journal(state)
         if quit_entry and quit_entry.get("don") and dn:
             # JP (Nov 28): the game never counts a quit-out, but the rating treats it as a loss at that day.
             q_depth, q_day = int(quit_entry.get("depth") or start), int(quit_entry.get("day", 1))
@@ -3047,6 +3191,7 @@ class NightreignContext(CommonContext):
         too). Seeing the Hold again with the expedition counter unchanged, on two passes in a row, records
         "quit out (Day N, kills)". A quit to desktop is recorded when the Hold is next seen (the next launch).
         A normal end raises the counter and is recorded by sync_stats instead. Returns the quit entry, if any."""
+        self.journal_in_hold = False
         run = state.get("quit_run")
         if exped < 0:
             return None
@@ -3067,6 +3212,7 @@ class NightreignContext(CommonContext):
             return None
         area = player.get("map") or ""
         if area.startswith(("m10_", "m11_")):
+            self.journal_in_hold = True
             state["quit_hold_seen"] = True
             if not run:
                 return None
@@ -3092,6 +3238,20 @@ class NightreignContext(CommonContext):
                 run = state["quit_run"] = {"exped": exped}
             state.pop("quit_seen", None)
             run["don"] = bool(run.get("don")) or mode == 2
+            if (self.slot_data or {}).get("nightfarer_wins"):
+                row = st.get("target_row", -1)
+                if (mode >= 0 and mode != 2 and 0 <= row <= 7 and row == st.get("session_target")
+                        and st.get("wins", -1) >= 0):
+                    raw_hero = await self.dll("/hero")
+                    try:
+                        hero = json.loads(raw_hero or "{}").get("hero")
+                    except ValueError:
+                        hero = None
+                    if isinstance(hero, int) and 1 <= hero <= len(NIGHTFARERS):
+                        run["nightfarer_pair"] = f"{row}/{hero}"
+                        run.setdefault("pair_start_wins", st["wins"])
+                elif row >= 0 or mode == 2:
+                    run.pop("nightfarer_pair", None)
             if mode == 2:
                 run["depth"] = int(state.get("don_actual_depth") or state.get("don_run_depth") or 0) or None
             run["day"] = max(int(run.get("day", 1)), int(state.get("run_day", 1)))
@@ -3100,6 +3260,54 @@ class NightreignContext(CommonContext):
                 if value not in (None, "", -1):
                     run[key] = value
         return None
+
+    async def sync_native_journal(self, state: dict) -> None:
+        from . import native_results
+        entries = state.get(deepnight.HISTORY_KEY, [])
+        now = time.monotonic()
+        save = context_save(self)
+        if getattr(self, "native_journal_seed", None) != save:
+            self.native_journal_seed = save
+            self.native_journal_probe_at = self.native_journal_panel_at = -100
+            self.native_journal_signature = self.native_journal_view = self.native_journal_panel = None
+        if now - self.native_journal_probe_at >= 8:
+            self.native_journal_probe_at = now
+            try:
+                path = None if _coop_seed(self) else native_result_save(self)
+                if path:
+                    signature = (path, path.stat().st_mtime_ns, len(entries), entries[-1].get("time") if entries else None)
+                    if signature != self.native_journal_signature:
+                        records = await asyncio.to_thread(native_results.read_records, path)
+                        rows = native_results.seed_records(records, entries, state.get("result_cache_baseline"))
+                        self.native_journal_view = native_results.game_history(rows)
+                        self.native_journal_signature = signature
+                else:
+                    self.native_journal_view = self.native_journal_signature = None
+            except native_results.READ_ERRORS:
+                pass  # The game can be writing this save. Retry on the next pass.
+        text, panel = self.native_journal_view or (deepnight.journal_text(entries), "")
+        if panel != self.native_journal_panel or now - self.native_journal_panel_at >= 60:
+            if await self.dll("/overlay?resulthistory=" + urllib.parse.quote(panel, safe="")) is not None:
+                self.native_journal_panel, self.native_journal_panel_at = panel, now
+        await self.sync_journal_results(entries, text)
+
+    async def sync_journal_results(self, entries: list, text: Optional[str] = None) -> None:
+        text = text or deepnight.journal_text(entries)
+        now = time.monotonic()
+        if text == getattr(self, "journal_attempt_text", None) and now - self.journal_attempt_at < 60:
+            return
+        self.journal_attempt_text, self.journal_attempt_at = text, now
+        gc, sc, mid = deepnight.RESULT_DIALOG
+        orig = urllib.parse.quote(deepnight.RESULT_DIALOG_ORIGINAL, safe="")
+        path = f"/text?gc={gc}&sc={sc}&id={mid}&original={orig}"
+        try:
+            probe = json.loads(await self.dll(path) or "{}")
+        except ValueError:
+            return
+        if not isinstance(probe, dict) or probe.get("tables") != 1 or probe.get("original_guard") is not True:
+            return  # Older DLL, another language/version, or an ambiguous match: /results remains available.
+        if probe.get("ok") is True and probe.get("text") != text:
+            await self.dll(f"{path}&tidx=0&set={urllib.parse.quote(text, safe='')}")
 
     async def sync_don_menu_text(self, dn: dict, lo: int, hi: int, depth: int, c: dict, rating: int,
                                  state: dict) -> None:
@@ -3267,12 +3475,41 @@ class NightreignContext(CommonContext):
             if found:
                 self.announce_pool(found)
         cands, how, attempt = self._layout_observation
-        field_on = set(attempt.get("kills", []))
-        positions = {int(k): v for k, v in attempt.get("positions", {}).items()}
         if not attempt:
             self.kill_pos.clear()
             self.church_visited.clear()
             await self.apply_pins()
+        pool_candidates = cands
+        if len({layout.PATTERNS[c][0] for c in cands}) > 1 and player.get("map") and not in_hold:
+            stats = await self.coop_stats()
+            display_candidates = layout.candidates_for_target(cands, stats)
+            if display_candidates != cands:
+                cands, how = display_candidates, how + "+target"
+        if len(cands) > 1 and player.get("map") and not in_hold:
+            pin = expedition_seed(self.slot_data or {}, seed_id(self), self.slot or 0)
+            display_candidates = layout.candidates_for_native(cands, player, pin)
+            if display_candidates != cands:
+                cands, how = display_candidates, how + "+native"
+        self._layout_frame = (cands, how, attempt, binds, on, reveal_mode, revealed, player, pool_candidates)
+        self.publish_layout(*self._layout_frame)
+        await self.sync_minimap()
+        level = self.map_level or (self.slot_data or {}).get("map_info_level", "full")
+        # Connected scouts missing locations. Recover bought shop labels too when joining an existing room.
+        if level == "full" and (self.slot_data or {}).get("shop_ap") and self.server:
+            connection = (self.server, seed_id(self), self.slot)
+            if getattr(self, "_shop_map_scout", None) != connection:
+                flags = {f for cfg in self.slot_data["shop_ap"].values() for f in cfg["flags"]}
+                flags.update((self.slot_data.get("shared_merchant") or {}).get("flags", ()))
+                bought = [loc for loc, f in self.location_flags.items() if f in flags
+                          and loc in self.checked_locations and loc not in self.locations_info]
+                if bought:
+                    await self.send_msgs([{"cmd": "LocationScouts", "locations": bought, "create_as_hint": 0}])
+                self._shop_map_scout = connection
+
+    def publish_layout(self, cands, how, attempt, binds, on, reveal_mode, revealed, player, pool_candidates) -> None:
+        """Rebuild both map views from the last observed expedition and current server acknowledgments."""
+        field_on = set(attempt.get("kills", []))
+        positions = {int(k): v for k, v in attempt.get("positions", {}).items()}
         sets = {int(k): v for k, v in (self.slot_data or {}).get("location_flag_sets", {}).items()}
         flag_checks: Dict[int, list] = {}
         for loc, flags in sets.items():
@@ -3295,12 +3532,23 @@ class NightreignContext(CommonContext):
                 label = labels.get(loc, str(loc))
                 where = ("a formidable field boss (revealed on Day 2)" if hidden_formidable(self, spot)
                          else spot_label(self, spot))
+                if spot["kind"] == "encounter":
+                    hard = spot.get("hard", False)
+                    where = exppool.encounter_objective(spot["count"], hard,
+                        (self.slot_data or {}).get("exp_kinds", exppool.KINDS_ALL),
+                        len(attempt.get("hard_tiles" if hard else "boss_tiles", ())))
                 state["pool"].append({"label": label, "where": where, "done": done})
-                if done:
-                    continue
                 for poi in state["pois"]:
                     if spot["kind"] in ("tile", "church") and poi["slot"] == spot["slot"]:
-                        poi["open_checks"] = poi["open_checks"] + [label]
+                        bucket = "done_checks" if done else "open_checks"
+                        poi[bucket].append(label)
+                        if done:
+                            poi["all_named_done"] = True
+            sd = self.slot_data or {}
+            exppool.mark_fallback_spots(state, attempt, binds, set(self.checked_locations),
+                                        sd.get("exp_kinds", exppool.KINDS_ALL),
+                                        sd.get("great_hollow", sd.get("forsaken_hollows", True)),
+                                        sd.get("basement_counts_as_hard", True), patterns=pool_candidates)
         apply_formidable_reveal(state, reveal_mode, revealed, self.formidable_slots_seen, on)
         layout.apply_native_map_points(state, on)
         apply_church_roles(state, self.slot_data or {}, set(self.checked_locations), labels)
@@ -3308,16 +3556,6 @@ class NightreignContext(CommonContext):
             state["player"] = player.get("world")
         level = self.map_level or (self.slot_data or {}).get("map_info_level", "full")
         state = layout.redact(state, level)
-        # Connected scouts missing locations. Recover bought shop labels too when joining an existing room.
-        if level == "full" and (self.slot_data or {}).get("shop_ap") and self.server:
-            connection = (self.server, seed_id(self), self.slot)
-            if getattr(self, "_shop_map_scout", None) != connection:
-                flags = {f for cfg in self.slot_data["shop_ap"].values() for f in cfg["flags"]}
-                bought = [loc for loc, f in self.location_flags.items() if f in flags
-                          and loc in self.checked_locations and loc not in self.locations_info]
-                if bought:
-                    await self.send_msgs([{"cmd": "LocationScouts", "locations": bought, "create_as_hint": 0}])
-                self._shop_map_scout = connection
         state["shops"] = mappage.shop_inventory(self, level)
         state["progress"] = self.progress()
         state["deep_night"] = self.deep_night_page()
@@ -3581,6 +3819,39 @@ class NightreignContext(CommonContext):
             logger.info(f"Nightreign: Noklateo Revive ready ({received - used} left): you get it once your next "
                         "expedition's Day 1 starts.")
 
+    async def sync_garb_vouchers(self) -> None:
+        vouchers = (self.slot_data or {}).get("garb_vouchers")
+        if not vouchers:
+            return
+        from .garbs import GARBS
+        session = await self.shop_session_check()
+        if not session:
+            return
+        if session != getattr(self, "garb_session", None):
+            self.garb_session, self.garb_written = session, {}
+            self.dresser_ready = False
+        received = {item.item for item in self.items_received}
+        writes, changed = [], {}
+        for goods, _, _, _, rows in GARBS:
+            if str(goods) not in vouchers:
+                continue
+            owned = vouchers[str(goods)] in received
+            if self.garb_written.get(goods) == owned:
+                continue
+            for row in rows:
+                writes.append((row, shopap.F_VALUE, "u32", 0))
+                writes.append((row, shopap.F_RELEASE, "u32", FLAG_ALWAYS_ON if owned else FLAG_ALWAYS_OFF))
+            changed[goods] = owned
+        if writes and await self.param_writes("ShopLineupParam", writes):
+            self.garb_written.update(changed)
+        if not self.dresser_ready and any(self.garb_written.values()):
+            flags = await self.read_flags([6050])
+            if flags and flags.get(6050) == "1":
+                self.dresser_ready = True
+            elif flags and flags.get(6050) == "0":
+                reply = await self.dll("/set?id=6050&v=1")
+                self.dresser_ready = bool(reply and '"ok":true' in reply)
+
     async def sync_chalices(self) -> None:
         """chalice_unlocks: ap_items: a relic vessel is selectable only when its item arrived: AntiqueStandParam row
         +0x0C (signed unlock flag, CS::AntiqueStandParam::CalcCanUse; Astra task 23) -> 6001 (always on) when received,
@@ -3669,12 +3940,21 @@ class NightreignContext(CommonContext):
             self.solo_session = session  # unexpected game build: leave it alone
             logger.debug(f"Nightreign: One-player default skipped: {res.get('error')}")
 
+    def rental_edit_allowed(self, save) -> bool:
+        """The browser server is a separate thread. A stale page cannot change a paid kit during an expedition."""
+        if not getattr(self, "armory_rental_ready", False) or context_save(self) != save:
+            return False
+        try:
+            return json.loads(_get("/player") or "{}").get("map") == HOLD_MAP
+        except ValueError:
+            return False
+
     async def check_loadout_reset(self) -> None:
         """armory_loadout_reset: when the player comes back to the Roundtable Hold from an expedition, clear the
         Armory loadouts (they were applied to that run's starting kit already)."""
         sd = self.slot_data or {}
         api = mappage.ARMORY_API
-        if not (sd.get("armory") and sd.get("armory_loadout_reset") and api):
+        if not (sd.get("armory") and api and (sd.get("armory_loadout_reset") or api.paid())):
             return
         r = await self.dll("/player")
         try:
@@ -3685,6 +3965,32 @@ class NightreignContext(CommonContext):
             return
         in_hold = area.startswith(("m10_", "m11_"))
         self.loadout_area_hold = in_hold
+        if api.paid():
+            # Only the actual Hold is a rental checkout. Spirit Shelter / title transitions cannot restock it.
+            in_hold = area == HOLD_MAP
+            stats = await self.dll("/stats") if in_hold else None
+            try:
+                total = json.loads(stats).get("expeditions") if stats else None
+            except ValueError:
+                total = None
+            if not isinstance(total, int) or total < 0:
+                total = None
+            restock = api.rental_transition(area.startswith("m6"), in_hold, total)
+            self.armory_rental_ready = in_hold and total is not None and not restock
+            if restock and in_hold and total is not None:
+                flags = tuple(sd["armory_rental_flags"].values())
+                bits = await self.read_flags(flags)
+                if not bits or any(bits.get(f) not in ("0", "1") for f in flags):
+                    return
+                for flag in flags:
+                    if bits[flag] == "1":
+                        answer = await self.dll(f"/set?id={flag}&v=0")
+                        if not answer or '"ok":true' not in answer:
+                            return
+                api.finish_restock()
+                self.armory_rental_ready = True
+                self.overlay_queue.append(("Armory: rentals expired. Choose your next loadout at the Bazaar.", "info"))
+            return
         # Only a real expedition counts (live 2026-11-28, smoke-117): quit to title + Continue and the first save
         # load after /launch also pass through a non-Hold area, and clearing there wiped a pick made in the Hold
         # before the player departed. Expeditions run on the m6x field maps (Limveld m60).
@@ -3941,7 +4247,7 @@ class NightreignContext(CommonContext):
                 if have is not None and have >= qty:
                     ops[str(gid)] = {"hero": hero, "status": "present", "have": have}
                     save_state(name, j)
-                    logger.info(f"Nightreign: Armory: {label} x{have} is already in the pouch; not given.")
+                    logger.info(f"Nightreign: Armory: inventory already contains {label} x{have}.")
                     continue
                 give = qty - (have or 0)
                 e = ops[str(gid)] = {"hero": hero, "qty": give, "attempt": 0, "status": "pending",
@@ -3959,8 +4265,8 @@ class NightreignContext(CommonContext):
                     e.update(status="given", at=time.time(), after=res.get("after"))
                     save_state(name, j)
                     logger.info(f"Nightreign: Armory: {label} x{e['qty']} given for this expedition "
-                                f"(op {e['op']}, pouch {res.get('before')} -> {res.get('after')}).")
-                    self.overlay_queue.append((f"Armory: {label} delivered", "item"))
+                                f"(op {e['op']}, inventory {res.get('before')} -> {res.get('after')}).")
+                    self.overlay_queue.append((f"Armory: {label} inventory count {res.get('after')}", "item"))
                 elif res.get("terminal"):
                     e.update(status="failed", error=res.get("error"))
                     save_state(name, j)
@@ -4147,6 +4453,7 @@ class NightreignContext(CommonContext):
         rows = sd.get("expedition_rows")
         # expedition_check_difficulty / progression_on_hard_bosses (0.0.74): which spots this run's checks take
         tiering = {"tier_mode": sd.get("exp_tier_mode", "any"), "prog": sd.get("exp_prog", []),
+                   "permits": sd.get("exp_permits", ()),
                    "basement_hard": bool(sd.get("basement_counts_as_hard", True))}
         on = flags_on | field_on
         announced = {}
@@ -4211,6 +4518,16 @@ class NightreignContext(CommonContext):
                                                    visits=self.church_visited, allowed_rows=rows, **tiering)
         announced.update(new)
         attempt = book.get("attempt", {})
+        shared = sd.get("shared_merchant")
+        if shared and attempt and candidates and not in_hold:
+            if "merchant_deals" not in attempt:
+                done = checked | self.pending_locs()
+                used = {self.location_flags[loc] for loc in done if loc in self.location_flags}
+                attempt["merchant_deals"] = shopap.deal_merchants(
+                    shared, seed, slot, book["number"], set(shared["flags"]) - used)
+            self.merchant_deals = attempt["merchant_deals"]
+        elif in_hold or not attempt:
+            self.merchant_deals = {}
         if co and attempt.get("unconfirmed") and attempt.get("binds"):
             co.offer_binds(attempt.get("row"), attempt.get("pattern"), attempt["binds"])
             await self.coop_flush()
@@ -4254,6 +4571,8 @@ class NightreignContext(CommonContext):
         else:
             lines = [(labels.get(loc, str(loc)) if level == "full" else layout.strip_item(labels.get(loc, str(loc))))
                      + f" -> {spot_label(self, s)}" for loc, s in binds.items()]
+            if any(s["kind"] == "encounter" for s in binds.values()):
+                lines.append("Repeat copies of the same encounter layout count once. Try different landmarks.")
         for line in lines:
             logger.info(f"Nightreign: {line}")
             self.overlay_queue.append((line, "hint"))
@@ -4394,9 +4713,11 @@ class NightreignContext(CommonContext):
                 ("Expedition checks", (" Expedition: Check ",))]
         out: Dict[str, list] = {}
         checked, missing = set(self.checked_locations), set(self.missing_locations)
+        farer_wins = set((self.slot_data or {}).get("nightfarer_wins", {}).values())
         for loc in checked | missing:
             name = ID_TO_LOCATION.get(loc, "")
-            cat = next((c for c, keys in cats if any(k in name for k in keys)), "Other")
+            cat = ("Nightfarer victories" if loc in farer_wins else
+                   next((c for c, keys in cats if any(k in name for k in keys)), "Other"))
             out.setdefault(cat, [0, 0])
             out[cat][1] += 1
             out[cat][0] += loc in checked
@@ -4407,7 +4728,12 @@ class NightreignContext(CommonContext):
         sd = self.slot_data or {}
         targets = {}
         for _, (key, n) in (sd.get("count_locations") or {}).items():
-            targets[key] = max(targets.get(key, 0), n)
+            targets.setdefault(key, []).append(n)
+        tiered = set(sd.get("tiered_milestones", ()))
+        for key, milestones in targets.items():
+            latest = counters.get(key, 0)
+            cap = max(milestones)
+            targets[key] = min((n for n in milestones if n > latest), default=cap) if key in tiered else cap
         return {"checks": out, "counters": {k: [counters.get(k, 0), targets[k]] for k in sorted(targets)},
                 "done": len(checked), "total": len(checked | missing)}
 
@@ -4501,6 +4827,7 @@ class NightreignContext(CommonContext):
         sd = self.slot_data or {}
         custom = set((sd.get("orb_ap") or {}).get("flags") or [])
         custom |= {f for cfg in (sd.get("shop_ap") or {}).values() for f in cfg.get("flags", [])}
+        custom.update((sd.get("shared_merchant") or {}).get("flags", ()))
         if scarabap.config(sd):
             custom.add(scarabap.config(sd)["flag"])
         flag_loc = {f: loc for loc, f in self.location_flags.items()}
@@ -4564,20 +4891,34 @@ class NightreignContext(CommonContext):
         if not self.talk_written and not getattr(self, "talk_flags_reset", False):
             # New game session: the menu flags are still ON in the save from last time, so the menu would show
             # before its labels / rows exist (live 2026-11-22: "?EventTextForTalk?" and a page of leftover rows).
-            for flag in (talkmenu.ARMORY_MENU_FLAG, talkmenu.SHOP_MENU_FLAG, *(p[3] for p in talkmenu.PAGES.values())):
+            for flag in (talkmenu.ARMORY_MENU_FLAG, talkmenu.SHOP_MENU_FLAG, talkmenu.OVERFLOW,
+                         talkmenu.WANT_MORE, talkmenu.SHOWING_MORE, *(p[3] for p in talkmenu.PAGES.values())):
                 await self.dll(f"/set?id={flag}&v=0")
+            self.talk_more_weapons = False
             self.talk_flags_reset = True
         await self.prime_talk_labels()
+        overflow = False
+        requested_more = False
         if armory_on:
-            entries = talkmenu.entry_list(api.unlocked())
-            new, writes = talkmenu.plan(entries, self.talk_written)
+            unlocked = api.unlocked()
+            overflow = len(unlocked["weapon"]) > len(talkmenu.PAGE_ROWS["weapon"])
+            if overflow:
+                request = await self.dll(f"/flags?ids={talkmenu.WANT_MORE}")
+                if request not in (f"{talkmenu.WANT_MORE}=0", f"{talkmenu.WANT_MORE}=1"):
+                    return
+                requested_more = request.endswith("=1")
+            entries = talkmenu.entry_list(unlocked, getattr(self, "talk_more_weapons", False))
+            new, writes = talkmenu.plan(entries, self.talk_written, api if api.paid() else None)
             if writes and not await self.param_writes("ShopLineupParam", writes):
                 return  # params not ready (or an old in-game client): menu stays off, retry next sync
             self.talk_written = new
         # Only offer a page once it's ready: labels written, Armory rows written, Bazaar slot names written.
         ready = self.talk_labels_done
         shop_named = bool(open_goods) and all(g in self.shop_texts for g in open_goods)
-        want = {talkmenu.ARMORY_MENU_FLAG: armory_on and ready and bool(self.talk_written),
+        available = armory_on and (not api.paid() or getattr(self, "armory_rental_ready", False))
+        want = {talkmenu.ARMORY_MENU_FLAG: available and ready and bool(self.talk_written),
+                talkmenu.OVERFLOW: overflow and ready,
+                talkmenu.SHOWING_MORE: overflow and getattr(self, "talk_more_weapons", False),
                 talkmenu.SHOP_MENU_FLAG: ready and shop_named}
         for kind, (_lo, _hi, _title, page_flag) in talkmenu.PAGES.items():  # submenu entry per non-empty page
             want[page_flag] = armory_on and any(e is not None and e[0] == kind for e in self.talk_written.values())
@@ -4587,7 +4928,7 @@ class NightreignContext(CommonContext):
             if vals.get(str(flag)) not in (None, "", "1" if on else "0"):
                 await self.dll(f"/set?id={flag}&v={int(on)}")
         await self.shop_page_hints(bazaar, flag_loc)
-        if not armory_on:
+        if not available:
             return
         shown = [talkmenu.ROW_FLAG[row] for row, entry in self.talk_written.items() if entry is not None]
         if not shown:
@@ -4598,6 +4939,29 @@ class NightreignContext(CommonContext):
         except ValueError:
             hero = -1
         await self.armory_titles(api, hero)
+        if api.paid():
+            if hero not in dict(api.heroes()):
+                return
+            # Scan every unlocked entry, including purchases made just before paging or reconnecting.
+            items = {(api.rental_flag(kind, gid)): (kind, gid) for kind, gids in unlocked.items() for gid in gids}
+            flags = await self.read_flags(items)
+            if flags is None:
+                return
+            already = set(api.journal().get("armory_rentals", ()))
+            for flag, entry in items.items():
+                if flag not in already and flags.get(flag) == "1":
+                    message = api.accept_rental(hero, *entry)
+                    if message:
+                        self.overlay_queue.append((message, "item"))
+                        logger.info(message)
+            if requested_more != getattr(self, "talk_more_weapons", False):
+                entries = talkmenu.entry_list(unlocked, requested_more)
+                new, writes = talkmenu.plan(entries, self.talk_written, api)
+                if not writes or await self.param_writes("ShopLineupParam", writes):
+                    self.talk_written = new
+                    self.talk_more_weapons = requested_more
+                    await self.dll(f"/set?id={talkmenu.SHOWING_MORE}&v={int(requested_more)}")
+            return
         stuck = self.__dict__.setdefault("armory_stuck", set())
         # Picks whose flag reset we sent but couldn't read back: 0 now = that reset landed, so the pick is applied
         # now; 1 = it didn't, and the pick is handled below like a new one. Either way it toggles exactly once.
@@ -4627,6 +4991,15 @@ class NightreignContext(CommonContext):
             else:
                 unconfirmed.add(flag)  # no answer: settle it on the next sync
         if not apply:
+            # The talk script waits outside the shop while its requested page is being installed.
+            # Drain any purchase from the page it just closed before reusing the same row flags.
+            if (not picked and not unconfirmed and requested_more != getattr(self, "talk_more_weapons", False)):
+                entries = talkmenu.entry_list(unlocked, requested_more)
+                new, writes = talkmenu.plan(entries, self.talk_written)
+                if not writes or await self.param_writes("ShopLineupParam", writes):
+                    self.talk_written = new
+                    self.talk_more_weapons = requested_more
+                    await self.dll(f"/set?id={talkmenu.SHOWING_MORE}&v={int(requested_more)}")
             return
         for flag in apply:
             entry = self.talk_written.get(talkmenu.FLAG_ROW.get(flag))
@@ -4698,6 +5071,10 @@ class NightreignContext(CommonContext):
                 self.shop_touched = set(saved.get("touched") or [])
             else:
                 self.shop_assigned, self.shop_touched = {}, set()
+            self.ordinary_icon_rows = (set(saved.get("ordinary_icon_rows", ())) & shopap.ORDINARY_ICONS.keys()
+                                       if saved.get("session") == session else set())
+            self.ordinary_icon_sent = {}
+            self.shop_offer_flags = {}  # the first deal after a restart rewrites even retained rows
             self.shop_texts, self.shop_icons, self.shop_text_failed = {}, False, False
             self.shop_icon_sent = {}
             self.talk_written, self.talk_labels_done = {}, False
@@ -4712,8 +5089,34 @@ class NightreignContext(CommonContext):
         save_name = context_save(self)
         st = load_state(save_name)
         st["shop_book"] = {"session": self.shop_session, "touched": sorted(self.shop_touched),
+                           "ordinary_icon_rows": sorted(self.ordinary_icon_rows),
                            "assigned": {sh: {str(k): r for k, r in a.items()} for sh, a in self.shop_assigned.items()}}
         save_state(save_name, st)
+
+    async def sync_ordinary_icons(self, flag_loc, done, borrowed):
+        # Restore any icons left by a previous companion. Ordinary stock keeps its native art.
+        desired = {}
+        # Borrowed rows get their full AP lineup record, including its own icon policy.
+        # Forget their previous mark so a later release restores the ordinary icon.
+        for row in borrowed:
+            self.ordinary_icon_sent.pop(row, None)
+        restore = self.ordinary_icon_rows - desired.keys() - borrowed
+        updates = {row: icon for row, icon in desired.items() if self.ordinary_icon_sent.get(row) != icon}
+        updates.update({row: shopap.ORDINARY_ICONS[row][1] & 0xffffffff for row in restore})
+        if not updates:
+            return
+        # Record all potentially changed rows before sending a batch; failed or interrupted writes are retried.
+        self.ordinary_icon_rows.update(updates)
+        self.save_shop_book()
+        success = await self.param_writes("ShopLineupParam", (
+            (row, shopap.F_ICON, "u32", icon) for row, icon in updates.items()))
+        if success:
+            self.ordinary_icon_sent.update(updates)
+            self.ordinary_icon_rows.difference_update(restore)
+            self.save_shop_book()
+        else:
+            for row in updates:
+                self.ordinary_icon_sent.pop(row, None)
 
     def shop_open(self, shop: str, cfg: dict) -> Set[int]:
         """Slot indices of an AP shop that are for sale now (bazaar_stock_listings hides the last ones until their
@@ -4745,14 +5148,16 @@ class NightreignContext(CommonContext):
 
     async def sync_shop(self) -> None:
         """merchant_ap_items / wandering_merchant_ap_items / bazaar_ap_items: AP items for sale in the game's own shops (see shopap.py)."""
-        cfg = {k: dict(v) for k, v in ((self.slot_data or {}).get("shop_ap") or {}).items() if v.get("flags")}
-        if not cfg and not self.shop_touched:
-            return
+        cfg = {k: v for k, v in shopap.shop_configs(
+            self.slot_data or {}, getattr(self, "merchant_deals", {})).items() if v.get("flags")}
         if await self.shop_session_check() is None:
             return
         if getattr(self, "talkmod_launched", False) and "bazaar" in cfg:
             cfg["bazaar"]["block"] = shopap.AP_PAGE_BLOCK  # "Archipelago Shop" page instead of borrowed Bazaar rows
         flag_loc = {f: loc for loc, f in self.location_flags.items()}
+        if not cfg and not self.shop_touched and not self.ordinary_icon_rows and not (
+                getattr(self, "ap_icon_launched", False) and flag_loc.keys() & shopap.MERCHANT_ROWS.keys()):
+            return
         want = shopap.watched_flags({c["block"] for c in cfg.values()})
         r = await self.dll("/flags?ids=" + ",".join(map(str, sorted(want)))) if want else ""
         if r is None:
@@ -4789,6 +5194,9 @@ class NightreignContext(CommonContext):
                 self.save_shop_book()
             else:
                 return  # retry the entire idempotent batch before making its page available
+        for row in restore_rows:
+            self.ordinary_icon_sent.pop(row, None)  # restoring the full vanilla row also restored iconId
+        await self.sync_ordinary_icons(flag_loc, done, keep)
         for shop in list(self.shop_assigned):
             if shop not in cfg:
                 del self.shop_assigned[shop]
@@ -4798,6 +5206,9 @@ class NightreignContext(CommonContext):
             # An assigned row whose twin we never wrote (assignment from before twins existed, kept across a
             # reconnect to the same game) is written again, twin included (Astra's review).
             write = sorted(set(write) | {r for r in new.values() if shopap.twin(r) and shopap.twin(r) not in self.shop_touched})
+            last_flags = self.__dict__.setdefault("shop_offer_flags", {}).get(shop)
+            if shop in getattr(self, "merchant_deals", {}) and last_flags != c["flags"]:
+                write = sorted(new.values())  # a retained row can now point to a different AP stock counter
             by_row = {row: k for k, row in new.items()}
             ok = True
             for row in write:
@@ -4817,6 +5228,7 @@ class NightreignContext(CommonContext):
                 continue  # params not loaded yet (or an old in-game client): keep the old plan, retry next sync
             if displaced:
                 logger.info(f"Nightreign: {shop} shop has no hidden row left; an AP item replaced a vanilla one.")
+            self.shop_offer_flags[shop] = list(c["flags"])
             self.shop_assigned[shop] = new
             self.save_shop_book()
             # Shared placeholder goods (Bazaar + Wandering Merchant): only the shop reachable where the player is
@@ -4941,7 +5353,9 @@ class NightreignContext(CommonContext):
 
     async def sync_orbs(self) -> None:
         """orb_ap_items: an AP card on card 2 of field-boss dormant power orbs (see orbap.py)."""
-        flags = list(((self.slot_data or {}).get("orb_ap") or {}).get("flags") or [])
+        cfg = (self.slot_data or {}).get("orb_ap") or {}
+        flags = list(cfg.get("flags") or [])
+        chance = cfg.get("offer_chance")
         st = self.__dict__.setdefault("orb_state", {})
         if not flags and not st.get("orig") and not (load_state(context_save(self))
                                                      .get("orb_book") or {}).get("orig"):
@@ -4998,8 +5412,10 @@ class NightreignContext(CommonContext):
         if "orig" not in st:
             lots = {}
             for row in orbap.card_rows(((self.slot_data or {}).get("orb_ap") or {}).get("extra_lots") or ()):
-                w = await self._param_words("ItemLotParam_enemy", row, (orbap.L_ID, orbap.L_CAT, orbap.L_POINTS,
-                                                                        orbap.L_FLAG))
+                offsets = (orbap.L_ID, orbap.L_CAT, orbap.L_POINTS, orbap.L_FLAG)
+                if chance is not None:
+                    offsets += orbap.WEIGHTED_OFFSETS
+                w = await self._param_words("ItemLotParam_enemy", row, offsets)
                 if w is None:
                     return  # params not loaded yet (or an old in-game client): retry next sync
                 lots[row] = w
@@ -5015,7 +5431,7 @@ class NightreignContext(CommonContext):
             template = await self._param_words("SpEffectParam", orbap.SPEFFECT_TEMPLATE)
             if buff is None or goods is None or sp is None or template is None:
                 return
-            if any(w[orbap.L_ID] == P for w in lots.values()):
+            if any(w[orbap.L_ID] == P or w.get(orbap.L_ID + 12) == P for w in lots.values()):
                 return  # rows already hold our card (client restarted while the game ran): originals unknown, wait
             changed = {o for o, v in template.items() if o != orbap.SPEFFECT_NAME_OFF and sp.get(o) != v}
             st["orig"] = {"lots": lots, "evergaol": ev, "buff": buff, "icon": goods[orbap.G_ICON] & 0xFFFF,
@@ -5051,10 +5467,12 @@ class NightreignContext(CommonContext):
             st["prepared"], st["icon"] = True, icon
         if st.get("placed") != live:
             rows = orbap.card_rows(((self.slot_data or {}).get("orb_ap") or {}).get("extra_lots") or ())
-            if not await self.param_writes("ItemLotParam_enemy", orbap.lot_writes(live, rows)):
+            writes = (orbap.lot_writes(live, rows) if chance is None else
+                      orbap.weighted_lot_writes(live, st["orig"]["lots"], chance))
+            if not writes or not await self.param_writes("ItemLotParam_enemy", writes):
                 return
             st["placed"] = live
-            logger.info(f"Nightreign: the next field-boss dormant power orb offers \"{texts[0]}\".")
+            logger.info(f'Nightreign: eligible orbs can offer "{texts[0]}".')
         if st.get("texts") != texts:
             gc, sc = orbap.BUFF_TEXT
             if "name_idx" not in st:  # which copy of the 110/270 signature is the name table (the other: info)
@@ -5459,6 +5877,8 @@ class NightreignContext(CommonContext):
         if not self.dll_ok:
             logger.info("Nightreign: connected to the in-game client.")
             self.overlay_status = self.overlay_progress = None  # new game session: resend overlay header
+            self.minimap_sent = None
+            self.merchant_overlay_sent = None
             self.ability_sent = None  # and re-apply skill/ult locks (the DLL starts unlocked)
             self.hero_guard_sent = None  # and the hero guard
             self.native_cap_sent = self.don_depth_sent = None  # Level Unlocks cap / Deep of Night depth (0.0.115)
@@ -5501,6 +5921,7 @@ class NightreignContext(CommonContext):
             await self.prime_talk_labels()
         await self.sync_remembrance_locks()
         await self.sync_chalices()
+        await self.sync_garb_vouchers()
 
         # Flags only mean something once a save is loaded.
         loaded = await self.dll(f"/flags?ids={SAVE_LOADED_FLAG}")

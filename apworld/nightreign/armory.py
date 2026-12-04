@@ -23,7 +23,7 @@ from .armory_data import ARMORY_GOODS, ARMORY_TALISMANS, ARMORY_WEAPONS, KIT_FIE
 
 PREFIX = "Armory: "
 SLOT_ITEM = "Armory Slot"
-RARITY_NAMES = ("Common", "Uncommon", "Rare", "Legendary")
+RARITY_NAMES = ("Normal / White", "Rare / Blue", "Epic / Purple", "Legendary / Gold")
 
 # Item IDs come from the game IDs, so regenerating the table after a patch never moves existing IDs.
 # (BASE_ID + these offsets; the sequential items sit far below 0x100000.)
@@ -187,12 +187,14 @@ class Armory:
     def __init__(self, received_names: Callable[[], List[str]], slot_data: Callable[[], dict],
                  load_state: Callable[[], dict], save_state: Callable[[dict], None],
                  heroes: Callable[[], List[Tuple[int, str]]], load_journal: Optional[Callable[[], dict]] = None,
-                 save_journal: Optional[Callable[[dict], None]] = None):
+                 save_journal: Optional[Callable[[dict], None]] = None,
+                 in_hold: Optional[Callable[[], bool]] = None):
         self.received_names = received_names  # every received item name, with repeats
         self.slot_data = slot_data
         self.load_state = load_state
         self.save_state = save_state
         self.heroes = heroes                  # [(hero row 1..10, name)] the player has unlocked
+        self.in_hold = in_hold
         # Own file (armory lab, 2026-11-25): the client's sync loop loads the whole state file, awaits the game and
         # saves its older copy, which would undo a loadout picked on the page meanwhile.
         self.load_journal, self.save_journal = load_journal, save_journal
@@ -221,8 +223,24 @@ class Armory:
     def main_hand(self) -> bool:
         return bool((self.slot_data() or {}).get("armory_main_hand"))
 
+    def paid(self) -> bool:
+        return bool((self.slot_data() or {}).get("armory_equip_prices"))
+
+    def rental_flag(self, kind, gid):
+        return self.slot_data()["armory_rental_flags"][f"{kind}/{gid}"]
+
+    def equip_price(self, kind, gid):
+        if not self.paid() or kind not in self.slot_data().get("armory_priced_kinds", ("weapon", "goods", "talisman")):
+            return 0
+        table = {"weapon": ARMORY_WEAPONS, "talisman": ARMORY_TALISMANS, "goods": ARMORY_GOODS}[kind]
+        tier = ("normal", "rare", "epic", "legendary")[table[gid][-1]]
+        return self.slot_data()["armory_equip_prices"][tier]
+
     def unlocked(self) -> Dict[str, List[int]]:
         names = set(self.received_names())
+        bundles = (self.slot_data() or {}).get("armory_bundles", {})
+        for bundle in names.intersection(bundles):
+            names.update(bundles[bundle])
         out: Dict[str, List[int]] = {"weapon": [], "goods": [], "talisman": []}
         for n in names:
             if n in ENTRIES:
@@ -269,6 +287,7 @@ class Armory:
 
     def snapshot(self) -> dict:
         unl = self.unlocked()
+        rentals = set(self.journal().get("armory_rentals", ())) if self.paid() else set()
         label = {"weapon": lambda g: f"{ARMORY_WEAPONS[g][0]} ({RARITY_NAMES[min(ARMORY_WEAPONS[g][2], 3)]})",
                  "goods": lambda g: ARMORY_GOODS[g][0] + (f" ×{stack(g)}" if stack(g) > 1 else ""),
                  "talisman": lambda g: ARMORY_TALISMANS[g][0]}
@@ -279,7 +298,10 @@ class Armory:
             "main_hand": self.main_hand(),
             "heroes": [[h, n] for h, n in self.heroes()],
             "slot_defs": [[k, kind, lab] for k, _f, kind, lab in SLOTS if k != "R1" or self.main_hand()],
+            "paid": self.paid(),
             "unlocked": {kind: [[g, label[kind](g)] for g in gids] for kind, gids in unl.items()},
+            "rentals": {f"{kind}/{g}": [self.equip_price(kind, g), self.rental_flag(kind, g) in rentals]
+                        for kind, gids in unl.items() for g in gids} if self.paid() else {},
             "loadouts": {str(h): lo for h, lo in self.loadouts().items()},
         }
 
@@ -308,18 +330,38 @@ class Armory:
             return f"{len(picks)} slots filled but only {self.slots_total()} Armory slots unlocked."
         return None
 
-    def save(self, hero: int, loadout: Dict[str, int]) -> dict:
+    def save(self, hero: int, loadout: Dict[str, int], *, purchase=None) -> dict:
         with self.lock:
             err = self.validate(hero, loadout)
             if err:
                 return {"ok": False, "error": err}
             st = self.journal()
+            if self.paid():
+                if st.get("armory_restock") or purchase is None and self.in_hold and not self.in_hold():
+                    return {"ok": False, "error": "Arrange rentals in the Roundtable Hold after the Armory restocks."}
+                rented = set(st.get("armory_rentals", []))
+                if purchase is not None:
+                    rented.add(purchase)
+                used = set()
+                for key, gid in loadout.items():
+                    if not gid:
+                        continue
+                    kind = SLOT_BY_KEY[key][2]
+                    if not self.equip_price(kind, gid):
+                        continue
+                    flag = self.rental_flag(kind, gid)
+                    if flag not in rented:
+                        return {"ok": False, "error": "Rent this item at the Armory in the Hold first."}
+                    if flag in used:
+                        return {"ok": False, "error": "Each rental covers one copy per loadout."}
+                    used.add(flag)
+                st["armory_rentals"] = sorted(rented)
             st.setdefault("armory_loadout", {})[str(hero)] = {k: v for k, v in loadout.items() if v}
             self.commit(st)
             self.version += 1
             return {"ok": True}
 
-    def toggle(self, hero: int, kind: str, gid: int) -> Tuple[bool, str]:
+    def toggle(self, hero: int, kind: str, gid: int, *, purchase=None) -> Tuple[bool, str]:
         """In-game Armory pick (talk menu): take an entry out of this Nightfarer's loadout if it's in, else put it in
         the first free slot of its kind (weapons: R2, R3, L1-L3, then R1 if armory_main_hand). Returns (changed,
         message for the player)."""
@@ -331,6 +373,9 @@ class Armory:
         lo = dict(self.effective().get(hero, {}))
         held = [k for k, v in lo.items() if v == gid and SLOT_BY_KEY[k][2] == kind]
         if held:
+            if purchase is not None:
+                r = self.save(hero, lo, purchase=purchase)
+                return bool(r.get("ok")), f"Armory: {label} already equipped."
             for k in held:
                 del lo[k]
             r = self.save(hero, lo)
@@ -358,7 +403,7 @@ class Armory:
             swapped = names[kind].get(lo[same], (f"{kind} {lo[same]}",))[0]
             free = same
         lo[free] = gid
-        r = self.save(hero, lo)
+        r = self.save(hero, lo, purchase=purchase)
         if not r.get("ok"):
             return False, f"Armory: {r.get('error')}"
         if swapped:
@@ -378,18 +423,64 @@ class Armory:
             self.version += 1
             return True
 
+    def accept_rental(self, hero, kind, gid):
+        """The game debited the displayed Murk and saved this item's unique stock bit. Record it exactly once."""
+        with self.lock:
+            flag = self.rental_flag(kind, gid)
+            st = self.journal()
+            if flag in st.get("armory_rentals", []):
+                return None
+            ok, message = self.toggle(hero, kind, gid, purchase=flag)
+            if not ok:
+                # A full loadout can still reserve gear. The browser can exchange slots without spending twice.
+                st.setdefault("armory_rentals", []).append(flag)
+                self.commit(st)
+                message += " Reserved for this expedition. Arrange your slots on the Armory page."
+            return message
+
+    def rental_transition(self, in_field, in_hold, total):
+        """Persist departure and compare native expedition totals in case the companion missed the whole run."""
+        with self.lock:
+            st = self.journal()
+            if in_field and not st.get("armory_departed"):
+                st["armory_departed"] = True
+                self.commit(st)
+            if in_hold and total is not None:
+                previous = st.get("armory_expeditions")
+                if st.pop("armory_departed", False) or previous is not None and total > previous:
+                    st.update(armory_loadout={}, armory_rentals=[], armory_restock=True)
+                    self.version += 1
+                if previous != total or st.get("armory_restock"):
+                    st["armory_expeditions"] = total
+                    self.commit(st)
+            return bool(st.get("armory_restock"))
+
+    def finish_restock(self):
+        with self.lock:
+            st = self.journal()
+            st.pop("armory_restock", None)
+            self.commit(st)
+
     def effective(self) -> Dict[int, Dict[str, int]]:
         """Loadouts trimmed to what is still valid (e.g. a seed reloaded with fewer items): picks that aren't
         unlocked are dropped, and extra picks past the slot budget are dropped in slot order."""
         unl, total = self.unlocked(), self.slots_total()
         caps = self.caps() if self.per_category() else None
         out = {}
-        for hero, lo in self.loadouts().items():
+        st = self.journal()
+        rented = set(st.get("armory_rentals", []))
+        for hero, lo in self.loadouts(st).items():
             kept = {}
+            copies = set()
             for key, _f, kind, _l in SLOTS:
                 gid = lo.get(key)
                 if not (gid and gid in unl[kind] and (key != "R1" or self.main_hand())):
                     continue
+                if self.equip_price(kind, gid):
+                    flag = self.rental_flag(kind, gid)
+                    if flag not in rented or flag in copies:
+                        continue
+                    copies.add(flag)
                 if caps is not None:
                     if sum(1 for k in kept if SLOT_BY_KEY[k][2] == kind) < caps[kind]:
                         kept[key] = gid

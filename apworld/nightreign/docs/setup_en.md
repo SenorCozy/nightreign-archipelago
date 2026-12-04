@@ -48,7 +48,7 @@
      then pauses and asks you to return to the title. New Game makes this seed's character and starts the tutorial.
      With `skip_tutorial` on, the client marks it cleared: quit to the title and choose Continue. When the character
      reaches the Roundtable Hold the client saves it as your Archipelago template, so later seeds start from it and
-     you just press Continue. (Seeds with pinned layouts don't use the template and need New Game each time.)
+     you just press Continue. Pinned layouts use the same template workflow with a separate account-bound `.nrap` file.
    - **Every later seed: just Continue.** With the game closed, the client removes the copy of your normal character
      from the template and from each new seed save made from it (verified, with a `.pre-clean` backup; on any
      problem the save is left as it was). `/cleansaves off` (or `clean_seed_saves = 0` in

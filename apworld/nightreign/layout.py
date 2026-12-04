@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
+from .encounter_selections import BOSS_BY_FLAG, SELECTED
 from .game_data import NIGHTLORDS
 from .map_data import FLAG_TILE, NIGHT_BY_PATTERN, PATTERNS, SIGNATURE_FLAGS, SLOTS, TILE_BOSSES
 from .minimap_data import EARTH_LANDMARKS, MAP_SLOT_POSITIONS, MAP_TILE_TYPES
@@ -103,6 +104,24 @@ def detect(on_flags: Set[int], field_on: Iterable[int], night_kills=(), *, inclu
     return sorted(candidates), how
 
 
+def candidates_for_native(candidates, player, pinned_seed=0):
+    """A transition, mismatched pin, or unrecognized native pattern cannot override current map evidence."""
+    pattern = player.get("layout_pattern")
+    seed = player.get("layout_seed")
+    if (type(pattern) is int and pattern in candidates and type(seed) is int and 0 < seed <= 0xffffffff
+            and (not pinned_seed or seed == pinned_seed)):
+        return [pattern]
+    return candidates
+
+
+def candidates_for_target(candidates, stats):
+    """Resolve display-only ambiguity when the current session confirms the rolled Nightlord."""
+    target = stats.get("target")
+    if type(target) is not int or not 0 <= target <= 9 or stats.get("session_target") != target:
+        return candidates
+    return [p for p in candidates if PATTERNS[p][0] == target] or candidates
+
+
 def night_pairs(cands: Iterable[int]) -> list:
     pairs = []
     for p in cands:
@@ -152,12 +171,13 @@ def build_state(cands: List[int], how: str, field_on: Set[int], flag_checks: Dic
         return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 <= r * r
 
     church_visited = church_visited or []
+    terrains = {PATTERN_EARTH.get(c, 7600) for c in cands}
     p = cands[0]
     if len(cands) > 1 and church_visited:
         # The map needs one representative while the expedition is still ambiguous.
         # Prefer a layout that can display the flask pickups the player witnessed.
         def church_matches(candidate):
-            sites = [SLOTS[slot] for slot, tile in PATTERNS[candidate][3]
+            sites = [map_position(slot, SLOTS[slot], {PATTERN_EARTH.get(candidate, 7600)}) for slot, tile in PATTERNS[candidate][3]
                      if slot in SLOTS and MAP_TILE_TYPES.get(tile) == "Church"]
             return sum(any(near(visit, site, 90.0) for site in sites) for visit in church_visited)
 
@@ -169,15 +189,21 @@ def build_state(cands: List[int], how: str, field_on: Set[int], flag_checks: Dic
     others_agree = all(PATTERNS[c][3] == PATTERNS[p][3] for c in cands)
     state["ambiguous"] = len(cands) > 1 and not others_agree
     all_pois = pois(p)
-    slots_of_tile: Dict[int, List[dict]] = {}
+    slots_of_flag: Dict[int, List[dict]] = {}
     for poi in all_pois:
-        slots_of_tile.setdefault(poi["tile"], []).append(poi)
+        slot = poi["slot"]
+        selected = {SELECTED.get(c, {}).get(slot) for c in cands}
+        if selected and selected <= set(poi["flags"]):
+            poi["flags"] = sorted(selected)
+            poi["bosses"] = sorted({BOSS_BY_FLAG[f] for f in selected})
+        for flag in poi["flags"]:
+            slots_of_flag.setdefault(flag, []).append(poi)
 
     def killed_here(poi: dict) -> bool:
         for f in poi["flags"]:
             if f not in field_on:
                 continue
-            same = slots_of_tile[poi["tile"]]
+            same = slots_of_flag[f]
             if len(same) == 1:
                 return True
             if f not in kill_pos:
@@ -192,27 +218,56 @@ def build_state(cands: List[int], how: str, field_on: Set[int], flag_checks: Dic
 
     for poi in all_pois:
         open_checks, done_checks = [], []
-        for f in poi["flags"]:
-            for loc in flag_checks.get(f, []):
-                (done_checks if loc in checked else open_checks).append(loc_names.get(loc, str(loc)))
+        certain = all((poi["slot"], poi["tile"]) in PATTERNS[c][3] for c in cands)
+        outcomes = [set(flag_checks.get(f, ())) for f in poi["flags"]]
+        guaranteed = set.intersection(*outcomes) if certain and outcomes else set()
+        possible_checks = []
+        for loc in sorted(set().union(*outcomes)):
+            if loc in checked:
+                done_checks.append(loc_names.get(loc, str(loc)))
+            else:
+                bucket = open_checks if loc in guaranteed else possible_checks
+                bucket.append(loc_names.get(loc, str(loc)))
+        poi["all_named_done"] = bool(certain and outcomes and all(locs and locs <= checked for locs in outcomes))
+        poi["shared_sites"] = len({site["slot"] for f in poi["flags"] for site in slots_of_flag[f]})
+        poi["possible_checks"] = possible_checks
         poi["killed"] = killed_here(poi)
         poi["kind"] = tile_kind(poi["tile"])
         if poi["tile"] // 100 == 41:  # small church: its flask charge is the check
             if not poi["bosses"]:
                 poi["bosses"] = ["Church (flask)"]
-            here = (poi["x"], poi["z"])
+            here = map_position(poi["slot"], (poi["x"], poi["z"]), terrains)
             for loc, pos in church_locs.items():
                 if near(pos, here, 5.0):
                     (done_checks if loc in checked else open_checks).append(loc_names.get(loc, str(loc)))
+                    if certain and loc in checked:
+                        poi["all_named_done"] = True
             poi["killed"] = any(near(v, here, 90.0) for v in church_visited)
+        if not certain:
+            poi["possible_checks"].extend(open_checks)
+            open_checks = []
         poi["open_checks"] = sorted(set(open_checks))
         poi["done_checks"] = sorted(set(done_checks) - set(open_checks))
-        if len(cands) > 1 and not others_agree:
-            poi["certain"] = all((poi["slot"], poi["tile"]) in PATTERNS[c][3] for c in cands)
-        else:
-            poi["certain"] = True
+        poi["certain"] = certain
         state["pois"].append(poi)
     return state
+
+
+def marker_status(poi: dict) -> str:
+    if poi.get("open_checks"):
+        return "c"
+    if poi.get("possible_checks") and not poi.get("killed"):
+        return "u"
+    if poi.get("killed") or (poi.get("done_checks") and poi.get("all_named_done", True)):
+        return "d"
+    return "b" if poi.get("bosses") else "p"
+
+
+def map_position(slot, fallback, terrains):
+    pos = MAP_SLOT_POSITIONS.get(slot)
+    if pos and (pos[0] == 0 or terrains == {7600 + pos[0] // 10}):
+        return pos[1], pos[2]
+    return fallback
 
 
 def apply_native_map_points(state: dict, on: Set[int]) -> None:
@@ -222,11 +277,7 @@ def apply_native_map_points(state: dict, on: Set[int]) -> None:
         return
     terrains = {PATTERN_EARTH.get(c, 7600) for c in candidates}
     for poi in state["pois"]:
-        pos = MAP_SLOT_POSITIONS.get(poi["slot"])
-        if pos:
-            layer, x, z = pos
-            if layer == 0 or terrains == {7600 + layer // 10}:
-                poi["x"], poi["z"] = x, z
+        poi["x"], poi["z"] = map_position(poi["slot"], (poi["x"], poi["z"]), terrains)
         native_type = MAP_TILE_TYPES.get(poi["tile"])
         if native_type and poi["type"] not in ("Church (no flask)", "Formidable Field Boss", "Possible formidable field boss"):
             poi["type"] = native_type
@@ -255,9 +306,29 @@ def apply_native_map_points(state: dict, on: Set[int]) -> None:
 
 def redact(state: dict, level: str) -> dict:
     """Trim the map state to the player's chosen information level (see the map_info_level option)."""
+    candidates = state.get("candidates", [])
+    if state.get("ambiguous") and len(candidates) > 1:
+        layouts = [dict(PATTERNS[c][3]) for c in candidates]
+        display = []
+        for poi in state["pois"]:
+            if (poi.get("certain") or poi.get("fixed")
+                    or (poi.get("killed") and poi["type"] == "Church")):
+                display.append(poi)
+                continue
+            tiles = [slots.get(poi["slot"]) for slots in layouts]
+            if None in tiles:
+                continue  # This location might be empty.
+            types = {MAP_TILE_TYPES.get(t) or poi_type(t) for t in tiles}
+            if len(types) == 1:
+                display.append(poi)
+            else:
+                display.append(dict(poi, type="Unconfirmed location", kind="other", tile=0, map="", bosses=[],
+                                    flags=[], open_checks=[], done_checks=[], possible_checks=[], killed=False))
+        state = {**state, "pois": display}
     lv = LEVELS.index(level) if level in LEVELS else 4
     if lv >= 4 or not state.get("in_expedition"):
-        return {**state, "level": LEVELS[lv]}
+        return {**state, "level": LEVELS[lv],
+                "pois": [dict(p, status=marker_status(p)) for p in state.get("pois", [])]}
     out = {k: v for k, v in state.items() if k != "pois"}
     out["level"] = LEVELS[lv]
     if lv < 3:
@@ -284,6 +355,11 @@ def redact(state: dict, level: str) -> dict:
     for poi in state["pois"]:
         q = dict(poi)
         has = bool(poi["open_checks"])
+        if lv < 3:
+            q.pop("shared_sites", None)
+        possible = poi.get("possible_checks", [])
+        q["possible_checks"] = ([strip_item(c) for c in possible] if lv == 3
+                                else ["possible check"] if possible else [])
         if lv == 3:   # exact checks, no items
             q["open_checks"] = [strip_item(c) for c in poi["open_checks"]]
             q["done_checks"] = [strip_item(c) for c in poi["done_checks"]]
@@ -296,6 +372,7 @@ def redact(state: dict, level: str) -> dict:
             q["open_checks"] = ["something here"] if has else []
             q["done_checks"] = ["collected"] if poi["done_checks"] else []
             q["map"] = ""
+        q["status"] = marker_status(q)
         pois.append(q)
     out["pois"] = pois
     return out
@@ -320,7 +397,7 @@ def text_summary(state: dict) -> str:
     for poi in sorted(state["pois"], key=lambda q: (not q["open_checks"], not q["bosses"], q["map"])):
         if not poi["bosses"]:
             continue
-        mark = "KILLED " if poi["killed"] else ("CHECK  " if poi["open_checks"] else "       ")
+        mark = {"c": "CHECK  ", "u": "MAYBE  ", "d": "DONE   "}.get(marker_status(poi), "       ")
         unsure = "" if poi["certain"] else " (maybe)"
         lines.append(f"  {mark}{poi['map']}{unsure}: {', '.join(poi['bosses'])}"
                      + (f"  -> {', '.join(poi['open_checks'])}" if poi["open_checks"] else ""))

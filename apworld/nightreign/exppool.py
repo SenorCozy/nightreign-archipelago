@@ -110,22 +110,23 @@ def run_seed(seed_name: str, slot: int, expedition: str, run_index: int) -> int:
 
 
 def bind(open_locs: List[int], spots: List[dict], per_run: int, seed: int, tier_mode: str = "any",
-         prog: Iterable[int] = (), basement_hard: bool = True) -> Dict[int, dict]:
+         prog: Iterable[int] = (), basement_hard: bool = True, permits=()) -> Dict[int, dict]:
     """Bind the lowest-numbered open checks (up to per_run) to distinct random spots.
 
     tier_mode (expedition_check_difficulty): any = random spots; prefer_hard = formidable / castle spots first, then
     the rest; hard_only = only formidable / castle spots (fewer checks this run if the map has fewer).
     prog (progression_on_hard_bosses): checks holding progression take the hard spots first, in any mode."""
     rng = random.Random(seed)
+    permits = set(permits)
+    locs = sorted(open_locs, key=lambda loc: (loc not in permits, loc))
     if tier_mode == "any" and not prog:  # unchanged draw: same bindings as before for existing seeds
         chosen = rng.sample(spots, min(per_run, len(spots), len(open_locs)))
-        return {loc: spot for loc, spot in zip(sorted(open_locs), chosen)}
+        return {loc: spot for loc, spot in zip(locs, chosen)}
     hard = [s for s in spots if is_hard(s, basement_hard)]
     easy = [s for s in spots if not is_hard(s, basement_hard)]
     rng.shuffle(hard)
     rng.shuffle(easy)
     prog = set(prog)
-    locs = sorted(open_locs)
     if tier_mode == "hard_only":
         order, pool = hard, hard
     elif tier_mode == "prefer_hard":
@@ -133,7 +134,7 @@ def bind(open_locs: List[int], spots: List[dict], per_run: int, seed: int, tier_
     else:
         order, pool = hard + easy, easy + hard
     n = min(per_run, len(order), len(locs))
-    take = sorted(locs, key=lambda l: (l not in prog, l))[:n] if prog else locs[:n]
+    take = sorted(locs, key=lambda l: (l not in permits, l not in prog, l))[:n]
     out: Dict[int, dict] = {}
     free = list(pool)
     for loc in sorted(take, key=lambda l: (l not in prog, l)):
@@ -292,9 +293,48 @@ def release_unconfirmed(book, checked):
         complete_spots(book, attempt, attempt.get("pattern"), checked)
 
 
+def fallback_tiles(patterns, kinds, dlc_map):
+    return {s["tile"] for c in patterns for s in eligible_spots(c, kinds) if s["kind"] == "tile"
+            and (dlc_map or s["tile"] not in DLC_TILES)}
+
+
+def encounter_objective(target, hard, kinds, current=None):
+    if hard:
+        where = "against formidable or castle bosses"
+    elif "field" not in kinds:
+        where = "in Evergaols"
+    elif "evergaol" not in kinds:
+        where = "in the field or at landmarks"
+    else:
+        where = "in the field, at landmarks, or in Evergaols"
+    count = "one boss encounter" if target == 1 else f"{target} different boss encounters"
+    progress = f" ({min(current, target)}/{target})" if current is not None else ""
+    return f"Win {count} {where} this expedition{progress}."
+
+
+def mark_fallback_spots(state, attempt, binds, checked, kinds, dlc_map, basement_hard, patterns=None):
+    """A distinct tile can contribute to the next count, without guaranteeing a check at that site."""
+    spots = [s for loc, s in binds.items() if loc not in checked and s["kind"] == "encounter"]
+    if patterns is None:
+        patterns = state["candidates"]
+    if not spots or not patterns:
+        return
+    eligible = fallback_tiles(patterns, kinds, dlc_map)
+    for hard in (False, True):
+        credited = set(attempt.get("hard_tiles" if hard else "boss_tiles", ()))
+        remaining = [s["count"] for s in spots if bool(s.get("hard")) == hard and s["count"] > len(credited)]
+        if not remaining:
+            continue
+        tiles = (eligible & consensus_hard_tiles(patterns, kinds, basement_hard) if hard else eligible) - credited
+        label = encounter_objective(min(remaining), hard, kinds, len(credited))
+        for poi in state["pois"]:
+            if poi["tile"] in tiles:
+                poi.setdefault("possible_checks", []).append(label)
+
+
 def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checked,
             candidates=None, visits=(), baseline=False, allowed_rows=None, in_hold=False, tier_mode="any",
-            prog=(), basement_hard=True, forced_binds=None, hold=False):
+            prog=(), basement_hard=True, forced_binds=None, hold=False, permits=()):
     """Apply one chronological observation; all persisted values are JSON-native. Return the map and new bindings.
 
     Co-op (D20; solo passes neither argument): hold=True marks bindings made here as unconfirmed (attempt
@@ -398,13 +438,18 @@ def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checke
         if not open_ids:
             return cands, how, {}
         draw_seed = run_seed(seed, slot, str(row), book["number"])
-        if global_scope:
+        permit_ids = set(permits).intersection(open_ids)
+        if permit_ids:
+            if global_scope:
+                random.Random(draw_seed).shuffle(open_ids)
+            open_ids = sorted(open_ids, key=lambda loc: loc not in permit_ids)[:limit]
+        elif global_scope:
             open_ids = random.Random(draw_seed).sample(open_ids, min(limit, len(open_ids)))
         if possible == [p] and not attempt.get("deferred"):
             spots = [s for s in eligible_spots(p, kinds) if dlc_map or s["tile"] not in DLC_TILES]
             # Avoid already cleared encounters when joining mid-expedition.
             spots = [s for s in spots if not (set(TILE_FLAGS.get(s["tile"], ())) & on or s.get("flag") in on)]
-            new_bindings = bind(open_ids, spots, limit, draw_seed, tier_mode, prog, basement_hard)
+            new_bindings = bind(open_ids, spots, limit, draw_seed, tier_mode, prog, basement_hard, permit_ids)
         exact = possible == [p] and not attempt.get("deferred")
         if not new_bindings and not (tier_mode == "hard_only" and exact):
             # No map coordinates are asserted. Each distinct eligible boss tile can count once this attempt.
@@ -430,9 +475,8 @@ def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checke
                 else:
                     n_any += 1
                 n = n_hard if hard else n_any
-                what = "formidable / castle bosses" if hard else "boss or Evergaol tiles"
                 new_bindings[loc] = {"kind": "encounter", "count": n, "hard": hard,
-                                     "label": f"Clear distinct {what} ({n})"}
+                                     "label": encounter_objective(n, hard, kinds, 0)}
         # (hard_only on an exact layout without a free hard spot: no checks this run; they wait for the next one)
         attempt["row"] = row
         attempt["pattern"] = p if any(s["kind"] != "encounter" for s in new_bindings.values()) else None
@@ -441,8 +485,7 @@ def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checke
             attempt["unconfirmed"] = True  # co-op: published by the caller, adopted or replaced by the party's choice
 
     if any(s["kind"] == "encounter" for s in binds.values()):
-        tiles = {s["tile"] for c in possible for s in eligible_spots(c, kinds) if s["kind"] == "tile"
-                 and (dlc_map or s["tile"] not in DLC_TILES)}
+        tiles = fallback_tiles(possible, kinds, dlc_map)
         killed = {FLAG_TILE[f] for f in kills}
         attempt["boss_tiles"] = sorted(set(attempt["boss_tiles"]) | killed & tiles)
         if any(s.get("hard") for s in binds.values()):

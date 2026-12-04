@@ -13,9 +13,12 @@ This module is pure planning (testable offline); the client feeds it flag values
 """
 from __future__ import annotations
 
+import random
+
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from .shop_slots_data import SHOP_ROWS
+from .merchant_data import FIXED_STOCK_ICONS, MERCHANT_ROWS
 
 # FMG signatures (group count, string count), engus 1.03 data. ids 60-69 have empty slots in all three.
 GOODS_NAME = (98, 2773)
@@ -59,6 +62,24 @@ Write = Tuple[int, int, str, int]  # (row, offset, "u32" | "u8", value)
 
 def _u32(v: int) -> int:
     return v & 0xFFFFFFFF
+
+
+# Ordinary check metadata includes all stock variants and the castle / field mirrors.
+ORDINARY_ICONS = {row: (data[4], data[10]) for row, data in SHOP_ROWS.items()
+                  if data[0] in (1000, 1500, 2000, 3000, 3500) and data[4] in MERCHANT_ROWS}
+ORDINARY_ICONS.update(FIXED_STOCK_ICONS)
+
+
+def ordinary_icon_targets(flag_loc, done, borrowed, level, assets):
+    if not assets or level not in ("check", "full"):
+        return {}
+    targets = {}
+    for row, (flag, _) in ORDINARY_ICONS.items():
+        loc = flag_loc.get(flag)
+        if loc is None or loc in done or row in borrowed:
+            continue
+        targets[row] = AP_ICONS["filler"]  # The same compass marks every ordinary purchase check.
+    return targets
 
 
 def vanilla_writes(row: int) -> List[Write]:
@@ -145,6 +166,25 @@ def plan(block: int, slots: Dict[int, int], assigned: Dict[int, int], on: Set[in
     restore = sorted(old_rows - set(new.values()))
     write = sorted(r for k, r in new.items() if assigned.get(k) != r)
     return new, restore, write, displaced
+
+
+def deal_merchants(config, seed, slot, run, available):
+    """Deal from one shuffled deck. With fewer remaining checks, different stores can share a listing."""
+    rng = random.Random(f"{seed}/{slot}/merchant/{run}")
+    deck = sorted(set(config["flags"]) & set(available))
+    rng.shuffle(deck)
+    deals = {}
+    for shop in config["shops"]:
+        count = rng.randint(2, 3) if config["offers"] == 4 else config["offers"]
+        take = min(len(deck), count)
+        deals[shop] = deck[:take]
+        deck = deck[take:] + deck[:take]
+    return deals
+
+
+def shop_configs(slot_data, deals):
+    return {shop: dict(cfg, flags=deals.get(shop, cfg["flags"]))
+            for shop, cfg in (slot_data.get("shop_ap") or {}).items()}
 
 
 def open_slots(cfg: dict, received: int) -> Set[int]:

@@ -16,6 +16,7 @@ import tempfile
 
 # Reviewed PC event bodies. A new revision needs its side paths checked again.
 DIGEST = {
+    "common_func": "af4dc84afe74cba49286d48e9ef4c66ff59da8056f68e3454bf078696724ae32",
     "common": "3c43b4dce7632b716418fd42d188e416d55465a20ed303e460e90e980db43d18",
     "m10_00_00_00": "22032441ce800893a4d68fb138a537d37751b26af657b2f210f8e679616d6667",
     "m60_42_36_50": "de97c85b6c9d1825c493ff235f20d44cfa13063e032a9b6def7b3af057115d01",
@@ -72,6 +73,46 @@ SHOP_PLACEHOLDER_GOODS = tuple(range(60, 69))
 SHOP_CLEANUP_EVENTS = tuple(69770 + i for i in range(len(SHOP_PLACEHOLDER_GOODS)))  # unused in reviewed common
 SHOP_CLEANUP_WAIT = 1.0  # seconds after the item appears: the purchase finishes before the copy is removed
 GOODS = 3  # EMEDF Item Type: Goods
+
+# Per-seed named checks. Variant-local death flags can be remapped on duplicate tiles.
+# The same common event records the NPCName after verifying the actual encounter death.
+NAMED_BOSS_WITNESSES = "named_boss_witnesses_v1"
+# Event, map-local defeat flag, native NPCName, global AP bit in the reserved set-piece decades.
+BOSS_RECEIPTS = ((90015002, 38100810, 904355000, 69798), (90045002, 46600860, 904290310, 69799),
+                 (90015002, 34100820, 903704522, 69790), (90015002, 34100810, 903700301, 69780),
+                 (90015002, 32000810, 904270600, 69779))  # also the field site's native NPCName (46570800)
+
+
+def named_boss_sets(slot_data):
+    sets = {int(loc): list(flags) for loc, flags in (slot_data.get("location_flag_sets") or {}).items()}
+    if slot_data.get("data_profile", "vanilla") == "vanilla":
+        by_flag = {local: bit for _, local, _, bit in BOSS_RECEIPTS}
+        for flags in sets.values():
+            flags.extend(by_flag[f] for f in tuple(flags) if f in by_flag and by_flag[f] not in flags)
+    return sets
+
+
+def add_named_boss_witnesses(raw):
+    from . import emevd as E
+    model = E.parse(raw)
+    require(E.serialize(model) == raw, "Unreviewed common function layout")
+    for handler, _, npc, receipt in BOSS_RECEIPTS:
+        event, = (event for event in model.events if event.eid == handler)
+        emit, = (i for i, op in enumerate(event.instrs) if (op.bank, op.cmd) == (2003, 100))
+        end = len(event.instrs) - 1
+        tail = event.instrs[end]
+        require((tail.bank, tail.cmd, tail.args) == (1000, 4, bytes(4)), "Unreviewed boss death exit")
+        params = list(struct.iter_unpack("<qqqii", event.params))
+        name, = (p for p in params if p[0] == emit and p[1] == 12 and p[3] == 4)
+        require(all(p[0] < end for p in params), "Unexpected argument on the final END")
+        # Preserve every original branch and parameter index. The sole fallthrough to this
+        # END follows the native kill record and flag writes. SKIP 1 IF NPCName != expected.
+        event.instrs[end:end] = [E.Instr(1000, 10, struct.pack("<BBxxII", 1, 1, 0, npc)),
+                                 E.set_event_flag(receipt, True)]
+        event.params += struct.pack("<qqqii", end, 4, *name[2:])
+    result = E.serialize(model)
+    require(E.serialize(E.parse(result)) == result, "Named boss receipt patch did not round-trip")
+    return result
 
 
 def add_revive_events(data: bytes, *, expires=False) -> bytes:
@@ -286,6 +327,8 @@ def patch_event(name, original, selected):
 
 def _patch_event_core(name, original, selected):
     require(hashlib.sha256(original).hexdigest() == DIGEST[name], f"Unreviewed event file: {name}")
+    if name == "common_func" and NAMED_BOSS_WITNESSES in selected:
+        return add_named_boss_witnesses(original)
     if name == "m10_00_00_00" and "revive_expiry_v1" in selected:
         return _add_hold_expiry(original)
     if name == "m60_42_36_50" and "noklateo" not in selected and "revive_expiry_v1" in selected:
@@ -437,6 +480,7 @@ def build_anvil(source, executable, work, package, *, repeat=False):
 
 
 EVENT_FILES = {"woods": ["common"], "mountaintop": ["common", "m60_42_38_10", "m60_42_39_10", "m60_43_39_10"],
+               NAMED_BOSS_WITNESSES: ["common_func"],
                "hollow": ["common", "m60_44_37_40"], "noklateo": ["m60_42_36_50"],
                "night1": ["common"], "night2": ["common"], "revive_item": ["common"],
                "revive_expiry_v1": ["common", "m10_00_00_00", "m60_42_36_50"],
@@ -467,7 +511,7 @@ def build_for_seed(selected, out_pkg: Path, work: Path, log, game: Path, esdtool
     work, out_pkg = Path(work).resolve(), Path(out_pkg).resolve()  # esdtool runs from its own folder
     names = sorted({n for r in selected for n in EVENT_FILES.get(r, ())})
     paths = [f"/event/{n}.emevd.dcx" for n in names]
-    if selected.intersection(FAVORS):
+    if selected.intersection(FAVORS) and "common_func" not in names:
         paths.append("/event/common_func.emevd.dcx")
     if "crater" in selected:
         if esdtool is None:
