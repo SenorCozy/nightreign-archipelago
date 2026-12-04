@@ -27,6 +27,7 @@ from typing import Callable, Dict, List, Optional
 from itertools import permutations
 
 from .relic_data import RELIC_EFFECTS, RELIC_GROUPS
+from .starting_arts import STARTING_ART_ITEMS, individual_groups
 from .relic_builder_data import (CURSE_BEARING, CURSE_TABLE, CURSES, DEEP_SHELLS, DEEP_SLOTS, EFFECT_KEYS,
                                  NO_SELF_STACK, SHELLS, TABLES)
 
@@ -45,11 +46,17 @@ def deep_pool(dlc: bool) -> List[int]:
     return sorted({r[0] for t in (2000000, 2200000 if dlc else 2100000) for r in TABLES[t] if r[w] > 0})
 
 
-def rules_groups(dlc: bool) -> List[str]:
-    """Effect groups with at least one effect the rules-mode builder can roll (standard Grand + Deep tables)."""
+def rules_effects(dlc: bool) -> set:
+    """Positive effects rollable on a builder shell in this game mode."""
     w = 2 if dlc else 1
     pool = {r[0] for name in COLOURS for pt, _ct in SHELLS[name][3] for r in TABLES[pt] if r[w] > 0}
     pool.update(deep_pool(dlc))
+    return pool
+
+
+def rules_groups(dlc: bool) -> List[str]:
+    """Effect groups with at least one effect the rules-mode builder can roll (standard Grand + Deep tables)."""
+    pool = rules_effects(dlc)
     return [g for g in RELIC_GROUPS if any(e in pool for e, (_l, eg, _c) in RELIC_EFFECTS.items() if eg == g)]
 
 
@@ -195,11 +202,18 @@ class RelicBuilder:
         """relic_mode: relic_builder_rules: only relics the game itself could roll."""
         return (self.slot_data() or {}).get("relic_mode") == "relic_builder_rules"
 
-    def unlocked_groups(self) -> List[str]:
+    def unlocked_effects(self) -> set:
         if self.super_free():
-            return list(RELIC_GROUPS)
+            return set(RELIC_EFFECTS)
         names = set(self.received_names())
-        return [g for g in RELIC_GROUPS if GROUP_PREFIX + g in names]
+        separate = individual_groups((self.slot_data() or {}).get("starting_art_unlocks"))
+        return {eid for eid, (_, group, _) in RELIC_EFFECTS.items()
+                if (STARTING_ART_ITEMS.get(eid) if group in separate else GROUP_PREFIX + group) in names}
+
+    def unlocked_groups(self) -> List[str]:
+        allowed = self.unlocked_effects()
+        available = {RELIC_EFFECTS[e][1] for e in allowed}
+        return [g for g in RELIC_GROUPS if g in available]
 
     def counts(self, st: dict) -> Dict[str, int]:
         received = sum(1 for n in self.received_names() if n == RELIC_BUILD)
@@ -224,7 +238,7 @@ class RelicBuilder:
         dlc = bool((self.slot_data() or {}).get("forsaken_hollows", True))
         w = 2 if dlc else 1
         rules = self.rules()
-        allowed = {e for e, (_l, g, _c) in RELIC_EFFECTS.items() if g in groups}
+        allowed = self.unlocked_effects()
         shells = {}
         curse_list = sorted(r[0] for r in TABLES[CURSE_TABLE] if r[w] > 0)
         dpool = [e for e in deep_pool(dlc) if e in allowed]
@@ -253,7 +267,7 @@ class RelicBuilder:
             "shells": shells,
             # 5th field (0.0.88, Astra 35): 1 = the effect doesn't stack with itself across equipped relics
             "effects": [[eid, label, group, compat, int(eid in NO_SELF_STACK)]
-                        for eid, (label, group, compat) in RELIC_EFFECTS.items() if group in groups],
+                        for eid, (label, group, compat) in RELIC_EFFECTS.items() if eid in allowed],
             "curses": [[eid, name] for eid, name in sorted(CURSES.items())],
             "curse_compat": {eid: EFFECT_KEYS[eid][1] for eid in CURSES},
             "super_free": self.super_free(),
@@ -283,12 +297,14 @@ class RelicBuilder:
             return "Pick at least one effect."
         if not self.super_free() and len(set(ids)) != len(ids):
             return "The same effect twice."
-        groups = set(self.unlocked_groups())
+        allowed = self.unlocked_effects()
         for e in ids:
             if e not in RELIC_EFFECTS:
                 return f"Unknown effect {e}."
             label, group, _compat = RELIC_EFFECTS[e]
-            if group not in groups:
+            if e not in allowed:
+                if group in individual_groups((self.slot_data() or {}).get("starting_art_unlocks")):
+                    return f"Find {STARTING_ART_ITEMS[e]} to unlock this recipe."
                 return f"'{label}' is in a locked group ({group})."
         for _e, c in pairs:
             if c is not None and c not in CURSES:

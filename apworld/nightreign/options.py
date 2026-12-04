@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 
 from Options import Choice, DeathLink, DefaultOnToggle, OptionDict, OptionGroup, OptionSet, PerGameCommonOptions, Range, Toggle
+from .armory_data import ARMORY_GOODS, ARMORY_TALISMANS, ARMORY_WEAPONS
 from .hero_budget_options import HeroRebuildBazaarStock, HeroRebuildCost, HeroRebuildTokenCount, HeroRebuildTokenSource
 
 
@@ -151,6 +152,20 @@ class EverdarkChecks(DefaultOnToggle):
     display_name = "Everdark Checks"
 
 
+class GarbUnlocks(_Named, Choice):
+    """Alternate garbs for the Nightfarers in the seed. Vanilla uses the ordinary shops.
+    Purchase checks adds an optional location for buying each distinct purchasable outfit at its normal price.
+    Vouchers puts each outfit in the AP item pool. Redeem its voucher for free in the normal garb shop.
+    Starting and Remembrance outfits keep their normal behavior."""
+    display_name = "Alternate Garbs"
+    choice_names = {"vanilla": "Vanilla", "purchase_checks": "Garb purchases are checks",
+                    "vouchers": "Free garb vouchers as AP rewards"}
+    option_vanilla = 0
+    option_purchase_checks = 1
+    option_vouchers = 2
+    default = 0
+
+
 class ChaliceUnlocks(_Named, Choice):
     """Relic vessels (each Nightfarer's Urns / Goblets / Chalice and the shared Grails) as AP items.
     vanilla: as in the game (bought at the Bazaar / Collector Signboard, or from Remembrances).
@@ -231,6 +246,42 @@ class EventChecks(DefaultOnToggle):
     display_name = "Event Checks"
 
 
+POI_MILESTONES = ("ruins", "great_church", "camp", "fort", "chest")
+MILESTONE_CATEGORIES = ("field", "night", "evergaol", "flask", "rise", "condemned",
+                        "castle_basement", "castle_rooftop", *POI_MILESTONES)
+MAX_MILESTONE_THRESHOLD = 255  # existing stable location IDs reserve one byte for the total
+
+
+class SecondTierMilestones(DefaultOnToggle):
+    """Add a check at twice the selected first-tier cap for field, night, Evergaol, flask, rise
+    and Condemned totals. A zero cap disables that track. Explicit milestone_thresholds take precedence."""
+    display_name = "Second Tier Milestones"
+
+
+class MilestoneThresholds(OptionDict):
+    """Optional lifetime totals for individual milestone categories. Each listed number awards one check.
+    Example: {flask: [5, 10, 20], field: [10, 20, 40, 80]}. Valid totals are 1 through 255.
+    Categories: field, night, evergaol, flask, rise, condemned, castle_basement, castle_rooftop.
+    Additional opt-in categories: ruins, great_church, camp (main encampment bosses), fort,
+    chest (buried treasure chests with an identifiable lid).
+    A listed category replaces its count-check setting. An empty list turns that category off.
+    Omitted categories use their normal settings. The check budget may trim eligible late milestones."""
+    display_name = "Custom Milestone Thresholds"
+    valid_keys = frozenset(MILESTONE_CATEGORIES)
+
+    def __init__(self, value):
+        from Options import OptionError
+        for category, totals in value.items():
+            if category not in MILESTONE_CATEGORIES:
+                raise OptionError(f"Unknown milestone category {category!r}. Choose from {', '.join(MILESTONE_CATEGORIES)}.")
+            if not isinstance(totals, list) or any(type(n) is not int or not 1 <= n <= MAX_MILESTONE_THRESHOLD
+                                                  for n in totals):
+                raise OptionError(f"Milestones for {category} must be a list of whole numbers from 1 through 255.")
+            if len(set(totals)) != len(totals):
+                raise OptionError(f"Milestones for {category} contain duplicate totals.")
+        super().__init__({category: sorted(totals) for category, totals in value.items()})
+
+
 class RiseCountChecks(Range):
     """Checks for opening N Sorcerer's Rises in total (across all expeditions): 1, 2, ... up to this number."""
     display_name = "Sorcerer's Rise Count Checks"
@@ -308,6 +359,16 @@ class MapInfoLevel(_Named, Choice):
     default = 4
 
 
+class NightfarersPerNightlord(Range):
+    """Number of distinct playable Nightfarers randomly assigned to each base-game Nightlord, including Heolstor.
+    Each assigned character can earn one extra check by defeating that boss in a normal expedition.
+    Capped by the playable roster. Zero disables these checks. Deep of Night only skips them."""
+    display_name = "Nightfarers per Nightlord"
+    range_start = 0
+    range_end = 10
+    default = 0
+
+
 class ExpeditionChecks(Range):
     """Number of extra map objectives per enabled expedition before the check budget is applied. Per Nightlord keeps
     a separate list for each target. Global combines the lists so an eligible expedition can advance shared checks.
@@ -326,6 +387,12 @@ class ExpeditionChecksPerRun(Range):
     range_start = 1
     range_end = 10
     default = 3
+
+
+class ExpeditionPermitsFirst(DefaultOnToggle):
+    """Assign open expedition objectives that award a Nightreign expedition unlock first.
+    Other rewards fill the remaining spots up to expedition_checks_per_run."""
+    display_name = "Prioritize Expedition Unlocks"
 
 
 class ExpeditionCheckSpots(_Named, Choice):
@@ -460,6 +527,21 @@ class RelicMode(_Named, Choice):
     default = 0
 
 
+class StartingArtUnlocks(_Named, Choice):
+    """Free or rules Relic Builder: replace the selected starting-armament effect groups with individual recipes.
+    Craft a relic with a received recipe, equip it, and the game applies the art on a compatible starting weapon.
+    Free builder has 20 Ashes of War, 5 sorceries and 5 incantations. Rules builder includes only effects
+    that can roll on its relics; the starting spells are absent from those tables."""
+    display_name = "Individual Starting Art Recipes"
+    option_off = 0
+    option_ashes = 1
+    option_spells = 2
+    option_both = 3
+    choice_names = {"off": "Use effect groups", "ashes": "Ashes of War", "spells": "Starting spells",
+                    "both": "Ashes of War and starting spells"}
+    default = 0
+
+
 class RelicBuilds(Range):
     """relic_builder: how many "Relic Build" items (one craft each) are in the item pool."""
     display_name = "Relic Builds"
@@ -501,22 +583,112 @@ class Armory(Toggle):
     display_name = "Armory"
 
 
+class ArmoryPoolMode(_Named, Choice):
+    """Fill draws distinct rewards from the selected catalog to approach the Murk target after other unlocks.
+    Counts samples the configured numbers. All places every selected entry and requires enough checks."""
+    display_name = "Armory Reward Pool"
+    option_counts = 0
+    option_fill = 1
+    option_all = 2
+    default = 1
+
+
+class ArmoryMurkPercent(Range):
+    """Desired percentage of all checks paying Murk in fill mode. A small catalog or excluded checks can leave more."""
+    display_name = "Armory Murk Target (%)"
+    range_start = 0
+    range_end = 100
+    default = 15
+
+
+class ArmoryKinds(OptionSet):
+    """Equipment categories eligible for Armory selection."""
+    display_name = "Armory Equipment Categories"
+    valid_keys = {"weapon", "talisman", "goods"}
+    default = frozenset(valid_keys)
+
+
+class ArmoryFamilies(OptionSet):
+    """Eligible armament families. An empty list includes all families."""
+    from .armory_catalog import WEAPON_FAMILIES as valid_keys
+    display_name = "Armory Weapon Families"
+    default = frozenset()
+
+
+class ArmoryGroups(OptionSet):
+    """Eligible broad armament categories. An empty list includes all categories."""
+    from .armory_catalog import WEAPON_GROUPS
+    valid_keys = frozenset(WEAPON_GROUPS)
+    display_name = "Armory Weapon Groups"
+    default = frozenset()
+
+
+class ArmoryRarities(OptionSet):
+    """Specific weapon rarities within the maximum. Colors: white, blue, purple, gold/yellow/orange.
+    Legacy names: common = white, uncommon = blue, rare = purple, legendary = gold. Empty includes all."""
+    valid_keys = {"common", "uncommon", "rare", "legendary"}
+    display_name = "Armory Weapon Rarities"
+    default = frozenset()
+
+    def __init__(self, value, random_str=None):
+        from .armory_catalog import GLOBAL_TIERS, RARITIES
+        super().__init__([RARITIES[GLOBAL_TIERS[t]] if t in GLOBAL_TIERS else t for t in value], random_str)
+
+
+class ArmoryBundles(Toggle):
+    """Award related equipment together. Each bundle consumes one location."""
+    display_name = "Themed Armory Bundles"
+
+
+class ArmoryCategoryRarities(OptionDict):
+    """Set exact rarity lists for weapon, goods, talisman, melee, ranged, shields, catalysts, or any weapon family.
+    Normal/white, rare/blue, epic/purple, legendary/gold/yellow/orange. Example: {melee: [normal, rare], staves: [purple]}.
+    Omit a category to allow all its rarities; [] disables it. Overlapping filters must all match."""
+    from .armory_catalog import RARITY_CATEGORIES as valid_keys
+    display_name = "Armory Rarities by Category"
+
+    def __init__(self, value):
+        from Options import OptionError
+        from .armory_catalog import CATEGORY_TIERS
+        for key, tiers in value.items():
+            if key not in self.valid_keys:
+                raise OptionError(f"Unknown Armory rarity category {key!r}. Options: {', '.join(sorted(self.valid_keys))}.")
+            if not isinstance(tiers, list) or any(not isinstance(t, str) or t not in CATEGORY_TIERS for t in tiers):
+                raise OptionError(f"Armory rarities for {key} must be a list drawn from {', '.join(CATEGORY_TIERS)}.")
+        super().__init__(value)
+
+
+class ArmoryCheckExpansion(Range):
+    """Additional expedition checks per 100 selected Armory rewards, after starting unlocks and bundling.
+    With Armory enabled, 100 adds one per reward, 50 adds one per pair, and 0 keeps the prior check count.
+    Fill mode stops expanding when the selected catalog reaches the Murk target.
+    Added checks follow expedition_check_scope and are in addition to check_budget."""
+    display_name = "Armory Check Expansion (%)"
+    range_start = 0
+    range_end = 100
+    default = 100
+
+
 class ArmoryWeapons(Range):
     """armory: how many random weapon unlocks are in the item pool (shields included)."""
     display_name = "Armory Weapons"
     range_start = 0
-    range_end = 150
+    range_end = len(ARMORY_WEAPONS)
     default = 12
 
 
 class ArmoryWeaponRarity(_Named, Choice):
     """armory: the highest weapon rarity that can be an unlock. legendary allows e.g. the Blasphemous Blade."""
     display_name = "Armory Weapon Rarity"
-    choice_names = {"common": "Common", "uncommon": "Uncommon", "rare": "Rare", "legendary": "Legendary"}
+    choice_names = {"common": "White", "uncommon": "Blue", "rare": "Purple", "legendary": "Gold"}
     option_common = 0
     option_uncommon = 1
     option_rare = 2
     option_legendary = 3
+    alias_white = alias_normal = 0
+    alias_blue = 1
+    alias_purple = alias_epic = 2
+    alias_gold = alias_yellow = alias_orange = 3
     default = 3
 
 
@@ -525,7 +697,7 @@ class ArmoryItems(Range):
     Small Pouch, Stonesword Key, Smithing Stones) are in the item pool. Each fills a slot with a full stack."""
     display_name = "Armory Items"
     range_start = 0
-    range_end = 67
+    range_end = len(ARMORY_GOODS)
     default = 10
 
 
@@ -533,7 +705,7 @@ class ArmoryTalismans(Range):
     """armory: how many random talisman unlocks are in the item pool."""
     display_name = "Armory Talismans"
     range_start = 0
-    range_end = 61
+    range_end = len(ARMORY_TALISMANS)
     default = 6
 
 
@@ -610,6 +782,34 @@ class ArmoryLoadoutReset(DefaultOnToggle):
     so you pick again for each run. Quitting to the title and Continuing doesn't clear it. Off: loadouts persist
     until changed."""
     display_name = "Armory Loadout Reset"
+
+
+class ArmoryEquipMurk(Toggle):
+    """Buy unlocked gear at the Hold's Armory for one expedition. Purchases and loadouts clear after the run.
+    Weapon selection uses the configured price. Consumables and talismans remain free. Unlocked equipment stays in the catalog."""
+    display_name = "Pay Murk for Armory Loadouts"
+
+
+class ArmoryEquipPrices(OptionDict):
+    """Murk per expedition by equipment rarity. Missing tiers use their default price. A zero-price tier is free."""
+    display_name = "Armory Equip Prices"
+    default = {"normal": 100, "rare": 250, "epic": 500, "legendary": 1000}
+    valid_keys = frozenset(default)
+
+    def __init__(self, value):
+        from Options import OptionError
+        for key, price in value.items():
+            if key not in self.valid_keys or type(price) is not int or not 0 <= price <= 100000:
+                raise OptionError("Armory equip prices use normal, rare, epic, legendary and whole Murk costs 0–100000.")
+        super().__init__({**self.default, **value})
+
+
+class ArmoryEquipPricePercent(Range):
+    """Scale the four equip prices together. 100 uses your listed prices, 50 halves them, 200 doubles them."""
+    display_name = "Armory Equip Price Percent"
+    range_start = 0
+    range_end = 1000
+    default = 100
 
 
 class CheckBudget(Range):
@@ -696,14 +896,42 @@ class MerchantChecks(_Named, Choice):
     default = 0
 
 
+class MerchantListingMode(_Named, Choice):
+    """Expedition merchants use their fixed AP listings.
+    Fixed listings gives each merchant their own permanent AP items. The Small Jar Bazaar is configured separately."""
+    display_name = "Expedition Merchant Listing Mode"
+    option_fixed = 0
+    default = 0
+
+
+class MerchantPoolSize(Range):
+    """Number of once-per-seed AP purchases shared by expedition merchants in shared rotating mode."""
+    display_name = "Shared Merchant Checks"
+    range_start = 0
+    range_end = 10
+    default = 10
+
+
+class MerchantOffers(_Named, Choice):
+    """AP listings dealt per enabled merchant per expedition, limited to the remaining distinct rewards.
+    Buying a shared listing removes that reward from every merchant."""
+    display_name = "Shared Offers per Merchant"
+    option_one = 1
+    option_two = 2
+    option_three = 3
+    option_two_or_three = 4
+    default = 4
+
+
 class MerchantApItems(Range):
     """Archipelago items sold by the castle merchant and the Spirit Shelter merchant: this many each
     (0-3), shown in the shop under the item's name and who it's for (e.g. "Master Ball for Bob"). Buying one is the
-    check. The client borrows hidden shop rows while the game runs; no game files are changed."""
+    check. In shared rotating mode, zero disables these merchants and merchant_offers sets the deal size.
+    The client borrows hidden shop rows while the game runs; no game files are changed."""
     display_name = "Merchant AP Items"
     range_start = 0
     range_end = 3
-    default = 0
+    default = 2
 
 
 class MerchantApPrice(Range):
@@ -717,11 +945,11 @@ class MerchantApPrice(Range):
 class WanderingMerchantApItems(Range):
     """Archipelago items sold by the Wandering Merchant (0-3), the field merchant who only appears on
     some maps (map icon: huts on a raft). Shown and checked like merchant_ap_items. He isn't on every map, so these
-    slots never hold progression (filler / useful only)."""
+    fixed slots never hold progression. In shared rotating mode, zero excludes this merchant from the deal."""
     display_name = "Wandering Merchant AP Items"
     range_start = 0
     range_end = 3
-    default = 0
+    default = 2
 
 
 class WanderingMerchantApPrice(Range):
@@ -809,7 +1037,16 @@ class OrbApItems(Range):
     display_name = "Dormant Power AP Cards"
     range_start = 0
     range_end = 10
-    default = 0
+    default = 10
+
+
+class OrbApOfferChance(Range):
+    """Percent chance for an eligible orb to offer the next unclaimed AP card. Each orb rolls independently.
+    Choosing a normal reward leaves the check available. Set orb_ap_items to 0 to disable the checks."""
+    display_name = "Dormant Power AP Card Offer Chance"
+    range_start = 1
+    range_end = 100
+    default = 33
 
 
 class OrbApScaleMerchant(Toggle):
@@ -1036,13 +1273,13 @@ class LibraChecks(_Named, Choice):
 
 
 class CondemnedCountChecks(Range):
-    """Checks for defeating N Night's Condemned (the red invaders) in total, across all expeditions: 1, 2, ... up
-    to this number. Counted from the game's per-expedition defeat counter (it stops at 4 per expedition). They're
-    random: filler only."""
+    """Total Night's Condemned (red invaders) defeated across expeditions. With second-tier milestones on,
+    earn checks at this number and twice this number (default 2 and 4). With the second tier off, each defeat
+    up to the selected total earns a check. Zero disables this track. These random encounters award filler."""
     display_name = "Night's Condemned Count Checks"
     range_start = 0
     range_end = 20
-    default = 0
+    default = 2
 
 
 class HeroBuilder(Toggle):
@@ -1354,11 +1591,14 @@ class NightreignOptions(PerGameCommonOptions):
     remembrance_chapter_items: RemembranceChapterItems
     remembrance_unlocks: RemembranceUnlocks
     chalice_unlocks: ChaliceUnlocks
+    garb_unlocks: GarbUnlocks
     field_boss_checks: FieldBossChecks
     night_boss_checks: NightBossChecks
     night_bosses_count_as_field: NightBossesCountAsField
     evergaol_boss_checks: EvergaolBossChecks
     event_checks: EventChecks
+    milestone_thresholds: MilestoneThresholds
+    second_tier_milestones: SecondTierMilestones
     rise_count_checks: RiseCountChecks
     field_boss_count_checks: FieldBossCountChecks
     night_boss_count_checks: NightBossCountChecks
@@ -1366,8 +1606,10 @@ class NightreignOptions(PerGameCommonOptions):
     church_checks: ChurchChecks
     flask_count_checks: FlaskCountChecks
     map_info_level: MapInfoLevel
+    nightfarers_per_nightlord: NightfarersPerNightlord
     expedition_checks: ExpeditionChecks
     expedition_checks_per_run: ExpeditionChecksPerRun
+    expedition_permits_first: ExpeditionPermitsFirst
     expedition_check_spots: ExpeditionCheckSpots
     pinned_layouts: PinnedLayouts
     starting_weapon: StartingWeapon
@@ -1381,7 +1623,17 @@ class NightreignOptions(PerGameCommonOptions):
     relic_build_murk_cost: RelicBuildMurkCost
     relic_build_purchase_limit: RelicBuildPurchaseLimit
     relic_starting_groups: RelicStartingGroups
+    starting_art_unlocks: StartingArtUnlocks
     armory: Armory
+    armory_pool_mode: ArmoryPoolMode
+    armory_murk_percent: ArmoryMurkPercent
+    armory_kinds: ArmoryKinds
+    armory_families: ArmoryFamilies
+    armory_groups: ArmoryGroups
+    armory_rarities: ArmoryRarities
+    armory_category_rarities: ArmoryCategoryRarities
+    armory_check_expansion: ArmoryCheckExpansion
+    armory_bundles: ArmoryBundles
     armory_weapons: ArmoryWeapons
     armory_weapon_rarity: ArmoryWeaponRarity
     armory_items: ArmoryItems
@@ -1395,6 +1647,9 @@ class NightreignOptions(PerGameCommonOptions):
     armory_talisman_slots: ArmoryTalismanSlots
     armory_item_slots: ArmoryItemSlots
     armory_loadout_reset: ArmoryLoadoutReset
+    armory_equip_murk: ArmoryEquipMurk
+    armory_equip_prices: ArmoryEquipPrices
+    armory_equip_price_percent: ArmoryEquipPricePercent
     check_budget: CheckBudget
     budget_nightlord_checks: BudgetNightlordChecks
     budget_non_goal_nightlord_checks: BudgetNonGoalNightlordChecks
@@ -1403,6 +1658,9 @@ class NightreignOptions(PerGameCommonOptions):
     shifting_earth_sigils: ShiftingEarthSigils
     sovereign_sigils_per_item: SovereignSigilsPerItem
     merchant_checks: MerchantChecks
+    merchant_listing_mode: MerchantListingMode
+    merchant_pool_size: MerchantPoolSize
+    merchant_offers: MerchantOffers
     merchant_ap_items: MerchantApItems
     merchant_ap_price: MerchantApPrice
     bazaar_ap_items: BazaarApItems
@@ -1412,6 +1670,7 @@ class NightreignOptions(PerGameCommonOptions):
     wandering_merchant_ap_price: WanderingMerchantApPrice
     shop_hints: ShopHints
     orb_ap_items: OrbApItems
+    orb_ap_offer_chance: OrbApOfferChance
     church_flask_reward: ChurchFlaskReward
     church_check_percent: ChurchCheckPercent
     church_replaced_percent: ChurchReplacedPercent
@@ -1476,17 +1735,17 @@ OPTION_GROUPS = [
     OptionGroup("Goal and DLC", [Goal, GoalBossCount, ForsakenHollows, DLCNightlords, DLCNightfarers, DLCMapContent]),
     OptionGroup("Start and maps", [StartingNightfarer, NightfarerItems, StartingExpedition, PinnedLayouts,
                                    MapInfoLevel, SkipTutorial]),
-    OptionGroup("Nightlord checks", [EverdarkChecks, EverdarkUnlocks, RemembranceChecks, RemembranceFightChecks,
+    OptionGroup("Nightlord checks", [EverdarkChecks, EverdarkUnlocks, NightfarersPerNightlord, RemembranceChecks, RemembranceFightChecks,
                                      RemembranceUnlocks, RemembranceChapterItems]),
     OptionGroup("Map checks", [FieldBossChecks, NightBossChecks, NightBossesCountAsField, EvergaolBossChecks,
                                EventChecks, EventCheckList, LibraChecks, ChurchChecks, ChurchFlaskReward,
                                ChurchCheckPercent, ChurchReplacedPercent, ReplacedChurchStaysEmpty, ScarabCheck]),
-    OptionGroup("Shops and orb cards", [MerchantChecks, MerchantApItems, MerchantApPrice, WanderingMerchantApItems,
+    OptionGroup("Shops and orb cards", [MerchantChecks, MerchantListingMode, MerchantPoolSize, MerchantOffers, MerchantApItems, MerchantApPrice, WanderingMerchantApItems,
                                         WanderingMerchantApPrice, BazaarApItems, BazaarApPrice, BazaarStockListings,
-                                        ShopHints, OrbApItems, OrbApProgression, OrbApScaleMerchant]),
-    OptionGroup("Milestones", [FieldBossCountChecks, NightBossCountChecks, EvergaolCountChecks, FlaskCountChecks,
+                                        ShopHints, OrbApItems, OrbApOfferChance, OrbApProgression, OrbApScaleMerchant]),
+    OptionGroup("Milestones", [MilestoneThresholds, SecondTierMilestones, FieldBossCountChecks, NightBossCountChecks, EvergaolCountChecks, FlaskCountChecks,
                                RiseCountChecks, CondemnedCountChecks, EnemiesFelledChecks, EnemiesFelledStep]),
-    OptionGroup("Expedition checks and budget", [ExpeditionChecks, ExpeditionChecksPerRun, ExpeditionCheckSpots,
+    OptionGroup("Expedition checks and budget", [ExpeditionChecks, ExpeditionChecksPerRun, ExpeditionPermitsFirst, ExpeditionCheckSpots,
                                                  ExpeditionCheckScope, CheckBudget, BudgetNightlordChecks,
                                                  BudgetNonGoalNightlordChecks, BudgetIncludeRemembrances]),
     OptionGroup("Difficulty and routing", [ExpeditionCheckDifficulty, ProgressionOnHardBosses, BasementCountsAsHard,
@@ -1497,12 +1756,15 @@ OPTION_GROUPS = [
                 start_collapsed=True),
     OptionGroup("Rewards", [MurkCacheAmount, SovereignSigilItems, SovereignSigilsPerItem, ShiftingEarthSigils]),
     OptionGroup("Relics (experimental)", [RelicMode, RelicBuilds, RelicBuildMurkCost, RelicBuildPurchaseLimit,
-                                          RelicStartingGroups, ChaliceUnlocks], start_collapsed=True),
+                                          RelicStartingGroups, StartingArtUnlocks, ChaliceUnlocks, GarbUnlocks], start_collapsed=True),
     OptionGroup("Loadout (experimental)", [StartingWeapon, AbilityLocks, SkillUnlocks, UltimateUnlocks, PassiveUnlocks,
-                                           SkillLockExempt, Armory, ArmoryWeapons, ArmoryWeaponRarity,
+                                           SkillLockExempt, Armory, ArmoryPoolMode, ArmoryMurkPercent, ArmoryKinds,
+                                           ArmoryFamilies, ArmoryGroups, ArmoryRarities, ArmoryCategoryRarities,
+                                           ArmoryCheckExpansion, ArmoryBundles, ArmoryWeapons, ArmoryWeaponRarity,
                                            ArmoryItems, ArmoryTalismans, ArmoryStartingUnlocks, ArmoryStartingSlots,
                                            ArmorySlotItems, ArmorySlotMode, ArmoryWeaponSlots, ArmoryTalismanSlots,
-                                           ArmoryItemSlots, ArmoryMainHand, ArmoryLoadoutReset], start_collapsed=True),
+                                           ArmoryItemSlots, ArmoryMainHand, ArmoryLoadoutReset, ArmoryEquipMurk,
+                                           ArmoryEquipPrices, ArmoryEquipPricePercent], start_collapsed=True),
     OptionGroup("Hero Builder (experimental)", [HeroBuilder, HeroBuilderAccess, HeroBuilderParts,
                                                 AllowLockedHeroAbilities, HeroRebuildCost, HeroRebuildTokenSource,
                                                 HeroRebuildTokenCount, HeroRebuildBazaarStock], start_collapsed=True),
@@ -1530,7 +1792,8 @@ OPTION_PRESETS = {
         "night_boss_count_checks": 15, "evergaol_count_checks": 10, "flask_count_checks": 15, "rise_count_checks": 8,
     },
     "Build-crafting (Armory + relic builder)": {
-        "armory": True, "armory_weapons": 25, "armory_items": 15, "armory_talismans": 10,
+        "armory": True, "armory_pool_mode": "fill", "armory_murk_percent": 15,
         "armory_slot_items": 6, "relic_mode": "relic_builder", "starting_weapon": "same_type",
+        "starting_art_unlocks": "both", "chalice_unlocks": "ap_items",
     },
 }

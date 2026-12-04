@@ -43,6 +43,22 @@ def live_map_player(state, read_player):
     return result
 
 
+def ordinary_purchases(ctx, level):
+    """The vanilla item names are shared by other shops; list check status against the merchant instead."""
+    from .merchant_data import MERCHANT_ROWS
+    purchases = [(loc, MERCHANT_ROWS[flag]) for loc, flag in ctx.location_flags.items() if flag in MERCHANT_ROWS]
+    purchases.sort(key=lambda entry: entry[1][:2])
+    taken = sum(loc in ctx.checked_locations for loc, _ in purchases)
+    lines = []
+    if level == "category" and purchases:
+        lines.append(f"Ordinary merchant purchases · {taken}/{len(purchases)} checked")
+    elif level in ("check", "full"):
+        for loc, (merchant, item, price, _) in purchases:
+            mark = "bought" if loc in ctx.checked_locations else "open check"
+            lines.append(f"{merchant}: {item} ({price:,} runes) · {mark}")
+    return taken, len(purchases), lines
+
+
 def shop_inventory(ctx, level):
     """Format seed-configured shop slots at the requested spoiler level, including while in the Hold."""
     from . import SHOP_AP_SLOTS, shopap
@@ -52,7 +68,15 @@ def shop_inventory(ctx, level):
     by_flag = {flag: loc for loc, flag in ctx.location_flags.items()}
     lines = []
     total = bought = 0
-    for shop, cfg in ((ctx.slot_data or {}).get("shop_ap") or {}).items():
+    sd = ctx.slot_data or {}
+    shared_flags = set((sd.get("shared_merchant") or {}).get("flags", ()))
+    if shared_flags:
+        shared_done = sum(by_flag.get(f) in ctx.checked_locations for f in shared_flags)
+        bought += shared_done
+        total += len(shared_flags)
+        if level != "presence":
+            lines.append(f"Shared expedition merchant checks · {shared_done}/{len(shared_flags)} bought")
+    for shop, cfg in shopap.shop_configs(sd, getattr(ctx, "merchant_deals", {})).items():
         if shop not in SHOP_AP_SLOTS:
             continue
         merchant = SHOP_AP_SLOTS[shop][1]
@@ -65,8 +89,9 @@ def shop_inventory(ctx, level):
             continue
         count = sum(loc in ctx.checked_locations for _, loc in offers)
         n_locked = sum(1 for i, loc in offers if i - 1 not in for_sale and loc not in ctx.checked_locations)
-        bought += count
-        total += len(offers)
+        if not shared_flags.intersection(cfg["flags"]):
+            bought += count
+            total += len(offers)
         if level == "presence":
             continue
         if level == "category":
@@ -89,6 +114,10 @@ def shop_inventory(ctx, level):
             else:
                 status = " · locked (needs Small Jar Bazaar Stock)" if locked else ""
             lines.append(f"{merchant}: {name} ({cfg['price']:,} {currency}){status}")
+    purchased, ordinary_count, ordinary_lines = ordinary_purchases(ctx, level)
+    bought += purchased
+    total += ordinary_count
+    lines.extend(ordinary_lines)
     # orb_ap_items: AP cards in dormant power orbs (the next field-boss orb offers the first open one)
     orb_offers = [(i, by_flag[f]) for i, f in enumerate(((ctx.slot_data or {}).get("orb_ap") or {}).get("flags") or [], 1)
                   if f in by_flag]
@@ -595,7 +624,7 @@ small{color:var(--dim)}
 <main>
 <section id="off" hidden><b>The Armory isn't enabled for this seed.</b> <small>Set <code>armory: true</code> in your YAML.</small></section>
 <section><h2>1. Nightfarer</h2><div class="heroes" id="heroes"></div></section>
-<section><h2>2. Starting loadout</h2><div class="slots" id="slotgrid"></div>
+<section><h2>2. Starting loadout</h2><p id="rentalhelp" hidden>Rent gear at the Small Jar Bazaar. You can arrange rented gear here until your next expedition ends.</p><div class="slots" id="slotgrid"></div>
 <div style="margin-top:12px"><button class="primary" id="save">Save loadout</button> <button id="clear">Clear</button>
 <small style="margin-left:8px">Applies from the next expedition. Each filled slot uses one Armory slot.</small></div>
 <div class="msg" id="result"></div></section>
@@ -627,11 +656,16 @@ function render(){
   } else { over = used() > S.slots; label = `Slots: ${used()} / ${S.slots}`; }
   const sp = document.getElementById('slots'); sp.textContent = label; sp.className = 'pill' + (over ? ' bad' : '');
   document.getElementById('slotgrid').innerHTML = S.slot_defs.map(([k, kind, label]) => {
-    const opts = (S.unlocked[kind]||[]).map(([g, l]) => `<option value="${g}" ${+draft[k]===g?'selected':''}>${esc(l)}</option>`).join('');
+    const opts = (S.unlocked[kind]||[]).map(([g, l]) => {
+      const [price, rented] = (S.rentals || {})[kind+'/'+g] || [0, false];
+      const cost = S.paid ? (rented ? ' · rented' : ' · '+price+' Murk') : '';
+      return `<option value="${g}" ${+draft[k]===g?'selected':''} ${price && !rented?'disabled':''}>${esc(l+cost)}</option>`;
+    }).join('');
     return `<div class="slot"><label>${esc(label)}</label><select data-k="${k}"><option value="">(${k==='R1'?'signature weapon':'vanilla / empty'})</option>${opts}</select></div>`;
   }).join('');
   document.querySelectorAll('#slotgrid select').forEach(sel => sel.onchange = () => { draft[sel.dataset.k] = sel.value ? +sel.value : 0; dirty = true; render(); });
   document.getElementById('save').disabled = !S.enabled || hero === null || over;
+  document.getElementById('rentalhelp').hidden = !S.paid;
   const U = S.unlocked, parts = [['Weapons','weapon'],['Talismans','talisman'],['Items','goods']].filter(([_,k]) => (U[k]||[]).length);
   document.getElementById('unl').innerHTML = parts.length ? parts.map(([t,k]) => `<b>${t}</b><div class="list" style="margin:6px 0 10px">${U[k].map(([g,l]) => `<span class="g">${esc(l)}</span>`).join('')}</div>`).join('') : EMPTY;
 }
@@ -660,7 +694,7 @@ main{display:flex;gap:16px;padding:16px;flex-wrap:wrap}
 #map{flex:1 1 560px;max-width:820px;background:var(--panel);border-radius:8px}
 #list{flex:1 1 300px;max-height:85vh;overflow:auto}
 .poi{padding:6px 8px;border-left:4px solid var(--poi);margin-bottom:6px;background:var(--panel);border-radius:4px}
-.poi.check{border-color:var(--check)}.poi.killed{border-color:var(--killed)}.poi.boss{border-color:var(--boss)}
+.poi.possible{border-color:#c395e8}.poi.check{border-color:var(--check)}.poi.killed{border-color:var(--killed)}.poi.boss{border-color:var(--boss)}
 .poi small{color:var(--dim)}.legend span{margin-right:12px}.dot{display:inline-block;width:10px;height:10px;
 border-radius:50%;margin-right:4px;vertical-align:middle}
 svg text{font-size:11px;fill:var(--fg);paint-order:stroke;stroke:#000;stroke-width:3px}
@@ -670,6 +704,7 @@ svg text{font-size:11px;fill:var(--fg);paint-order:stroke;stroke:#000;stroke-wid
 </style></head><body>
 <header><h1 id="title">Nightreign AP Map</h1><span id="sub">waiting for the client...</span>
 <span class="legend"><span><i class="dot" style="background:var(--check)"></i>holds a check</span>
+<span><i class="dot" style="background:#c395e8"></i>possible check or count progress</span>
 <span><i class="dot" style="background:var(--killed)"></i>cleared or collected</span>
 <span><i class="dot" style="background:var(--boss)"></i>boss (no check left)</span>
 <span><i class="dot" style="background:var(--poi)"></i>other POI</span></span>
@@ -686,8 +721,8 @@ svg text{font-size:11px;fill:var(--fg);paint-order:stroke;stroke:#000;stroke-wid
 <main><svg id="map" viewBox="0 0 1000 1000"></svg><div id="list"></div></main>
 <script>
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function kind(p){ if(p.killed) return 'killed'; if(p.open_checks.length) return 'check'; if(p.done_checks.length) return 'killed'; if(p.bosses.length) return 'boss'; return 'poi'; }
-const color = {check:'var(--check)', killed:'var(--killed)', boss:'var(--boss)', poi:'var(--poi)'};
+function kind(p){ return ({c:'check', u:'possible', d:'killed', b:'boss', p:'poi'})[p.status] || 'poi'; }
+const color = {possible:'#c395e8', check:'var(--check)', killed:'var(--killed)', boss:'var(--boss)', poi:'var(--poi)'};
 let placePlayer = null, missingSince = 0, fieldSeen = false;
 function renderDeepNight(d){
   const hist = d.history || [], sm = d.summary || {};
@@ -774,11 +809,11 @@ async function tick(){
   let g = '';
   for(let gx=Math.ceil(x0/256)*256; gx<=x1; gx+=256) g += `<line x1="${X(gx)}" y1="0" x2="${X(gx)}" y2="1000" stroke="var(--grid)"/>`;
   for(let gz=Math.ceil(z0/256)*256; gz<=z1; gz+=256) g += `<line x1="0" y1="${Y(gz)}" x2="1000" y2="${Y(gz)}" stroke="var(--grid)"/>`;
-  const order = {poi:0, boss:1, killed:2, check:3};
+  const order = {poi:0, boss:1, killed:2, possible:3, check:4};
   const pois = [...s.pois].sort((a,b)=>order[kind(a)]-order[kind(b)]);
   for(const p of pois){
     const k = kind(p), r = k==='poi' ? 5 : 9;
-    const tip = `${p.type||''}${p.map?' ('+p.map+')':''}${p.bosses.length?': '+p.bosses.join(', '):''}${p.open_checks.length?'\nChecks: '+p.open_checks.join(', '):''}${p.done_checks.length?'\nDone: '+p.done_checks.join(', '):''}`;
+    const tip = `${p.type||''}${p.map?' ('+p.map+')':''}${p.bosses.length?': '+p.bosses.join(', '):''}${p.open_checks.length?'\nChecks: '+p.open_checks.join(', '):''}${p.possible_checks?.length?'\nPossible: '+p.possible_checks.join(', '):''}${p.done_checks.length?'\nDone: '+p.done_checks.join(', '):''}`;
     g += `<g><title>${esc(tip)}</title><circle cx="${X(p.x)}" cy="${Y(p.z)}" r="${r}" fill="${color[k]}" ${p.certain?'':'stroke="#fff" stroke-dasharray="3 3" fill-opacity="0.5"'}/>`;
     if(k!=='poi') g += `<text x="${X(p.x)+12}" y="${Y(p.z)+4}">${esc(p.bosses[0]||p.map)}</text>`;
     g += `</g>`;
@@ -801,6 +836,8 @@ async function tick(){
     + s.pool.map(p => `<br><small>${p.done ? '✓ ' : ''}${esc(p.label)} → ${esc(p.where)}</small>`).join('') + `</div>` : '';
   list.innerHTML = pool + rows.map(p => `<div class="poi ${kind(p)}"><b>${p.bosses.length>1?'One of: ':''}${esc(p.bosses.join(', '))}</b> <small>${esc(p.type||'')} ${esc(p.map)}${p.certain?'':' (maybe)'}</small>`
     + (p.open_checks.length ? `<br><small>Check: ${p.open_checks.map(esc).join('<br>')}</small>` : '')
+    + (p.possible_checks?.length ? `<br><small>Possible: ${p.possible_checks.map(esc).join('<br>')}</small>` : '')
+    + (p.shared_sites > 1 && (p.open_checks.length || p.possible_checks?.length) ? `<br><small>Named rewards are shared across ${p.shared_sites} sites on this layout.</small>` : '')
     + (p.killed ? `<br><small>killed this run</small>` : '') + `</div>`).join('') || '<small>No boss POIs on this layout.</small>';
 }
 for(const id of ['fx','fz']){ const el = document.getElementById(id);

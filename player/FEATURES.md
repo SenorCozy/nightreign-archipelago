@@ -76,3 +76,9 @@ Nexus Mods, Elden Ring Nightreign mod 277). This release doesn't include it: dow
 
 ## AP compass icons
 Starting with player candidate 0.0.109, `/buildmods` also builds four compass icons from the player's local Nightreign menu archives and the artwork in the APWorld. The game supplies the compression library. The next `/launch` loads the completed icon package. The client logs an error if a build fails. A launch without the icon package can still display the native placeholder.
+
+## Local player candidate 0.0.128
+
+The native Armory supports themed bundles, rarity filters, two weapon pages and optional per-expedition weapon prices. Weapon pricing is off by default. In paid mode, the weapon stays unlocked after its rental expires. Configure prices with armory_equip_prices and armory_equip_price_percent. Expedition consumable delivery is under investigation.
+
+The offline Visual Codex dialog shows recent expedition results. Open Result History in the F5 overlay for the full local list. The native online replay and favorites screen is a separate feature. Garb purchase checks, vouchers, goblet unlocks and starting-art relics are available in the world options. Fixed merchant stock retains the ordinary item art.

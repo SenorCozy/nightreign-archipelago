@@ -444,6 +444,16 @@ fn fmg_get(base: usize, id: i32) -> Option<Option<String>> {
     Some(if off == 0 { None } else { rd_wstr((base as i64).wrapping_add(off) as usize, 1024) })
 }
 
+/// Verify the text that occupied this slot before the first AP replacement. This also lets a
+/// restarted companion identify its own previous replacement without trusting its display text.
+fn fmg_original_text(base: usize, id: i32) -> Option<String> {
+    let slot = fmg_slot(base, id)?;
+    let original = FMG_ORIGINAL.lock().unwrap().iter().find(|(addr, _)| *addr == slot).map(|(_, off)| *off);
+    let offset = match original { Some(off) => off as usize, None => rd_u64(slot)? };
+    if offset == 0 { return None }
+    rd_wstr(base.wrapping_add(offset), 1024)
+}
+
 /// Point message `id` at `text` (None = restore the original). Atomic 8-byte store when the slot is aligned and
 /// writable, so the game never reads a torn offset.
 fn fmg_set(base: usize, id: i32, text: Option<&str>) -> bool {
@@ -1560,6 +1570,7 @@ struct Game {
     base: usize,
     flag_man_global: usize, // address of the global pointer to CSEventFlagMan
     param_repo_global: usize, // address of the global pointer to SoloParamRepository
+    layout_manager_global: Option<usize>, // live selected pattern and expedition seed
     game_data_man_global: usize, // address of the global pointer to GameDataMan
     world_chr_man_global: usize, // address of the global pointer to WorldChrMan
     add_murk: AddMurkFn,
@@ -2375,10 +2386,15 @@ fn resolve() -> Result<Game, String> {
             None
         }
     };
+    // Stock game reads both words together. A missing signature disables this optional map hint.
+    let layout_manager_global = one("CurrentLayoutRead",
+        "48 8B 05 ?? ?? ?? ?? 44 8B B0 48 0B 00 00 8B 88 54 0B 00 00")
+        .ok().and_then(|a| rd_u32(a + 3).map(|disp| ((a + 7) as isize + disp as i32 as isize) as usize));
     Ok(Game {
         item,
         relic,
         pouch_cap,
+        layout_manager_global,
         base,
         flag_man_global,
         param_repo_global,
@@ -3059,6 +3075,14 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
             Some(a) => match (rd_u32(a), rd_u32(a + 4)) {
                 (Some(hp), Some(max)) => {
                     let mut out = format!("{{\"hp\":{},\"max_hp\":{}", hp as i32, max as i32);
+                    if let Some(snapshot) = game.layout_manager_global.and_then(rd_u64)
+                        .filter(|&ptr| ptr > 0x10000).and_then(|ptr| rd_bytes(ptr + 0xb48, 16)) {
+                        let pattern = i32::from_le_bytes(snapshot[..4].try_into().unwrap());
+                        let seed = u32::from_le_bytes(snapshot[12..16].try_into().unwrap());
+                        if pattern >= 0 && seed != 0 {
+                            out.push_str(&format!(",\"layout_pattern\":{pattern},\"layout_seed\":{seed}"));
+                        }
+                    }
                     if let Some(p) = player_pos(game) {
                         out.push_str(&format!(
                             ",\"local\":[{:.2},{:.2},{:.2}],\"map\":\"m{:02}_{:02}_{:02}_{:02}\"",
@@ -3350,6 +3374,12 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
             if let Some(s) = query(q, "status") {
                 overlay::STATE.lock().unwrap().status = overlay::pct_decode(&s);
             }
+            if let Some(purchases) = query(q, "merchantchecks") {
+                overlay::STATE.lock().unwrap().merchant_checks = overlay::pct_decode(&purchases);
+            }
+            if let Some(rows) = query(q, "resulthistory") {
+                overlay::STATE.lock().unwrap().result_history = overlay::pct_decode(&rows);
+            }
             if let Some(p) = query(q, "progress") {
                 overlay::STATE.lock().unwrap().progress = overlay::pct_decode(&p);
             }
@@ -3458,6 +3488,9 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                         (404, format!("no FMG with {gc} groups / {sc} strings in memory"))
                     } else if (set.is_some() || reset) && !allow_write {
                         (403, "writes disabled".into())
+                    } else if query(q, "original").is_some_and(|v|
+                        bases.len() != 1 || fmg_original_text(bases[0], id).as_deref() != Some(url_decode(&v).as_str())) {
+                        (409, "expected a unique FMG with the specified original text".into())
                     } else {
                         let mut ok = true;
                         let targets: Vec<usize> = match tidx {
@@ -3475,7 +3508,7 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                         let show = |t: Option<String>| t.map(|t| json_str(&t)).unwrap_or_else(|| "null".into());
                         let all: Vec<String> = bases.iter().map(|&b| show(fmg_get(b, id).flatten())).collect();
                         match fmg_get(*targets.first().unwrap_or(&bases[0]), id) {
-                            Some(t) => (200, format!("{{\"ok\":{ok},\"tables\":{},\"text\":{},\"texts\":[{}]}}",
+                            Some(t) => (200, format!("{{\"ok\":{ok},\"original_guard\":true,\"tables\":{},\"text\":{},\"texts\":[{}]}}",
                                                      bases.len(), show(t), all.join(","))),
                             None => (404, format!("id {id} has no slot in that FMG")),
                         }

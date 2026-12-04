@@ -69,6 +69,7 @@ def t605001000_x51():
         ClearPreviousMenuSelection()
         # 26100004 / 05 / 06: "Weapons" / "Talismans" / "Items"; shown only when that page has entries (67003-67005)
         AddTalkListDataIf(GetEventFlag(67003), 1, 26100004, -1)
+        AddTalkListDataIf(GetEventFlag(64890), 4, 26100007, -1)
         AddTalkListDataIf(GetEventFlag(67004), 2, 26100005, -1)
         AddTalkListDataIf(GetEventFlag(67005), 3, 26100006, -1)
         # action:26100029:"Cancel"
@@ -76,13 +77,20 @@ def t605001000_x51():
         ShowShopMessage(TalkOptionsType.Regular)
         assert not (CheckSpecificPersonMenuIsOpen(1, 0) and not CheckSpecificPersonGenericDialogIsOpen(0))
         if GetTalkListEntryResult() == 1:
+            SetEventFlag(64900, FlagState.Off)
+            assert not GetEventFlag(64910) or not GetEventFlag(64890)
             OpenRegularShop(100000, 100599)
             assert not (CheckSpecificPersonMenuIsOpen(5, 0) and not CheckSpecificPersonGenericDialogIsOpen(0))
         elif GetTalkListEntryResult() == 2:
-            OpenRegularShop(100600, 100799)
+            OpenRegularShop(100600, 100749)
             assert not (CheckSpecificPersonMenuIsOpen(5, 0) and not CheckSpecificPersonGenericDialogIsOpen(0))
         elif GetTalkListEntryResult() == 3:
-            OpenRegularShop(100800, 100999)
+            OpenRegularShop(100750, 100999)
+            assert not (CheckSpecificPersonMenuIsOpen(5, 0) and not CheckSpecificPersonGenericDialogIsOpen(0))
+        elif GetTalkListEntryResult() == 4:
+            SetEventFlag(64900, FlagState.On)
+            assert GetEventFlag(64910) or not GetEventFlag(64890)
+            OpenRegularShop(100000, 100599)
             assert not (CheckSpecificPersonMenuIsOpen(5, 0) and not CheckSpecificPersonGenericDialogIsOpen(0))
         else:
             return 0

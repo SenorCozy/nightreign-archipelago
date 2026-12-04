@@ -33,9 +33,11 @@ pub struct State {
     pub lines: VecDeque<Line>,
     pub status: String,
     pub progress: String,
+    pub merchant_checks: String,
+    pub result_history: String,
 }
 
-pub static STATE: Mutex<State> = Mutex::new(State { lines: VecDeque::new(), status: String::new(), progress: String::new() });
+pub static STATE: Mutex<State> = Mutex::new(State { lines: VecDeque::new(), status: String::new(), progress: String::new(), merchant_checks: String::new(), result_history: String::new() });
 /// When the AP client last polled flags (ms since UNIX epoch; 0 = never). Its status line ("Connected") is only
 /// sent on changes, so without this the header kept saying "Connected" after the client was closed (live
 /// 2026-11-23).
@@ -175,6 +177,38 @@ fn draw_options(ui: &imgui::Ui, hero: &mut hero_panel::Panel) {
         .build(|| {
             if ui.button("Hero Builder") {
                 hero.open();
+            }
+            if ui.button("Relic Builder") {
+                if let Some(windows) = std::env::var_os("SystemRoot") {
+                    let explorer = std::path::PathBuf::from(windows).join("explorer.exe");
+                    if let Err(error) = std::process::Command::new(explorer)
+                        .arg("http://127.0.0.1:38302/relics")
+                        .spawn()
+                    {
+                        tracing::warn!("Could not open the Relic Builder: {error}");
+                    }
+                }
+            }
+            if ui.is_item_hovered() {
+                ui.tooltip_text("Open the local Relic Builder in your browser");
+            }
+            {
+                let st = STATE.lock().unwrap();
+                if !st.result_history.is_empty() && ui.collapsing_header("Result History", imgui::TreeNodeFlags::empty()) {
+                    for row in st.result_history.lines() {
+                        let mut fields = row.splitn(3, '\t');
+                        if let (Some(serial), Some(title), Some(detail)) = (fields.next(), fields.next(), fields.next()) {
+                            if ui.collapsing_header(format!("{title}###native-result-{serial}"), imgui::TreeNodeFlags::empty()) {
+                                ui.text_wrapped(detail);
+                            }
+                        }
+                    }
+                }
+                if !st.merchant_checks.is_empty() && ui.collapsing_header("Merchant purchases", imgui::TreeNodeFlags::empty()) {
+                    for line in st.merchant_checks.lines() {
+                        ui.text_wrapped(line);
+                    }
+                }
             }
             ui.separator();
             ui.text_colored([0.86, 0.74, 0.46, 1.0], "Message log");

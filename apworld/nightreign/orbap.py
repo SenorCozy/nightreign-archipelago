@@ -15,8 +15,9 @@ DESIGN-NOTES "Orb AP card: proven mechanics"):
   put back to vanilla.
 
 v1 limitation (user design, not yet built): "a specific orb" for seeded layouts / an orb rolled per expedition.
-Today the card is on the next field-boss orb the player opens.
+New slots use a weighted fourth native outcome on card 2. Legacy slots retain the original column-1 patch.
 """
+from math import gcd
 from typing import Dict, List, Optional, Tuple
 
 from .orb_data import FIELD_CARD2_LOTS
@@ -28,6 +29,10 @@ EVERGAOL_LOTS = (6430000, 6430010)
 # (two u16), +0x60 getItemFlagId01. Only these four words are touched (the item-count bytes don't match paramdef order).
 L_ID, L_CAT, L_POINTS, L_FLAG = 0x00, 0x20, 0x40, 0x60
 CARD_POINTS = 1000 | (1 << 16)  # our card 1000 : the row's own column-2 pool 1
+# Native rows have up to three ordinary outcomes. Column four is reserved only after
+# inspecting the loaded row. Quantity bytes begin at 0x8a, so column four is at 0x8d.
+WEIGHTED_OFFSETS = (L_ID + 12, L_CAT + 12, L_FLAG + 12, L_POINTS, L_POINTS + 4,
+                    L_POINTS + 8, L_POINTS + 12, 0x8c)
 # PermanentBuffParam: +0 spEffectId, +4 iconId. EquipParamGoods: iconId u16 at +48.
 B_SPEFFECT, B_ICON, G_ICON = 0, 4, 48
 SPEFFECT_TEMPLATE = 0           # SpEffectParam row 0: default values only (inert)
@@ -56,6 +61,28 @@ def lot_writes(flag: int, rows=None) -> List[Tuple[int, int, str, int]]:
     for row in (FIELD_CARD2_LOTS if rows is None else rows):
         out += [(row, L_ID, "u32", PLACEHOLDER), (row, L_CAT, "u32", 1), (row, L_POINTS, "u32", CARD_POINTS),
                 (row, L_FLAG, "u32", flag)]
+    return out
+
+
+def weighted_lot_writes(flag, originals, chance):
+    """Add AP as a native lot outcome and retain relative weights of the ordinary choices."""
+    out = []
+    for row, words in originals.items():
+        first, second = words[L_POINTS], words[L_POINTS + 4]
+        weights = [first & 0xffff, (first >> 16) & 0xffff, second & 0xffff]
+        if (not any(weights) or second >> 16 or words[L_POINTS + 8] or words[L_POINTS + 12]
+                or words[L_ID + 12] or words[L_CAT + 12] or words[L_FLAG + 12]):
+            continue  # An external mod uses a different lot. Preserve it.
+        divisor = gcd(*weights)
+        normal = [w // divisor * (100 - chance) for w in weights]
+        card = sum(weights) // divisor * chance
+        if max(*normal, card) > 0xffff:
+            continue
+        out.extend([(row, L_ID + 12, "u32", PLACEHOLDER), (row, L_CAT + 12, "u32", 1),
+                    (row, L_FLAG + 12, "u32", flag),
+                    (row, 0x8c, "u32", (words[0x8c] & 0xffff00ff) | 0x100),
+                    (row, L_POINTS, "u32", normal[0] | normal[1] << 16),
+                    (row, L_POINTS + 4, "u32", normal[2] | card << 16)])
     return out
 
 
