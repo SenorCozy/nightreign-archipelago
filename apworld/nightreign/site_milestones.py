@@ -16,7 +16,7 @@ BURIED_CHEST_LIDS = (
 
 def flag_units(kinds):
     """Flag -> (counter, bit weight) or (chest, native lid id)."""
-    units = {base + bit: (kind, 1 << bit) for kind, base in COUNTER_BASES.items() if kind in kinds
+    units = {base + bit: (kind, 1 << bit) for kind, base in COUNTER_BASES.items() if kind in kinds or "poi_boss" in kinds
              for bit in range(4)}
     if "chest" in kinds:
         units.update({flag: ("chest", flag) for flag in BURIED_CHEST_LIDS})

@@ -167,6 +167,11 @@ Elden Ring Nightreign:
   orb_ap_progression: true
   # EXPERIMENTAL (0.0.118): the first scarab talisman you pick up is also a check, once per seed (filler only)
   scarab_check: false
+  # Each count accepts 0-3. Scarab pickup 1 shares the older scarab_check location.
+  # Buried treasure can pay a lid milestone on opening and a pickup check on collection.
+  scarab_pickups: 0
+  expedition_chest_pickups: 0
+  buried_treasure_pickups: 0
   # Murk each "Murk Cache" (the filler item) gives you, 0-100000 (0 = gives nothing)
   murk_cache_amount: 3000
   # Pain (0.0.115): you can only level as far as your Progressive Level Unlock items allow (cap 1 + unlocks, max 15)

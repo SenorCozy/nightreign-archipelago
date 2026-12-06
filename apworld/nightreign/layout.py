@@ -16,6 +16,7 @@ from .game_data import NIGHTLORDS
 from .map_data import FLAG_TILE, NIGHT_BY_PATTERN, PATTERNS, SIGNATURE_FLAGS, SLOTS, TILE_BOSSES
 from .minimap_data import EARTH_LANDMARKS, MAP_SLOT_POSITIONS, MAP_TILE_TYPES
 from .shifted_data import PATTERN_EARTH
+from . import hollow
 from .tier_data import CASTLE_BASEMENT_SLOTS, CASTLE_ROOF_SLOTS
 
 NIGHT_TILES = {b for v in NIGHT_BY_PATTERN.values() for b in v if b > 0}
@@ -50,7 +51,7 @@ def poi_type(tile: int) -> str:
 
 
 def tile_kind(tile: int) -> str:
-    if tile // 100 == 41:
+    if is_flask_church(tile):
         return "church"
     if tile in NIGHT_TILES:
         return "night boss"
@@ -233,7 +234,7 @@ def build_state(cands: List[int], how: str, field_on: Set[int], flag_checks: Dic
         poi["possible_checks"] = possible_checks
         poi["killed"] = killed_here(poi)
         poi["kind"] = tile_kind(poi["tile"])
-        if poi["tile"] // 100 == 41:  # small church: its flask charge is the check
+        if is_flask_church(poi["tile"]):
             if not poi["bosses"]:
                 poi["bosses"] = ["Church (flask)"]
             here = map_position(poi["slot"], (poi["x"], poi["z"]), terrains)
@@ -258,9 +259,103 @@ def marker_status(poi: dict) -> str:
         return "c"
     if poi.get("possible_checks") and not poi.get("killed"):
         return "u"
-    if poi.get("killed") or (poi.get("done_checks") and poi.get("all_named_done", True)):
+    if poi.get("killed") or poi.get("milestones_complete") or (poi.get("done_checks") and poi.get("all_named_done", True)):
         return "d"
     return "b" if poi.get("bosses") else "p"
+
+
+def castle_direction(slot, candidates):
+    """A compass bearing relative to the castle, when all viable layouts agree."""
+    if not candidates or slot in (*CASTLE_BASEMENT_SLOTS, *CASTLE_ROOF_SLOTS) or slot not in SLOTS:
+        return ""
+    directions = set()
+    for c in candidates:
+        anchor = next((s for s, _ in PATTERNS[c][3] if s in CASTLE_ROOF_SLOTS and s in SLOTS), None)
+        if anchor is None:
+            return ""
+        terrain = {PATTERN_EARTH.get(c, 7600)}
+        x, z = map_position(slot, SLOTS[slot], terrain)
+        cx, cz = map_position(anchor, SLOTS[anchor], terrain)
+        dx, dz = x - cx, z - cz
+        if dx * dx + dz * dz < 50 * 50:
+            return ""
+        # Compass sectors are 45 degrees wide (tan(22.5 degrees) ~= 0.4142).
+        ns = ("north" if dz > 0 else "south") if abs(dz) > 0.4142 * abs(dx) else ""
+        ew = ("east" if dx > 0 else "west") if abs(dx) > 0.4142 * abs(dz) else ""
+        directions.add(ns + ew)
+    return directions.pop() + " of the castle" if len(directions) == 1 else ""
+
+
+def site_name(kind, bosses, direction=""):
+    names = [name for name in bosses if name != kind]
+    if direction:
+        kind += " " + direction
+    if len(names) > 1:
+        return f"{kind} (possible encounters: {', '.join(names)})"
+    return f"{kind} — {names[0]}" if names else kind
+
+
+def assignment_kind(spot, candidates):
+    if spot.get("kind") == "night":
+        return "night boss"
+    if spot.get("kind") == "encounter":
+        return "boss encounter"
+    slot, tile = spot.get("slot"), spot.get("tile")
+    if not candidates or not all((slot, tile) in PATTERNS[c][3] for c in candidates):
+        return "Unconfirmed location"
+    kind = MAP_TILE_TYPES.get(tile) or poi_type(tile)
+    if slot in CASTLE_ROOF_SLOTS:
+        kind = "Castle rooftop"
+    elif slot in CASTLE_BASEMENT_SLOTS:
+        kind = "Castle basement"
+    return kind
+
+
+def assignment_site(spot, candidates):
+    """Describe the physical encounter only if this binding has a known site in this run."""
+    slot, tile = spot.get("slot"), spot.get("tile")
+    kind = assignment_kind(spot, candidates)
+    if kind == "Unconfirmed location":
+        return kind
+    rolls = [SELECTED.get(c, {}).get(slot) for c in candidates]
+    names = (sorted({BOSS_BY_FLAG[f] for f in rolls}) if all(f in BOSS_BY_FLAG for f in rolls)
+             else TILE_BOSSES.get(tile, ()))
+    return site_name(kind, names, castle_direction(slot, candidates))
+
+
+def marker_hover(poi, level):
+    """Build a short label after candidate agreement, reveal and map-info redaction."""
+    status = {"c": "Open check", "u": "Possible check", "d": "Done"}.get(poi["status"], "")
+    if level == "presence":
+        return status or "Map marker"
+    kind = poi.get("type", "Map marker")
+    name = site_name(kind, poi.get("bosses", []), poi.get("direction", "")) if level in ("check", "full") else kind
+    return "\n".join(part for part in (name, status) if part)
+
+
+def hint_site(state, label):
+    """Resolve a requested AP hint against the same visible evidence as the map."""
+    if not state.get("in_expedition") or state.get("level") not in ("check", "full"):
+        return ""
+    for assignment in state.get("pool", ()):
+        if assignment["label"] == label:
+            return assignment["where"]
+    confirmed, possible = [], []
+    for poi in state.get("pois", ()):
+        name = site_name(poi["type"], poi["bosses"], poi.get("direction", ""))
+        if label in poi["open_checks"] or label in poi["done_checks"]:
+            confirmed.append(name)
+        elif label in poi.get("possible_checks", ()):
+            possible.append(name)
+    if confirmed:
+        return " / ".join(dict.fromkeys(confirmed))
+    if possible:
+        return "Possible location: " + " / ".join(dict.fromkeys(possible))
+    return ""
+
+
+def is_flask_church(tile):
+    return MAP_TILE_TYPES.get(tile) == "Church"
 
 
 def map_position(slot, fallback, terrains):
@@ -291,12 +386,15 @@ def apply_native_map_points(state: dict, on: Set[int]) -> None:
             poi["type"] = "Wandering merchant (township)"
 
     if len(terrains) == 1:
-        for ident, kind, x, z, hide_flag in EARTH_LANDMARKS.get(terrains.pop(), ()):
+        terrain, = terrains
+        for ident, kind, x, z, hide_flag in EARTH_LANDMARKS.get(terrain, ()):
             if hide_flag and hide_flag in on:
                 continue
             state["pois"].append({"slot": -ident, "type": kind, "x": x, "z": z, "fixed": True,
                                   "tile": 0, "map": "", "tier": "N", "certain": True, "killed": False,
                                   "flags": [], "bosses": [], "open_checks": [], "done_checks": []})
+        if terrain == 7604:
+            hollow.add_elevations(state)
     if state["pois"]:
         x0, x1, z0, z1 = state["bounds"]
         xs = [p["x"] for p in state["pois"]]
@@ -304,7 +402,7 @@ def apply_native_map_points(state: dict, on: Set[int]) -> None:
         state["bounds"] = (min(x0, min(xs)), max(x1, max(xs)), min(z0, min(zs)), max(z1, max(zs)))
 
 
-def redact(state: dict, level: str) -> dict:
+def redact(state: dict, level: str, *, labels_are_plain=False) -> dict:
     """Trim the map state to the player's chosen information level (see the map_info_level option)."""
     candidates = state.get("candidates", [])
     if state.get("ambiguous") and len(candidates) > 1:
@@ -320,15 +418,26 @@ def redact(state: dict, level: str) -> dict:
                 continue  # This location might be empty.
             types = {MAP_TILE_TYPES.get(t) or poi_type(t) for t in tiles}
             if len(types) == 1:
-                display.append(poi)
+                # A representative layout can know its boss while the other layout rolls a different one.
+                display.append(dict(poi, type=next(iter(types)), tile=0, map="", bosses=[], flags=[],
+                                    open_checks=[], done_checks=[], killed=False, shared_sites=0,
+                                    possible_checks=[]))
             else:
                 display.append(dict(poi, type="Unconfirmed location", kind="other", tile=0, map="", bosses=[],
                                     flags=[], open_checks=[], done_checks=[], possible_checks=[], killed=False))
         state = {**state, "pois": display}
     lv = LEVELS.index(level) if level in LEVELS else 4
+    if lv >= 3 and candidates:
+        state = {**state, "pois": [dict(p, direction=castle_direction(p["slot"], candidates))
+                                   if p.get("bosses") else p for p in state["pois"]]}
+    def check_name(text):
+        return text if labels_are_plain else strip_item(text)
+
     if lv >= 4 or not state.get("in_expedition"):
-        return {**state, "level": LEVELS[lv],
-                "pois": [dict(p, status=marker_status(p)) for p in state.get("pois", [])]}
+        markers = [dict(p, status=marker_status(p)) for p in state.get("pois", [])]
+        for poi in markers:
+            poi["hover"] = marker_hover(poi, LEVELS[lv])
+        return {**state, "level": LEVELS[lv], "pois": markers}
     out = {k: v for k, v in state.items() if k != "pois"}
     out["level"] = LEVELS[lv]
     if lv < 3:
@@ -340,11 +449,10 @@ def redact(state: dict, level: str) -> dict:
             out["pool"] = [{"label": "an expedition check", "where": "somewhere on this map", "done": p["done"]}
                            for p in state["pool"]]
         elif lv == 2:
-            out["pool"] = [{"label": "an expedition check", "where": "a " + ("night boss" if "night boss" in p["where"]
-                                                                           else "spot marked on the map"),
+            out["pool"] = [{"label": "an expedition check", "where": p.get("category", "marked location"),
                             "done": p["done"]} for p in state["pool"]]
         else:
-            out["pool"] = [{**p, "label": strip_item(p["label"])} for p in state["pool"]]
+            out["pool"] = [{**p, "label": check_name(p["label"])} for p in state["pool"]]
     if lv == 0:
         out["pois"] = []
         out["night"] = ["", ""]
@@ -357,22 +465,25 @@ def redact(state: dict, level: str) -> dict:
         has = bool(poi["open_checks"])
         if lv < 3:
             q.pop("shared_sites", None)
+            q["map"] = ""
         possible = poi.get("possible_checks", [])
-        q["possible_checks"] = ([strip_item(c) for c in possible] if lv == 3
+        q["possible_checks"] = ([check_name(c) for c in possible] if lv == 3
                                 else ["possible check"] if possible else [])
         if lv == 3:   # exact checks, no items
-            q["open_checks"] = [strip_item(c) for c in poi["open_checks"]]
-            q["done_checks"] = [strip_item(c) for c in poi["done_checks"]]
+            q["open_checks"] = [check_name(c) for c in poi["open_checks"]]
+            q["done_checks"] = [check_name(c) for c in poi["done_checks"]]
         elif lv == 2:  # what kind of spot holds a check
             q["bosses"] = [poi["type"]] if has else []
             q["open_checks"] = [f"a check at this {poi['type']}"] if has else []
             q["done_checks"] = ["collected"] if poi["done_checks"] else []
         else:          # presence only
+            q["type"] = "Map marker"
             q["bosses"] = ["?"] if has else []
             q["open_checks"] = ["something here"] if has else []
             q["done_checks"] = ["collected"] if poi["done_checks"] else []
             q["map"] = ""
         q["status"] = marker_status(q)
+        q["hover"] = marker_hover(q, LEVELS[lv])
         pois.append(q)
     out["pois"] = pois
     return out

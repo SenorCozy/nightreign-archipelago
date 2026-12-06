@@ -34,7 +34,7 @@ RUN_HEX = 8
 CLOSE_MARK = "x:"  # "x:<run>:<player>" in the order list: that player closed that run (R5 P0-2)
 # Counters pooled across the party. Shared world events are stored as f:<counter>:<unit>, one key per unit.
 SHARED_COUNTERS = ("field", "night", "evergaol", "rise", "condemned", "castle_basement", "castle_rooftop",
-                   "ruins", "great_church", "camp", "fort", "chest")
+                   "ruins", "great_church", "camp", "fort", "chest", "poi_boss")
 POOLED = SHARED_COUNTERS + ("kills",)
 # Everything else in the local counters stays per player: flask (D4, churches only), don_* (D12 later), level.
 KILLS_RULES = ("sum", "max")

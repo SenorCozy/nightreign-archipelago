@@ -74,8 +74,10 @@ def eligible_spots(pattern: int, kinds: Iterable[str] = KINDS_ALL, certain_tiles
             continue
         x, z = SLOTS.get(slot, (0.0, 0.0))
         ptype = poi_type(tile)
-        if tile // 100 == 41:
+        if layout.is_flask_church(tile):
             if "church" in kinds:
+                if layout.PATTERN_EARTH.get(pattern) == 7604:
+                    x, z = layout.map_position(slot, (x, z), {7604})
                 spots.append({"kind": "church", "slot": slot, "tile": tile, "x": x, "z": z, "label": "Church"})
             continue
         if not TILE_FLAGS.get(tile) or not TILE_BOSSES.get(tile):
@@ -166,6 +168,9 @@ def spot_done(spot: dict, pattern: int, field_on: Set[int], kill_pos: Dict[int, 
         return spot["flag"] in flags_on
     if kind == "church":
         return any((cx - spot["x"]) ** 2 + (cz - spot["z"]) ** 2 <= CHURCH_RADIUS ** 2 for cx, cz in church_visited)
+    from .physical_encounter_data import SITES as PHYSICAL_SITES
+    if spot.get("slot") in PHYSICAL_SITES.get(pattern, {}) and PHYSICAL_SITES[pattern][spot["slot"]][0] == spot["tile"]:
+        return False  # Physical assignments are queued by the native-keyed encounter observer.
     # tile: any of the tile's encounter flags on; if the layout uses this tile in several slots and we know where
     # the kill happened, it must be nearest to this slot
     same = [(s, SLOTS.get(s, (0.0, 0.0))) for s, t in PATTERNS[pattern][3] if t == spot["tile"]]

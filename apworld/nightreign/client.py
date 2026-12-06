@@ -30,9 +30,9 @@ from CommonClient import (ClientCommandProcessor, CommonContext, get_base_parser
                           logger, server_loop)
 from NetUtils import ClientStatus
 
-from . import COOP_PACKAGE, GAME, ITEM_TABLE, LOCATION_TABLE, WORLD_VERSION, everdark_item, expedition_item
+from . import COOP_PACKAGE, GAME, HOLLOW_CHURCH_SITES, HOLLOW_CHURCH_SLOTS, ITEM_TABLE, LOCATION_TABLE, WORLD_VERSION, everdark_item, expedition_item
 from . import armory, coop, currency, exppool, layout, mappage, relics, orbap, seedpaths, setpieces, shopap, talkmenu, tier_data
-from . import deepnight, player_icons, scarabap, site_milestones
+from . import encounter_counters, deepnight, pickups, player_icons, scarabap, site_milestones
 from .hero_session import HOLD_MAP, HeroSession, edit_area
 from .shifted_data import EARTH_NAMES, PATTERN_EARTH, SHIFTED_POIS
 from .armory_data import KIT_FIELDS
@@ -81,6 +81,10 @@ def file_sha256(path: Path) -> Optional[str]:
     except OSError:
         return None
 
+
+
+def milestone_progress(value, target):
+    return f"{value}/{target}" if value <= target else f"{value} total (final target {target})"
 
 
 def _coop(ctx):
@@ -202,11 +206,19 @@ def hidden_formidable(ctx, spot: dict) -> bool:
             and spot.get("slot") not in getattr(ctx, "formidable_slots_seen", set())
             and spot.get("tier") == "H" and spot.get("slot") not in tier_data.CASTLE_ROOF_SLOTS)
 
-def spot_label(ctx, spot: dict) -> str:
+def spot_label(ctx, spot: dict, candidates=None) -> str:
     """A bound spot's label; formidable_reveal: unmarked drops the "formidable" word (Astra's review)."""
     if spot.get("kind") == "encounter":
         return exppool.encounter_objective(spot["count"], spot.get("hard", False),
                                            (ctx.slot_data or {}).get("exp_kinds", exppool.KINDS_ALL))
+    if spot.get("kind") in ("tile", "church") and isinstance(spot.get("tile"), int):
+        if candidates is None:
+            candidates = (getattr(ctx, "_layout_observation", None) or ([],))[0]
+        name = layout.assignment_site(spot, candidates)
+        if (spot.get("tier") == "H" and name != "Unconfirmed location"
+                and (ctx.slot_data or {}).get("formidable_reveal") != "unmarked"):
+            return "Formidable " + name
+        return name
     label = spot.get("label", "")
     if (ctx.slot_data or {}).get("formidable_reveal") == "unmarked" and label.startswith("formidable "):
         label = label[len("formidable "):]
@@ -232,7 +244,11 @@ def add_shifted_pois(state: dict, on, flag_locs: dict, checked, labels: dict) ->
         return
     earth = earths.pop()
     state["earth"] = EARTH_NAMES.get(earth, "")
+    if earth == 7604:
+        layout.hollow.add_crystals(state, on, flag_locs, checked, labels)
     for pid, kind, label, x, z, reveal, flags in SHIFTED_POIS.get(earth, ()):
+        if earth == 7604 and pid == 1047401500 and layout.hollow.SHATTERED not in on:
+            continue
         open_c, done_c = [], []
         for f in flags:
             for loc in flag_locs.get(f, ()):
@@ -253,12 +269,21 @@ def church_location_at(pos, all_sites, churches):
     return next((loc for loc, (x, z) in churches.items() if (x - near[0]) ** 2 + (z - near[1]) ** 2 < 25), None)
 
 
+def church_sites_for_terrain(churches, hollow):
+    """Return all physical sites on this terrain and the subset that rolled a named AP check."""
+    terrain_sites = HOLLOW_CHURCH_SITES.values()
+    active = {loc: pos for loc, pos in churches.items() if (pos in terrain_sites) == hollow}
+    sites = list(terrain_sites if hollow else CHURCH_SITES.values()) + list(active.values())
+    return sites, active
+
+
 def apply_church_roles(state: dict, sd: dict, checked, labels=None) -> None:
     """Map page / mini-map: mark replaced churches (church_flask_reward replace / mixed): their flask is an AP item.
     After the check they turn back into normal churches unless replaced_church_stays_empty."""
     mode = sd.get("church_flask_reward", "keep")
     churches = {int(k): tuple(v) for k, v in (sd.get("church_locations") or {}).items()}
-    all_sites = list(CHURCH_SITES.values()) + list(churches.values())
+    hollow = state.get("earth") == "Great Hollow"
+    all_sites, churches = church_sites_for_terrain(churches, hollow)
     roles = {int(k): v for k, v in (sd.get("church_roles") or {}).items()}
     if not roles and mode == "replace":
         roles = dict.fromkeys(churches, "replaced")
@@ -271,7 +296,7 @@ def apply_church_roles(state: dict, sd: dict, checked, labels=None) -> None:
                 label = (labels or {}).get(loc, str(loc))
                 if label not in poi[bucket]:
                     poi[bucket].append(label)
-        elif poi.get("tile", 0) // 100 == 41:
+        elif layout.is_flask_church(poi.get("tile", 0)):
             loc = church_location_at((poi["x"], poi["z"]), all_sites, churches)
         else:
             continue
@@ -311,6 +336,8 @@ def apply_formidable_reveal(state: dict, mode: str, revealed: bool, seen_slots=(
             hidden += len(poi.get("possible_checks", [])) + len(poi["open_checks"])
             poi["possible_checks"] = []
             poi["open_checks"] = []
+            if not poi.get("killed"):
+                poi.update(bosses=[], done_checks=[], flags=[], map="", shared_sites=0)
     state["pois"] = keep
     if hidden:
         state["hidden_formidable"] = hidden
@@ -1564,8 +1591,16 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             return False
         self.ctx.map_level = level
         self.ctx.layout_key = None  # re-announce with the new level
+        if getattr(self.ctx, "_layout_frame", None):
+            self.ctx.publish_layout(*self.ctx._layout_frame)
         logger.info(f"Map info level set to {level} (this session).")
         return True
+
+    def _cmd_mapheight(self, band: str = "all") -> bool:
+        """Great Hollow elevation window. Use all or a 25-metre band start, for example /mapheight -750."""
+        result = self.ctx.set_hollow_band(band)
+        logger.info(result["message"])
+        return result["ok"]
 
     def _cmd_markers(self, icon: str = "") -> bool:
         """EXPERIMENTAL in-game map markers: '/markers <icon id>' puts that badge icon on every POI that holds an open
@@ -1737,9 +1772,12 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                  "rise": "Sorcerer's Rises", "castle_basement": "Castle basement bosses",
                  "castle_rooftop": "Castle rooftop bosses", "condemned": "Night's Condemned",
                  "ruins": "Ruins", "great_church": "Great churches", "camp": "Camps",
-                 "fort": "Forts", "chest": "Buried treasure chests"}
+                 "fort": "Forts", "chest": "Buried treasure chests", "poi_boss": "POI bosses defeated"}
         if p["counters"]:
-            lines.append("Counters: " + ", ".join(f"{names.get(k, k)} {min(v, n)}/{n}" for k, (v, n) in p["counters"].items()))
+            lines.append("Counters: " + ", ".join(f"{names.get(k, k)} {milestone_progress(v, n)}" for k, (v, n) in p["counters"].items()))
+        if p.get("activity"):
+            lines.append("Lifetime totals without a milestone: " + ", ".join(
+                f"{names.get(k, k)} {v}" for k, v in p["activity"].items()))
         logger.info("\n".join(lines))
         return True
 
@@ -2003,6 +2041,7 @@ class NightreignContext(CommonContext):
         self.don_range: Optional[tuple] = None
         self.last_layout_label: Optional[str] = None
         mappage.DEPTH_SET = self.set_depth_choice
+        mappage.HEIGHT_SET = self.set_hollow_band
         self.coop: Optional[coop.CoopSession] = None  # co-op seeds only (slot data coop_mode = shared_slot, D1)
         self.coop_blocked = False                     # D6 same-build gate: no checks, pool writes or payouts
         self.coop_gate_last: Optional[tuple] = None
@@ -2572,9 +2611,9 @@ class NightreignContext(CommonContext):
             names = {"field": "Field", "night": "Night", "evergaol": "Evergaol", "flask": "Flask", "rise": "Rise",
                      "castle_basement": "Basement", "castle_rooftop": "Rooftop", "condemned": "Condemned",
                      "ruins": "Ruins", "great_church": "Great church", "camp": "Camp",
-                     "fort": "Fort", "chest": "Treasure"}
+                     "fort": "Fort", "chest": "Treasure", "poi_boss": "POI bosses"}
             line = f"Checks {p['done']}/{p['total']}" + "".join(
-                f" · {names.get(k, k)} {min(v, n)}/{n}" for k, (v, n) in p["counters"].items())
+                f" · {names.get(k, k)} {milestone_progress(v, n)}" for k, (v, n) in p["counters"].items())
             party = self.coop_party_line() if _coop(self) else None
             if party:
                 line = party + " · " + line
@@ -2669,6 +2708,7 @@ class NightreignContext(CommonContext):
         if restarted:
             state["change_seq"] = 0
             state.pop("site_ordered", None)
+            state.pop("boss_ordered", None)
             state.pop("flask_skip_seq", None)
             state.pop("flask_request", None)
             state.pop("night_boss_ms", None)
@@ -2714,8 +2754,11 @@ class NightreignContext(CommonContext):
         sd = self.slot_data or {}
         sets = setpieces.named_boss_sets(sd)
         counts = {int(k): v for k, v in sd.get("count_locations", {}).items()}
-        site_units = site_milestones.flag_units({kind for kind, _ in counts.values()})
-        if not sets and not counts and not sd.get("church_locations") and not sd.get("exp_pool") \
+        counter_kinds = {kind for kind, _ in counts.values()}
+        split_bosses = bool(sd.get("separate_poi_bosses"))
+        count_poi = split_bosses or "poi_boss" in counter_kinds
+        site_units = site_milestones.flag_units(counter_kinds | ({"poi_boss"} if count_poi else set()))
+        if not split_bosses and not sets and not counts and not sd.get("church_locations") and not sd.get("exp_pool") \
                 and not sd.get("deep_of_night") and not sd.get("nightfarer_wins"):
             # Even a seed without counter checks can show its recorded expeditions.
             vals = await self.read_flags([7502, 7507])
@@ -2726,13 +2769,13 @@ class NightreignContext(CommonContext):
             await self.sync_stats(state, state.setdefault("counters", {}), None, day)
             save_state(save_name, state)
             return
-        field = sorted(sd.get("field_flags", []))
+        field = set(sd.get("field_flags", ()))
         night = (7502, 7507)
         gaol_bits = (8145, 8146, 8147, 8148)
         flask_bits = FLASK_BITS
         rise_bits = RISE_BITS
         churches = {int(k): tuple(v) for k, v in sd.get("church_locations", {}).items()}
-        all_sites = [tuple(v) for v in CHURCH_SITES.values()] + list(churches.values())
+        sites_by_terrain = {hollow: church_sites_for_terrain(churches, hollow) for hollow in (False, True)}
         castle = sd.get("castle") or {}
         roof_flags, base_flags = set(castle.get("roof_flags", ())), set(castle.get("basement_flags", ()))
         condemned_bits = tuple(sd.get("condemned_bits", ()))
@@ -2740,6 +2783,12 @@ class NightreignContext(CommonContext):
         tracked = (set(field) | set_flags | set(night) | set(gaol_bits) | set(flask_bits) | {exppool.FLASK_REQUEST} | set(rise_bits)
                    | roof_flags | base_flags | set(condemned_bits))
         tracked.update(site_units)
+        if split_bosses:
+            tracked.update(layout.SIGNATURE_FLAGS)
+            tracked.add(7500)
+        if count_poi:
+            tracked.update(encounter_counters.EXTRA_POI_FLAGS)
+        tracked.add(7604)  # legacy seeds still count genuine Hollow pickups against their generic milestones
         vals = await self.read_flags(sorted(tracked))
         if vals is None:
             return
@@ -2750,11 +2799,18 @@ class NightreignContext(CommonContext):
         c.setdefault("rise", 0)
         events = await self.read_change_log(state, tracked)
         turned_on: Set[int] = set()
-        flask_pickups: list = []  # positions (or None) of church flask pickups seen this sync
+        flask_pickups: list = []  # (position, named check on the terrain where this pickup occurred)
         coop_events: list = []  # co-op seeds: shared world events this sync, pooled once per run (coop.py)
-        for kind, unit in site_milestones.collect(state, site_units, vals, events):
+
+        def credit(kind, unit):
             c[kind] = c.get(kind, 0) + 1
             coop_events.append(coop.shared_event(kind, unit))
+
+        for kind, unit in site_milestones.collect(state, site_units, vals, events):
+            if kind in counter_kinds or (split_bosses and kind in site_milestones.COUNTER_BASES):
+                credit(kind, unit)
+            if count_poi and kind in site_milestones.COUNTER_BASES:
+                credit("poi_boss", f"{kind}.{unit}")
         counter_bits = set(gaol_bits) | set(flask_bits) | set(rise_bits) | set(condemned_bits)
 
         def coop_units() -> None:
@@ -2764,31 +2820,16 @@ class NightreignContext(CommonContext):
                     _coop(self).set_counter(key, int(state.get(f"{key}_value", 0)))
 
         layout_cands = list((getattr(self, "_layout_observation", None) or ([], "", {}))[0] or [])
+        hollow_patterns = [p for p in layout_cands if PATTERN_EARTH.get(p) == 7604]
+        # A Hollow attachment can hold a different landmark on this expedition.
+        inactive_church_sites = {pos for slot, (_, pos) in HOLLOW_CHURCH_SLOTS.items() if hollow_patterns
+                                 and all(not layout.is_flask_church(dict(PATTERNS[p][3]).get(slot))
+                                         for p in hollow_patterns)}
         try:  # the expedition attempt number (exppool journal): unresolved rooftop kills belong to one attempt
             attempt_no = int(exppool.load_journal(exppool.journal_path(INSTALL_DIR, seed_id(self), self.slot or 0, getattr(self, "team", 0)))
                              .get("number", 0))
         except (OSError, ValueError, TypeError, AttributeError):
             attempt_no = 0
-
-        def on_roof(f: int, pos) -> bool:
-            """Rooftop tiles also stand in the field (Astra's review: pattern 1005 has one 17 m from the castle), so
-            the kill must be the roof slot's copy on EVERY candidate layout: the tile is on a roof slot there, and
-            (when the tile is on several slots) the nearest copy to the kill position is the roof one."""
-            tile = FLAG_TILE.get(f)
-            if tile is None or not layout_cands:
-                return False
-            for cand in layout_cands:
-                same = [sl for sl, t in PATTERNS[cand][3] if t == tile]
-                if not any(sl in tier_data.CASTLE_ROOF_SLOTS for sl in same):
-                    return False
-                if len(same) > 1:
-                    if pos is None:
-                        return False
-                    near = min(same, key=lambda sl: (SLOTS.get(sl, (0, 0))[0] - pos[0]) ** 2
-                               + (SLOTS.get(sl, (0, 0))[1] - pos[1]) ** 2)
-                    if near not in tier_data.CASTLE_ROOF_SLOTS:
-                        return False
-            return True
 
         def castle_kill(f: int, pos) -> None:
             """Castle split: basement tiles only exist in the basement (checked against every layout); rooftop
@@ -2798,19 +2839,26 @@ class NightreignContext(CommonContext):
                 coop_events.append(coop.shared_event("castle_basement", f))
                 logger.info("Nightreign: castle basement boss defeated.")
             elif f in roof_flags:
+                role = encounter_counters.roof_role(f, pos, layout_cands)
                 if not layout_cands:
                     # Astra's review: a rooftop kill before the layout is known used to be lost; keep it for this
                     # attempt and decide once the layout is detected
                     state.setdefault("roof_pending", []).append([f, pos[0] if pos else None, pos[1] if pos else None,
                                                                  attempt_no])
                     return
-                if on_roof(f, pos):
+                if role == "roof":
                     c["castle_rooftop"] = c.get("castle_rooftop", 0) + 1
                     coop_events.append(coop.shared_event("castle_rooftop", f))
                     logger.info("Nightreign: castle rooftop boss defeated.")
                 else:
                     logger.debug("Nightreign: a rooftop-family boss died off the castle roof (or the layout isn't "
                                  "known yet) - not a castle rooftop kill")
+
+        def legacy_kill(f, pos):
+            if f in field:
+                credit("field", f)
+            if f in roof_flags or f in base_flags:
+                castle_kill(f, pos)
 
         def count_up(key: str, value: int) -> None:
             """Per-expedition counters (Evergaols, Sorcerer's Rises): add increases, follow resets."""
@@ -2821,29 +2869,70 @@ class NightreignContext(CommonContext):
         def bits_value(bits_on, group) -> int:
             return sum(1 << i for i, f in enumerate(group) if f in bits_on)
 
-        def flask_increase(gain: int, pos) -> None:
+        def flask_increase(gain: int, pos, hollow: bool) -> None:
             if not gain:
                 return
+            all_sites, active = sites_by_terrain[hollow]
             if pos is not None and all_sites:
                 # every church site (live 2026-11-23: check_budget had trimmed this church's own check, and the
                 # pickup was then dropped as "away from any church")
-                near = min(((x - pos[0]) ** 2 + (z - pos[1]) ** 2 for x, z in all_sites), default=None)
-                if near is None or near > CHURCH_RADIUS ** 2:
+                site = min(all_sites, key=lambda xy: (xy[0] - pos[0]) ** 2 + (xy[1] - pos[1]) ** 2)
+                if ((site[0] - pos[0]) ** 2 + (site[1] - pos[1]) ** 2 > CHURCH_RADIUS ** 2
+                        or (hollow and site in inactive_church_sites)):
                     logger.debug("Nightreign: flask charge away from any church (night boss reward?) - not counted")
                     return
             c["flask"] += gain
-            flask_pickups.append(pos)
+            flask_pickups.append((pos, church_location_at(pos, all_sites, active) if pos is not None else None))
 
-        if layout_cands and state.get("roof_pending"):
+        if not split_bosses and layout_cands and state.get("roof_pending"):
             for f, x, z, att in state.pop("roof_pending"):
                 if att == attempt_no:
                     castle_kill(int(f), (x, z) if x is not None else None)
+        if split_bosses:
+            watched = field | roof_flags | base_flags
+            if count_poi:
+                watched |= encounter_counters.EXTRA_POI_FLAGS
+            kills = encounter_counters.rises(state, watched, vals, events)
+            pending = state.pop("pending_site_bosses", [])
+            current = state.get("boss_attempt", 0)
+            kills.extend((f, pos, sig, run) for f, pos, sig, run in pending if run == current)
+            player = {}
+            if any(f in roof_flags and run == current for f, _, _, run in kills):
+                try:
+                    player = json.loads(await self.dll("/player") or "{}")
+                except (ValueError, TypeError):
+                    pass
+            for f, pos, sig, run in kills:
+                if f in base_flags:
+                    role = "castle_basement"
+                elif f in roof_flags:
+                    signatures = set(sig)
+                    if run == current:
+                        signatures |= set(state.get("boss_run_flags", ())) - {7500}
+                    candidates, _ = layout.detect(signatures, [f], include_supersets=True)
+                    if run == current and player.get("map") and not player["map"].startswith(("m10_", "m11_")):
+                        pin = expedition_seed(sd, seed_id(self), self.slot or 0)
+                        candidates = layout.candidates_for_native(candidates, player, pin)
+                    resolved = encounter_counters.roof_role(f, pos, candidates)
+                    if resolved is None:
+                        if run == current:
+                            state.setdefault("pending_site_bosses", []).append([f, pos, sorted(signatures), run])
+                        continue
+                    role = "castle_rooftop" if resolved == "roof" else "field"
+                elif f in field:
+                    role = "field"
+                else:
+                    role = "poi_boss"
+                if role != "poi_boss":
+                    credit(role, "mountaintop_dragon" if f in encounter_counters.ICE_DRAGON else f)
+                if count_poi and role != "field":
+                    credit("poi_boss", f)
         seen = set(state.get("seen_on", []))
         # Preserve the clear observation if a later poll loses the ordered DLL change log.
         if set(night).intersection(on - seen):
             state["polled_night_boss_ms"] = int(time.time() * 1000)
         if events is not None:
-            field_set, night_set = set(field), set(night)
+            night_set = set(night)
             # Group by poll pass (same ms) so multi-bit counter changes are applied atomically.
             bits = {f for i, f in enumerate(gaol_bits) if state.get("evergaol_value", 0) >> i & 1}
             bits |= {f for i, f in enumerate(flask_bits) if state.get("flask_value", 0) >> i & 1}
@@ -2852,20 +2941,24 @@ class NightreignContext(CommonContext):
             by_pass: Dict[int, list] = {}
             for ms, f, v, pos in events:
                 by_pass.setdefault(ms, []).append((f, v, pos))
+            hollow = 7604 in on
+            for _, flag, value, _ in events:
+                if flag == 7604:  # replay historical pickups using the terrain at each watcher pass
+                    hollow = not value
+                    break
             for ms in sorted(by_pass):
                 for f, v, pos in by_pass[ms]:
+                    if f == 7604:
+                        hollow = v
                     if f in counter_bits:
                         (bits.add if v else bits.discard)(f)
                     elif v:
                         turned_on.add(f)
-                        c["field"] += f in field_set
+                        if not split_bosses:
+                            legacy_kill(f, pos)
                         c["night"] += f in night_set
-                        if f in field_set:
-                            coop_events.append(coop.shared_event("field", f))
                         if f in night_set:
                             coop_events.append(coop.shared_event("night", f))
-                        if f in roof_flags or f in base_flags:
-                            castle_kill(f, pos)
                 count_up("evergaol", bits_value(bits, gaol_bits))
                 count_up("rise", bits_value(bits, rise_bits))
                 if condemned_bits:
@@ -2874,29 +2967,28 @@ class NightreignContext(CommonContext):
                 fvalue = bits_value(bits, flask_bits)
                 previous = state.get("flask_value", 0)
                 gain, pos = exppool.church_flask_gain(state, ms, by_pass[ms], previous, fvalue)
-                flask_increase(gain, pos)
+                flask_increase(gain, pos, hollow)
                 state["flask_value"] = fvalue
             if turned_on or events:
                 logger.debug(f"Nightreign: replayed {len(events)} flag events")
         else:
-            c["field"] += sum(1 for f in field if f in on and f not in seen)
             c["night"] += sum(1 for f in night if f in on and f not in seen)
-            coop_events.extend(coop.shared_event("field", f) for f in field if f in on and f not in seen)
             coop_events.extend(coop.shared_event("night", f) for f in night if f in on and f not in seen)
             count_up("evergaol", bits_value(on, gaol_bits))  # 4-bit per-expedition counts
             count_up("rise", bits_value(on, rise_bits))
             if condemned_bits:
                 count_up("condemned", bits_value(on, condemned_bits))
             coop_units()
-            for f in sorted((roof_flags | base_flags) & on - seen):
-                castle_kill(f, self.kill_pos.get(f))
+            if not split_bosses:
+                for f in sorted(on - seen):
+                    legacy_kill(f, self.kill_pos.get(f))
             fvalue = bits_value(on, flask_bits)
             # Old DLLs without ordered events have only the local observation time.
             now_ms = int(time.time() * 1000)
             recent_boss = now_ms - state.get("polled_night_boss_ms", 0) < exppool.NIGHT_REWARD_WINDOW_MS
             previous = state.get("flask_value", 0)
             if previous and fvalue > previous and not recent_boss:
-                flask_increase(fvalue - previous, None)
+                flask_increase(fvalue - previous, None, 7604 in on)
             state["flask_value"] = fvalue
         state["seen_on"] = sorted(on - counter_bits)
         # (saved once below, together with the church results: Astra's review - two commits could lose a church
@@ -2932,7 +3024,7 @@ class NightreignContext(CommonContext):
             except (OSError, ValueError, KeyError, TypeError, AttributeError):
                 pool_churches = []
         claimed_pool: set = set()
-        for pos in flask_pickups:
+        for pos, loc_here in flask_pickups:
             # No position in the log: don't guess from where the player is NOW (after a reconnect that can be
             # another church: Astra's review); the DLL logs positions for every change since 2026-11-21.
             if pos is None:
@@ -2946,7 +3038,6 @@ class NightreignContext(CommonContext):
             self.church_visited.append(pos)
             # the church is the nearest of ALL sites (a site without a check in this seed must not hand its pickup
             # to a neighbouring site that has one)
-            loc_here = church_location_at(pos, all_sites, churches)
             earned = earned_site = False
             if loc_here is not None:
                 loc = loc_here
@@ -3435,12 +3526,26 @@ class NightreignContext(CommonContext):
         st2["flask_replace_due"] = 0
         save_state(save_name, st2)
 
+    def set_hollow_band(self, value):
+        if value == "all":
+            self.hollow_band = None
+        else:
+            if str(value) not in {str(b) for b in layout.hollow.BANDS}:
+                return {"ok": False, "message": "Choose all or one of " + ", ".join(map(str, layout.hollow.BANDS))}
+            self.hollow_band = int(value)
+        return {"ok": True, "message": f"Great Hollow map elevation set to {value}."}
+
     async def sync_layout(self) -> None:
         """Detect the expedition's map layout from flags and publish it to the map page."""
+        self._verified_physical = None
         vals = await self.read_flags(sorted(exppool.TRACKED))
         if vals is None or any(vals.get(f) not in ("0", "1") for f in exppool.TRACKED):
             return
         on = {f for f, v in vals.items() if v == "1"}
+        if 7604 in on and (self.slot_data or {}).get("great_hollow", (self.slot_data or {}).get("forsaken_hollows", True)):
+            crystal_flags = await self.read_flags(sorted(layout.hollow.FLAGS))
+            if crystal_flags and all(crystal_flags.get(f) in ("0", "1") for f in layout.hollow.FLAGS):
+                on.update(f for f, v in crystal_flags.items() if v == "1")
         raw_player = await self.dll("/player")
         try:
             player = json.loads(raw_player) if raw_player else {}
@@ -3492,6 +3597,16 @@ class NightreignContext(CommonContext):
                 cands, how = display_candidates, how + "+native"
         self._layout_frame = (cands, how, attempt, binds, on, reveal_mode, revealed, player, pool_candidates)
         self.publish_layout(*self._layout_frame)
+        if attempt.get("physical_encounters") and cands == [attempt["physical_encounters"]["key"][0]]:
+            snapshot = {"seed": seed_id(self), "identity": attempt["physical_encounters"]["key"], "physical": attempt["physical_encounters"]["cleared"],
+                        "last_by_slot": dict(attempt["physical_encounters"]["last"]), "progress": mappage.STATE.get("progress"),
+                        "checked": sorted(self.checked_locations), "bindings": binds,
+                        "markers": [{k: p.get(k) for k in ("slot", "type", "status", "open_checks", "done_checks")}
+                                    for p in mappage.STATE["pois"]]}
+            if snapshot != getattr(self, "_marker_snapshot", None):
+                with (INSTALL_DIR / "marker-observations.jsonl").open("a", encoding="utf8") as out:
+                    out.write(json.dumps({"time": time.time(), "player": player.get("world"), **snapshot}) + "\n")
+                self._marker_snapshot = snapshot
         await self.sync_minimap()
         level = self.map_level or (self.slot_data or {}).get("map_info_level", "full")
         # Connected scouts missing locations. Recover bought shop labels too when joining an existing room.
@@ -3516,7 +3631,8 @@ class NightreignContext(CommonContext):
             for f in flags:
                 flag_checks.setdefault(f, []).append(loc)
         churches = {int(k): tuple(v) for k, v in (self.slot_data or {}).get("church_locations", {}).items()}
-        labels = self.location_labels()
+        level = self.map_level or (self.slot_data or {}).get("map_info_level", "full")
+        labels = self.location_labels() if level == "full" else ID_TO_LOCATION
         state = layout.build_state(cands, how, field_on, flag_checks, set(self.checked_locations),
                                    labels, positions, churches, attempt.get("churches", []))
         poi_tiers(state)
@@ -3531,13 +3647,14 @@ class NightreignContext(CommonContext):
                 done = loc in self.checked_locations
                 label = labels.get(loc, str(loc))
                 where = ("a formidable field boss (revealed on Day 2)" if hidden_formidable(self, spot)
-                         else spot_label(self, spot))
+                         else spot_label(self, spot, cands))
                 if spot["kind"] == "encounter":
                     hard = spot.get("hard", False)
                     where = exppool.encounter_objective(spot["count"], hard,
                         (self.slot_data or {}).get("exp_kinds", exppool.KINDS_ALL),
                         len(attempt.get("hard_tiles" if hard else "boss_tiles", ())))
-                state["pool"].append({"label": label, "where": where, "done": done})
+                state["pool"].append({"label": label, "where": where, "done": done,
+                                      "category": layout.assignment_kind(spot, cands)})
                 for poi in state["pois"]:
                     if spot["kind"] in ("tile", "church") and poi["slot"] == spot["slot"]:
                         bucket = "done_checks" if done else "open_checks"
@@ -3549,13 +3666,18 @@ class NightreignContext(CommonContext):
                                         sd.get("exp_kinds", exppool.KINDS_ALL),
                                         sd.get("great_hollow", sd.get("forsaken_hollows", True)),
                                         sd.get("basement_counts_as_hard", True), patterns=pool_candidates)
+        sample = attempt.get("physical_encounters", {})
+        if sample and sample["key"] == getattr(self, "_verified_physical", None) and cands == [sample["key"][0]]:
+            from . import physical_encounters
+            physical_encounters.mark(state, physical_encounters.SITES[cands[0]], set(sample["cleared"]),
+                            self.slot_data["count_locations"], self.checked_locations, labels)
         apply_formidable_reveal(state, reveal_mode, revealed, self.formidable_slots_seen, on)
         layout.apply_native_map_points(state, on)
         apply_church_roles(state, self.slot_data or {}, set(self.checked_locations), labels)
         if cands:
             state["player"] = player.get("world")
-        level = self.map_level or (self.slot_data or {}).get("map_info_level", "full")
-        state = layout.redact(state, level)
+        state = layout.redact(state, level, labels_are_plain=level != "full")
+        layout.hollow.apply_band(state, getattr(self, "hollow_band", None))
         state["shops"] = mappage.shop_inventory(self, level)
         state["progress"] = self.progress()
         state["deep_night"] = self.deep_night_page()
@@ -4247,7 +4369,7 @@ class NightreignContext(CommonContext):
                 if have is not None and have >= qty:
                     ops[str(gid)] = {"hero": hero, "status": "present", "have": have}
                     save_state(name, j)
-                    logger.info(f"Nightreign: Armory: inventory already contains {label} x{have}.")
+                    logger.info(f"Nightreign: Armory: {label} x{have} is already in the pouch; not given.")
                     continue
                 give = qty - (have or 0)
                 e = ops[str(gid)] = {"hero": hero, "qty": give, "attempt": 0, "status": "pending",
@@ -4262,11 +4384,11 @@ class NightreignContext(CommonContext):
                 if not isinstance(res, dict):
                     continue  # no answer: retry the same op next pass
                 if res.get("ok"):
-                    e.update(status="given", at=time.time(), after=res.get("after"))
+                    e.update(status="verified", at=time.time(), after=res.get("after"), pouch_slot=res["pouch_slot"])
                     save_state(name, j)
                     logger.info(f"Nightreign: Armory: {label} x{e['qty']} given for this expedition "
-                                f"(op {e['op']}, inventory {res.get('before')} -> {res.get('after')}).")
-                    self.overlay_queue.append((f"Armory: {label} inventory count {res.get('after')}", "item"))
+                                f"(op {e['op']}, pouch {res.get('before')} -> {res.get('after')}).")
+                    self.overlay_queue.append((f"Armory: {label} x{e['qty']} in pouch slot {res['pouch_slot']}", "item"))
                 elif res.get("terminal"):
                     e.update(status="failed", error=res.get("error"))
                     save_state(name, j)
@@ -4536,6 +4658,27 @@ class NightreignContext(CommonContext):
             binds, announced = {}, {}  # not shown or completed until the party's choice is back (a moment later)
         if not candidates or (attempt.get("pattern") is not None and candidates != [attempt["pattern"]]):
             binds = {}
+        self._verified_physical = None
+        if attempt and not in_hold and not co:
+            from . import physical_encounters
+            sample = await physical_encounters.verified_sample(self, candidates, how, expedition_seed(sd, seed, slot))
+            if sample is None:
+                physical_encounters.break_observation(attempt)
+            else:
+                key, values = sample
+                sites = physical_encounters.SITES[key[0]]
+                cleared = physical_encounters.observe(attempt, key, values)
+                self._verified_physical = key
+                physical_binds = binds if attempt.get("pattern") == key[0] else {}
+                due = physical_encounters.claims(sites, cleared, sd["location_flag_sets"], physical_binds, checked)
+                book["pending"] = sorted(set(book["pending"]) | due)
+                if any(spot["kind"] == "encounter" for spot in binds.values()):
+                    eligible = exppool.fallback_tiles([key[0]], args[1], args[5])
+                    tiles = {sites[n][0] for n in cleared} & eligible
+                    attempt["boss_tiles"] = sorted(set(attempt["boss_tiles"]) | tiles)
+                    hard = exppool.consensus_hard_tiles([key[0]], args[1], tiering["basement_hard"])
+                    attempt["hard_tiles"] = sorted(set(attempt.get("hard_tiles", [])) | (tiles & hard))
+                    exppool.complete_spots(book, attempt, attempt.get("pattern"), checked)
         self._layout_observation = (candidates, how, attempt)
         if before != book:
             exppool.save_journal(path, book)
@@ -4551,12 +4694,11 @@ class NightreignContext(CommonContext):
         level = self.map_level or (self.slot_data or {}).get("map_info_level", "full")
         if level == "off":
             return
-        labels = self.location_labels()
+        labels = self.location_labels() if level == "full" else ID_TO_LOCATION
         hidden = {loc for loc, s in binds.items() if hidden_formidable(self, s)}
         if hidden and level != "presence":
             for loc in hidden:
-                what = (labels.get(loc, str(loc)) if level == "full" else layout.strip_item(labels.get(loc, str(loc)))
-                        if level == "check" else "Expedition check")
+                what = labels.get(loc, str(loc)) if level in ("full", "check") else "Expedition check"
                 line = f"{what} -> a formidable field boss (the game reveals where at the start of Day 2)"
                 logger.info(f"Nightreign: {line}")
                 self.overlay_queue.append((line, "hint"))
@@ -4566,11 +4708,10 @@ class NightreignContext(CommonContext):
         if level == "presence":
             lines = [f"{len(binds)} expedition check(s) are on this map. /map shows where."]
         elif level == "category":
-            lines = [f"Expedition check at a {'night boss' if s['kind'] == 'night' else s.get('sub', s['kind'])}"
-                     for s in binds.values()]
+            candidates = (getattr(self, "_layout_observation", None) or ([],))[0]
+            lines = [f"Expedition check at {layout.assignment_kind(s, candidates)}" for s in binds.values()]
         else:
-            lines = [(labels.get(loc, str(loc)) if level == "full" else layout.strip_item(labels.get(loc, str(loc))))
-                     + f" -> {spot_label(self, s)}" for loc, s in binds.items()]
+            lines = [f"{labels.get(loc, str(loc))} -> {spot_label(self, s)}" for loc, s in binds.items()]
             if any(s["kind"] == "encounter" for s in binds.values()):
                 lines.append("Repeat copies of the same encounter layout count once. Try different landmarks.")
         for line in lines:
@@ -4707,7 +4848,7 @@ class NightreignContext(CommonContext):
         cats = [("Nightlords", ("Defeat Gladius", "Defeat Adel", "Defeat Gnoster", "Defeat Maris", "Defeat Libra",
                                 "Defeat Fulghor", "Defeat Caligo", "Defeat Heolstor", "Defeat Harmonia",
                                 "Defeat Straghess", "Defeat Everdark")),
-                ("Remembrances", (" Remembrance ",)), ("Field bosses", ("Defeat a ",)),
+                ("Remembrances", (" Remembrance ",)), ("Named bosses", ("Defeat a ",)),
                 ("Night bosses", ("Night Boss: ",)), ("Evergaol bosses", ("Evergaol: ",)), ("Events", ("Event: ",)),
                 ("Churches", ("Church Flask: ",)), ("Counts", ("Defeated: ", "Cleared: ", "Found: ", "Opened: ")),
                 ("Expedition checks", (" Expedition: Check ",))]
@@ -4734,7 +4875,10 @@ class NightreignContext(CommonContext):
             latest = counters.get(key, 0)
             cap = max(milestones)
             targets[key] = min((n for n in milestones if n > latest), default=cap) if key in tiered else cap
-        return {"checks": out, "counters": {k: [counters.get(k, 0), targets[k]] for k in sorted(targets)},
+        activity = {k: counters[k] for k in ("poi_boss", "field", *site_milestones.COUNTER_BASES)
+                    if sd.get("separate_poi_bosses") and k not in targets and counters.get(k, 0)}
+        return {"checks": out, "activity": activity,
+                "counters": {k: [counters.get(k, 0), targets[k]] for k in sorted(targets)},
                 "done": len(checked), "total": len(checked | missing)}
 
     def location_labels(self) -> Dict[int, str]:
@@ -4828,6 +4972,8 @@ class NightreignContext(CommonContext):
         custom = set((sd.get("orb_ap") or {}).get("flags") or [])
         custom |= {f for cfg in (sd.get("shop_ap") or {}).values() for f in cfg.get("flags", [])}
         custom.update((sd.get("shared_merchant") or {}).get("flags", ()))
+        for flags in pickups.enabled(sd).values():
+            custom.update(flags)
         if scarabap.config(sd):
             custom.add(scarabap.config(sd)["flag"])
         flag_loc = {f: loc for loc, f in self.location_flags.items()}
@@ -5994,6 +6140,7 @@ class NightreignContext(CommonContext):
         await self.sync_shop()
         await self.sync_talkmenu()
         await self.sync_orbs()
+        await pickups.sync(self)
         await self.sync_scarab()
 
         save_name = context_save(self)

@@ -19,7 +19,7 @@ from .game_data import (BASE_STARTERS, DEEP_OF_NIGHT_FLAG, EVENT_CHECKS, EVENT_E
 from . import herobuilder
 from .garbs import GARBS
 from .options import MAX_MILESTONE_THRESHOLD, MILESTONE_CATEGORIES, POI_MILESTONES
-from . import scarabap
+from . import encounter_counters, pickups, scarabap
 from .hero_budget import TOKEN as HERO_REBUILD_TOKEN
 from .options import (OPTION_GROUPS, OPTION_PRESETS, DeepOfNight, DeepOfNightDepthModel, EverdarkUnlocks, Goal,
                       NightreignOptions, RelicMode)
@@ -306,11 +306,20 @@ SET_PIECE_DEFS = {
     # 0.0.75 (Astra 10:30 brief 3)
     "Set Piece: Rotted Woods Favor": (9192, "Rotted Woods", "Rotted Woods Favor"),         # favor picked up
     "Set Piece: Great Hollow Crystal Favor": (9195, "Great Hollow", "Great Hollow Crystal Favor"),  # DLC map
+    # The solo and party branches set this when the great crystal shatters. Favor collection happens later.
+    "Set Piece: Great Hollow Great Crystal Shattered": (1037400205, "Great Hollow", "Great Hollow Great Crystal Shattered"),
 }
 for _name, (_flag, _se, _key) in SET_PIECE_DEFS.items():
     _loc(_name, _flag)
 # Set pieces completed by any of several flags (one moving fight / one of several sites). Stable IDs from the name.
 SET_PIECE_SET_DEFS = {
+    # All 28 physical Resonating Crystal sites pass these destruction flags to native event 90015440.
+    "Set Piece: Great Hollow Resonating Crystal": (
+        [1037400310, 1037400311, 1037400312, 1037400313, 1037400314, 1037400315, 1037400316,
+         1037400317, 1037400319, 1037400321, 1037400322, 1037400323, 1037400324, 1037400325,
+         1037400326, 1037400327, 1037400328, 1037400329, 1037400330, 1037400331, 1037400332,
+         1037400333, 1037400334, 1037400335, 1037400336, 1037400337, 1037400338, 1037400339],
+        "Great Hollow", "Great Hollow Resonating Crystal"),
     # Ice Dragon: common event 90015407, one defeat output per route (a check once, whichever copy dies)
     "Set Piece: Mountaintop Ice Dragon": ([1028100800, 1029100800, 1039100800, 1039100801], "Mountaintop",
                                           "Mountaintop Ice Dragon"),
@@ -364,7 +373,7 @@ COUNT_KINDS = {"field": ("Field Bosses Defeated", 0), "night": ("Night Bosses De
                # 13 is reserved for the Deep of Night target checklist.
                "ruins": ("Ruins Cleared", 14), "great_church": ("Great Churches Cleared", 15),
                "camp": ("Camps Cleared", 16), "fort": ("Forts Cleared", 17),
-               "chest": ("Buried Treasure Chests Opened", 18)}
+               "chest": ("Buried Treasure Chests Opened", 18), "poi_boss": ("POI Bosses Defeated", 19)}
 COUNT_LOCS: Dict[str, tuple] = {}
 for _key, (_label, _k) in COUNT_KINDS.items():
     _limit = MAX_MILESTONE_THRESHOLD if _key in MILESTONE_CATEGORIES else 5 if _key in ("don_depth_won", "don_depth") else 50
@@ -393,7 +402,15 @@ for _nl in NIGHTLORDS:
 # Small-church sites: taking the church's flask charge (Estus counter 9041+ goes up) while standing at the site.
 # Stable IDs from the site name.
 CHURCH_LOCS: Dict[str, tuple] = {}
-for _site, _pos in CHURCH_SITES.items():
+# Native Great Hollow fixed flask markers 164394020 / 164484020, independent of recipe slots.
+HOLLOW_CHURCH_SITES = {"Great Hollow North": (10999.27, 10023.41), "Great Hollow Central": (11199.43, 9719.92)}
+# Four shared attach slots roll tile 5100 (Church) or 5110 (Sorcerer's Rise). Positions are native map icons.
+HOLLOW_CHURCH_SLOTS = {1150: ("Great Hollow Southwest", (10924.0, 9186.0)),
+                       1151: ("Great Hollow West", (10912.0, 9566.0)),
+                       1152: ("Great Hollow Inner East", (11311.44, 9588.31)),
+                       1153: ("Great Hollow Outer East", (11548.0, 9482.0))}
+HOLLOW_CHURCH_SITES.update(HOLLOW_CHURCH_SLOTS.values())
+for _site, _pos in (CHURCH_SITES | HOLLOW_CHURCH_SITES).items():
     _name = f"Church Flask: {_site}"
     LOCATION_TABLE[_name] = BASE_ID + 0x600000 + (zlib.crc32(_site.encode()) & 0xFFFFF)
     CHURCH_LOCS[_name] = _pos
@@ -445,6 +462,13 @@ for _k, _flag in enumerate(ORB_AP_FLAGS):
 SCARAB_FLAG = 69970
 SCARAB_LOC = "Scarab: Talisman Pickup"
 _loc(SCARAB_LOC, SCARAB_FLAG)
+PICKUP_NAMES = set()
+for group, (_, flags) in pickups.TRACKS.items():
+    for index, flag in enumerate(flags):
+        name = pickups.location_name(group, index)
+        if name != SCARAB_LOC:
+            _loc(name, flag)
+        PICKUP_NAMES.add(name)
 SHOP_AP_LOCS: Dict[str, tuple] = {}
 for _shop, (_block, _disp, _flags, _goods) in SHOP_AP_SLOTS.items():
     for _k, _flag in enumerate(_flags):
@@ -491,7 +515,8 @@ LOCATION_GROUPS: Dict[str, Set[str]] = {
     "Milestones": set(COUNT_LOCS),
     "Merchants": set(MERCHANT_LOCS) | set(SHOP_AP_LOCS) | set(SHARED_MERCHANT_LOCS),
     "Dormant Power Cards": set(ORB_AP_LOCS),
-    "Scarabs": {SCARAB_LOC},
+    "Scarabs": {pickups.location_name("scarab", i) for i in range(3)},
+    "Chest Pickups": PICKUP_NAMES - {pickups.location_name("scarab", i) for i in range(3)},
     "Expedition Checks": set(EXP_POOL_LOCS),
     "Deep of Night Checklist": set(DON_CHECKLIST_LOCS),
 }
@@ -654,11 +679,28 @@ class NightreignWorld(World):
     def _set_piece_prog_for(self, se: str) -> bool:
         """Astra's review: conjuring the Great Hollow costs 2 Sovereign Sigils at the Collector Signboard (the others
         1), so it can hold progression only when one Shifting Earth item gives at least 2."""
+        if se == GREAT_HOLLOW[0] and not self._hollow_ordinary():
+            return False  # a randomly rolled Deep of Night map cannot guarantee progression
         need = 2 if se == GREAT_HOLLOW[0] else 1
         return self._set_piece_progression() and self.options.shifting_earth_sigils.value >= need
 
     def _dlc_map(self) -> bool:
         return bool(self.options.forsaken_hollows and self.options.dlc_map_content)
+
+    def _hollow_ordinary(self) -> bool:
+        return self._dlc_map() and bool(self.options.dlc_nightlords) and not self._don_only()
+
+    def _hollow_in_pool(self) -> bool:
+        return self._dlc_map() and (self._hollow_ordinary() or bool(self.options.deep_of_night))
+
+    def _can_reach_hollow(self, state, required=False) -> bool:
+        # The ordinary selector accepts Balancers and Dreglord. Deep can roll Hollow independently.
+        if self._hollow_ordinary() and any(self._can_reach_expedition(state, nl)
+                                           for nl in self._nightlords() if nl.dlc):
+            if not required or state.has("Shifting Earth: Great Hollow", self.player):
+                return True
+        return (not required and self._dlc_map() and bool(self.options.deep_of_night)
+                and state.has("Deep of Night", self.player))
 
     @staticmethod
     def _dlc_only(flags) -> bool:
@@ -925,7 +967,7 @@ class NightreignWorld(World):
         # set_piece_roles (0.0.86): replaced / check per powered set piece, fixed for the seed
         self.set_piece_roles = {}
         chosen = [SET_PIECE_SITES[k] for k in sorted(self.options.set_piece_checks.value) if k in SET_PIECE_SITES
-                  and (k != "Great Hollow Crystal Favor" or self._dlc_map())]
+                  and (k != "Great Hollow Crystal Favor" or self._hollow_in_pool())]
         mode = self.options.set_piece_roles.value
         n_rep = len(chosen) if mode == 1 else round(len(chosen) * self.options.set_piece_replaced_percent.value / 100) \
             if mode == 2 else 0
@@ -934,9 +976,14 @@ class NightreignWorld(World):
         for name, (se, key) in ALL_SET_PIECES.items():
             if key not in self.options.set_piece_checks.value:
                 continue
-            if se == GREAT_HOLLOW[0] and not self._dlc_map():
-                continue  # the Great Hollow needs the DLC map content
-            if self._set_piece_prog_for(se):
+            if se == GREAT_HOLLOW[0]:
+                if not self._hollow_in_pool():
+                    continue
+                required = self._set_piece_prog_for(se)
+                add(name, lambda s, required=required: self._can_reach_hollow(s, required))
+                if not required:
+                    roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
+            elif self._set_piece_prog_for(se):
                 add(name, lambda s, se=se: s.has(f"Shifting Earth: {se}", self.player))
             else:  # filler-only: no logic rule (the Shifting Earth item stays "useful"; Astra's review)
                 add(name, lambda s: True)
@@ -1022,12 +1069,20 @@ class NightreignWorld(World):
                 add(name, lambda s: True)
                 if not self.options.orb_ap_progression:
                     roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
-        if self.options.scarab_check:
+        pickup_counts = pickups.configured_counts(self.options)
+        for group, count in pickup_counts.items():
+            for index in range(count):
+                add(pickups.location_name(group, index), lambda s: True)
+                roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
+        if self.options.scarab_check and "scarab" not in pickup_counts:
             add(SCARAB_LOC, lambda s: True)
             roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED  # scarabs aren't guaranteed
         self.church_roles = {}
         if self.options.church_checks:
-            sites = [n for n in CHURCH_LOCS if not (n.split(": ", 1)[1] in DLC_CHURCH_SITES and not self._dlc_map())]
+            dlc_sites = DLC_CHURCH_SITES | HOLLOW_CHURCH_SITES.keys()
+            sites = [n for n in CHURCH_LOCS if self._dlc_map() or n.split(": ", 1)[1] not in dlc_sites]
+            if not self._hollow_in_pool():
+                sites = [n for n in sites if n.split(": ", 1)[1] not in HOLLOW_CHURCH_SITES]
             # church_check_percent / church_flask_reward (0.0.76, user design 2026-11-23): each site gets a fixed
             # role for the whole seed: normal (no check), "check" (AP item + flask) or "replaced" (AP item, no flask)
             k = round(len(sites) * self.options.church_check_percent.value / 100)
@@ -1036,7 +1091,7 @@ class NightreignWorld(World):
             n_rep = len(picked) if mode == 1 else round(len(picked) * self.options.church_replaced_percent.value / 100)                 if mode == 2 else 0
             replaced = set(self.random.sample(picked, n_rep)) if n_rep < len(picked) else set(picked)
             for name in picked:
-                add(name, lambda s: True)
+                add(name, self._can_reach_hollow if name.split(": ", 1)[1] in HOLLOW_CHURCH_SITES else lambda s: True)
                 # A site has a church in only some layouts: never put progression here.
                 roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
                 self.church_roles[name] = "replaced" if name in replaced else "check"
@@ -1196,7 +1251,7 @@ class NightreignWorld(World):
                 | set(DON_CHECKLIST_LOCS)  # Deep of Night checklist: picked as a whole
                 | {n for n, (k, _n) in COUNT_LOCS.items() if k.startswith(("castle_", "don_"))}  # exact counts
                 | (set(self.church_roles) if self.options.church_check_percent.value < 100 else set())
-                | {"Defeat a Scale-Bearing Merchant", SCARAB_LOC})  # deliberate, individually enabled checks
+                | PICKUP_NAMES | {"Defeat a Scale-Bearing Merchant"})  # deliberate, individually enabled checks
         include_rem = bool(self.options.budget_include_remembrances)
         outside = [loc for loc in region.locations if not include_rem and " Remembrance " in loc.name]
         cands = [loc for loc in region.locations if loc.name not in keep and loc not in outside]
@@ -1603,7 +1658,9 @@ class NightreignWorld(World):
                                 for l in self.multiworld.get_locations(self.player) if l.name in COUNT_LOCS},
             "tiered_milestones": sorted(self.active_tier_tracks),
             # Flags that count toward "Field Bosses Defeated" (night arenas only if the option says so).
-            "field_flags": ALL_FIELD_FLAGS + (ALL_NIGHT_FLAGS if self.options.night_bosses_count_as_field else []),
+            "separate_poi_bosses": True,
+            "field_flags": sorted(encounter_counters.FIELD_FLAGS |
+                                  (set(ALL_NIGHT_FLAGS) if self.options.night_bosses_count_as_field else set())),
             "night_boss_flags": ALL_NIGHT_FLAGS,
             "goal_boss_count": self.goal_boss_count,
             "boss_flags": [LOCATION_FLAGS[n] for n in self._boss_locations()],
@@ -1617,6 +1674,7 @@ class NightreignWorld(World):
             "expedition_seed": self.expedition_seed,
             "map_info_level": self.options.map_info_level.current_key,
             "great_hollow": self._dlc_map(),
+            "hollow_church_sites": self._dlc_map(),
             "start_expedition": self.start_expedition,
             "exp_pool": {str(LOCATION_TABLE[l.name]): EXP_POOL_LOCS[l.name][0]
                          for l in self.multiworld.get_locations(self.player) if l.name in EXP_POOL_LOCS},
@@ -1645,7 +1703,9 @@ class NightreignWorld(World):
                        "offer_chance": self.options.orb_ap_offer_chance.value,
                        "extra_lots": [6320001] if self.options.orb_ap_scale_merchant else []},
             # scarab_check: absent when off, so an option-off seed's slot data is unchanged.
-            **({"scarab": {"flag": SCARAB_FLAG, "rows": sorted(scarabap.ROWS)}} if self.options.scarab_check else {}),
+            **({"scarab": {"flag": SCARAB_FLAG, "rows": sorted(scarabap.ROWS)}}
+               if self.options.scarab_check and not self.options.scarab_pickups else {}),
+            **({"pickup_counts": counts} if (counts := pickups.configured_counts(self.options)) else {}),
             "church_flask_reward": self.options.church_flask_reward.current_key,
             "church_roles": {str(LOCATION_TABLE[n]): r for n, r in self.church_roles.items()
                              if n in {l.name for l in self.multiworld.get_locations(self.player)}},

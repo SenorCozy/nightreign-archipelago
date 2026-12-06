@@ -79,6 +79,14 @@ Starting with player candidate 0.0.109, `/buildmods` also builds four compass ic
 
 ## Local player candidate 0.0.128
 
-The native Armory supports themed bundles, rarity filters, two weapon pages and optional per-expedition weapon prices. Weapon pricing is off by default. In paid mode, the weapon stays unlocked after its rental expires. Configure prices with armory_equip_prices and armory_equip_price_percent. Expedition consumable delivery is under investigation.
+The native Armory supports themed bundles, rarity filters, two weapon pages and optional per-expedition weapon prices. Weapon pricing is off by default. In paid mode, the weapon stays unlocked after its rental expires. Configure prices with armory_equip_prices and armory_equip_price_percent. The 0.0.129 update below covers expedition consumable delivery.
 
 The offline Visual Codex dialog shows recent expedition results. Open Result History in the F5 overlay for the full local list. The native online replay and favorites screen is a separate feature. Garb purchase checks, vouchers, goblet unlocks and starting-art relics are available in the world options. Fixed merchant stock retains the ordinary item art.
+
+## Local player candidate 0.0.129
+
+Wylder can start with an Armory Fire Pot stack in his expedition pouch. One throw consumes one pot. On verified solo vanilla layouts the overlay tracks duplicate landmark clears individually. Repeated bosses can advance physical site milestones while a named encounter check pays once.
+
+With Forsaken Hollows map content enabled, the Great Hollow supports separate checks for the first crystal resonance, the Great Crystal shatter and the favor pickup. The companion uses Great Hollow coordinates and can filter map markers by elevation. The local Signboard builder supports a seed with only Great Hollow unlocked.
+
+Optional pickup checks cover scarab talismans and items collected from expedition or buried chests. Buried chest lids can also award a milestone on opening, before anyone picks up the contents.
