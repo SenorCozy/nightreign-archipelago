@@ -90,3 +90,11 @@ Wylder can start with an Armory Fire Pot stack in his expedition pouch. One thro
 With Forsaken Hollows map content enabled, the Great Hollow supports separate checks for the first crystal resonance, the Great Crystal shatter and the favor pickup. The companion uses Great Hollow coordinates and can filter map markers by elevation. The local Signboard builder supports a seed with only Great Hollow unlocked.
 
 Optional pickup checks cover scarab talismans and items collected from expedition or buried chests. Buried chest lids can also award a milestone on opening, before anyone picks up the contents.
+
+## Local solo alpha candidate 0.0.130
+
+Fresh AP saves enable Change Garb and Collector Signboard in the Hold menu. Seed options still control the available outfits, Shifting Earth permissions and currency.
+
+At the Check and Full map information levels, eligible ordinary merchant stock can show a small compass on its original item portrait in both the grid and the detail panel. Run `/buildmods` and relaunch to load the artwork. The companion restores the ordinary portrait after the purchase check clears.
+
+In solo AP-rating Deep of Night, the companion shows the rating change, resulting total and any rank protection. Each observed concealment at Depth 3 or higher adds 100 points on a win or 200 on a loss. The native offline results dialog and its emblem still use the stock game display.
