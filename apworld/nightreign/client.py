@@ -190,7 +190,8 @@ MINIMAP_TYPE = {"Church": "C", "Castle": "K", "Fort": "F", "Ruins": "R", "Great 
                 "Field Boss": "B", "Basement Boss": "L", "Castle basement boss": "L", "Castle rooftop boss": "P",
                 "Possible formidable field boss": "?", "Wandering merchant (township)": "T", "Main Encampment": "M", "Small Camp": "M",
                 "Sorcerer's Rise": "S", "Township": "T", "Night Boss": "N", "DLC Night Boss": "N", "Night Horde": "H",
-                "Event": "V", "DLC POI": "D", "Scale-Bearing Merchant": "$", "Formidable Field Boss": "X",
+                "Event": "V", "DLC POI": "D", "Night boss arena": "N", "Great Hollow landmark": "V",
+                "Scale-Bearing Merchant": "$", "Formidable Field Boss": "X",
                 "Church (no flask)": "Q", "Set Piece": "V", "Site of Grace": "A", "Spectral Hawk Tree": "Y",
                 "Spiritstream": "U", "Tunnel Entrance": "I"}
 CHURCH_RADIUS = 160.0  # metres from a church site's slot position that still counts as "at that church" (the
@@ -2586,7 +2587,9 @@ class NightreignContext(CommonContext):
                 k = p["status"]
                 # map_info_level presence: "something is here" only, so no spot types (icons / legend) either
                 code = "." if st.get("level") == "presence" else MINIMAP_TYPE.get(p.get("type", ""), ".")
-                marks.append(f"{p['x']:.0f},{p['z']:.0f},{k},{code}")
+                # Escape the label separately so punctuation cannot split the marker's fields.
+                tip = urllib.parse.quote(p.get("hover", ""), safe="")
+                marks.append(f"{p['x']:.0f},{p['z']:.0f},{k},{code},{tip}")
             b = st.get("bounds") or [0, 0, 0, 0]
             payload = ";".join(marks) + "|" + ",".join(f"{v:.0f}" for v in b)
         if payload == getattr(self, "minimap_sent", None):
@@ -3712,8 +3715,8 @@ class NightreignContext(CommonContext):
         apply_church_roles(state, self.slot_data or {}, set(self.checked_locations), labels)
         if cands:
             state["player"] = player.get("world")
-        state = layout.redact(state, level, labels_are_plain=level != "full")
-        layout.hollow.apply_band(state, getattr(self, "hollow_band", None))
+        state = layout.redact(state, level, labels_are_plain=level != "full",
+                              hollow_band=getattr(self, "hollow_band", None))
         state["shops"] = mappage.shop_inventory(self, level)
         state["progress"] = self.progress()
         state["deep_night"] = self.deep_night_page()
@@ -5050,6 +5053,21 @@ class NightreignContext(CommonContext):
                 self.talk_text_ids.add(mid)
         self.talk_labels_done = True
 
+    async def write_armory_rows(self, writes) -> bool:
+        """Send only changed fields of the dedicated Armory shop rows for this session."""
+        if not self.talk_written or getattr(self, "armory_row_cache_session", None) != self.shop_session:
+            self.armory_row_cache_session = self.shop_session
+            self.armory_row_fields = {}
+        fields = self.armory_row_fields
+        changed = [write for write in writes if fields.get(write[:3]) != write[3]]
+        if changed and not await self.param_writes("ShopLineupParam", changed):
+            # The game may have received part of the batch. Rebuild the entire page next poll.
+            fields.clear()
+            self.talk_written = {}
+            return False
+        fields.update((write[:3], write[3]) for write in changed)
+        return True
+
     async def sync_talkmenu(self) -> None:
         """The Archipelago menu at the Small Jar Bazaar (see talkmenu.py): labels, menu flags, the Armory page rows,
         and Armory picks (taking an entry toggles it in the current Nightfarer's loadout)."""
@@ -5086,7 +5104,7 @@ class NightreignContext(CommonContext):
                 requested_more = request.endswith("=1")
             entries = talkmenu.entry_list(unlocked, getattr(self, "talk_more_weapons", False))
             new, writes = talkmenu.plan(entries, self.talk_written, api if api.paid() else None)
-            if writes and not await self.param_writes("ShopLineupParam", writes):
+            if writes and not await self.write_armory_rows(writes):
                 return  # params not ready (or an old in-game client): menu stays off, retry next sync
             self.talk_written = new
         # Only offer a page once it's ready: labels written, Armory rows written, Bazaar slot names written.
@@ -5134,7 +5152,7 @@ class NightreignContext(CommonContext):
             if requested_more != getattr(self, "talk_more_weapons", False):
                 entries = talkmenu.entry_list(unlocked, requested_more)
                 new, writes = talkmenu.plan(entries, self.talk_written, api)
-                if not writes or await self.param_writes("ShopLineupParam", writes):
+                if not writes or await self.write_armory_rows(writes):
                     self.talk_written = new
                     self.talk_more_weapons = requested_more
                     await self.dll(f"/set?id={talkmenu.SHOWING_MORE}&v={int(requested_more)}")
@@ -5173,7 +5191,7 @@ class NightreignContext(CommonContext):
             if (not picked and not unconfirmed and requested_more != getattr(self, "talk_more_weapons", False)):
                 entries = talkmenu.entry_list(unlocked, requested_more)
                 new, writes = talkmenu.plan(entries, self.talk_written)
-                if not writes or await self.param_writes("ShopLineupParam", writes):
+                if not writes or await self.write_armory_rows(writes):
                     self.talk_written = new
                     self.talk_more_weapons = requested_more
                     await self.dll(f"/set?id={talkmenu.SHOWING_MORE}&v={int(requested_more)}")

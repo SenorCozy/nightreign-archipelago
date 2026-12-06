@@ -838,7 +838,8 @@ async function tick(){
     ].map(line=>'\n'+line).join('') : '');
     const altitude = Number.isFinite(p.elevation) ? '\nElevation '+Math.round(p.elevation)+' m' : '';
     g += `<g><title>${esc(tip+altitude)}</title><circle cx="${X(p.x)}" cy="${Y(p.z)}" r="${r}" fill="${color[k]}" ${p.certain?'':'stroke="#fff" stroke-dasharray="3 3" fill-opacity="0.5"'}/>`;
-    if(k!=='poi') g += `<text x="${X(p.x)+12}" y="${Y(p.z)+4}">${esc(p.bosses[0]||p.map)}</text>`;
+    const label = p.type === 'Night boss arena' ? p.type : p.bosses[0] || p.map;
+    if(k!=='poi') g += `<text x="${X(p.x)+12}" y="${Y(p.z)+4}">${esc(label)}</text>`;
     g += `</g>`;
   }
   const prior = document.getElementById('playerMarker');

@@ -98,3 +98,9 @@ Fresh AP saves enable Change Garb and Collector Signboard in the Hold menu. Seed
 At the Check and Full map information levels, eligible ordinary merchant stock can show a small compass on its original item portrait in both the grid and the detail panel. Run `/buildmods` and relaunch to load the artwork. The companion restores the ordinary portrait after the purchase check clears.
 
 In solo AP-rating Deep of Night, the companion shows the rating change, resulting total and any rank protection. Each observed concealment at Depth 3 or higher adds 100 points on a win or 200 on a loss. The native offline results dialog and its emblem still use the stock game display.
+
+## Local solo alpha candidate 0.0.131
+
+The Great Hollow map shows one marker per night-boss arena. Hover over it at Check or Full detail to see the possible encounters. Purple indicates a possible check and gold indicates a confirmed open check. Hollow landmarks with named boss checks now use the field-boss icon. Generic DLC markers with no associated checks are hidden. A manual elevation selection filters the arena entries before they are grouped.
+
+Switching Armory pages updates only the shop fields that changed. The companion rebuilds the page after a failed write or a new game session.
