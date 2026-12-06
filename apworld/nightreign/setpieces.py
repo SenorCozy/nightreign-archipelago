@@ -8,6 +8,7 @@ import argparse
 import ast
 import ctypes
 import hashlib
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -437,7 +438,8 @@ def build_anvil(source, executable, work, package, *, repeat=False):
     require(hashlib.sha256(source.read_bytes()).hexdigest() == TALK_HASH, "Unreviewed anvil talk binder")
     def run(*args):
         subprocess.run([executable, "-nr", "-noannotate", "-basedir", work, *args],
-                       cwd=executable.parent, check=True, stdout=subprocess.PIPE)
+                       cwd=executable.parent, check=True, stdout=subprocess.PIPE,
+                       env={"DOTNET_ROLL_FORWARD": "Major", **os.environ})
     def extract(bnd, folder):
         folder.mkdir()
         run("-i", bnd, "-f", ESD, "-writepy", folder / "%e.py")

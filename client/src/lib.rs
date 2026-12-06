@@ -1474,6 +1474,28 @@ type RelicAddInvFn =
 // = min(min(P.f, S.d8 + S.d9 + P.e) + S.e4, 10), S = [inventory + 0x2F8]. The kit reader grants item_01..10 only
 // while i < this value. Read-only.
 type PouchCapFn = unsafe extern "system" fn(inventory: usize) -> i32;
+type PouchSlotSetFn = unsafe extern "system" fn(inventory: usize, slot: i32, entry: i32);
+
+fn pouch_indices(game: &Game, pgd: usize) -> Option<Vec<i32>> {
+    if rd_u64(game.game_data_man_global).and_then(|g| rd_u64(g + 8)) != Some(pgd)
+        || rd_u64(pgd + 0x1D8 + 0x2F8)? <= 0x10000 {
+        return None;
+    }
+    let cap = unsafe { (game.pouch_cap?)(pgd + 0x1D8) };
+    if !(1..=10).contains(&cap) { return None; }
+    (0..cap as usize).map(|i| rd_u32(pgd + 0x42C + 8 * i).map(|v| v as i32)).collect()
+}
+
+fn bind_granted_stack(game: &Game, pgd: usize, id: u32, qty: u32, index: i32) -> Option<usize> {
+    let setter = game.pouch_set?;
+    let entry = *inventory_entries(pgd)?.get(usize::try_from(index).ok()?)?;
+    if rd_u32(entry + 4)? != (0x4000_0000 | id) || rd_u32(entry + 8)? < qty { return None; }
+    let slots = pouch_indices(game, pgd)?;
+    if let Some(slot) = slots.iter().position(|v| *v == index) { return Some(slot + 1); }
+    let slot = slots.iter().position(|v| *v == -1)?;
+    unsafe { setter(pgd + 0x1D8, 0x20 + slot as i32, index); }
+    (pouch_indices(game, pgd)?.get(slot) == Some(&index)).then_some(slot + 1)
+}
 const POUCH_CAP_PATTERN: &str =
     "48 89 5C 24 10 57 48 83 EC 20 48 8B F9 48 8D 4C 24 30 E8 ?? ?? ?? ?? 48 8B 10 48 85 D2 74 07 44 0F B6 42 0E";
 
@@ -1567,6 +1589,7 @@ struct Game {
     everdark: Option<EverdarkFns>, // optional: offline Everdark schedule list (/everdark)
     deepnight: Option<DeepNightSites>, // optional: Deep of Night offline bypass + depth (/deepnight)
     pouch_cap: Option<PouchCapFn>, // optional, read-only: /kit/pouch_cap
+    pouch_set: Option<PouchSlotSetFn>,
     base: usize,
     flag_man_global: usize, // address of the global pointer to CSEventFlagMan
     param_repo_global: usize, // address of the global pointer to SoloParamRepository
@@ -2394,6 +2417,8 @@ fn resolve() -> Result<Game, String> {
         item,
         relic,
         pouch_cap,
+        pouch_set: one("PouchSlotSet", "40 53 48 83 EC 20 48 8B D9 48 81 C1 48 02 00 00 E8 ?? ?? ?? ?? 48 8B CB 48 83 C4 20 5B E9 ?? ?? ?? ?? 48 8D 04 89")
+            .ok().map(|p| unsafe { std::mem::transmute::<usize, PouchSlotSetFn>(p) }),
         layout_manager_global,
         base,
         flag_man_global,
@@ -3275,6 +3300,10 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                                 let mut ops = GOODS_OPS.lock().unwrap();
                                 if let Some(body) = ops.iter().find(|(o, _)| *o == op).map(|(_, b)| b.clone()) {
                                     (200, body)
+                                } else if game.pouch_set.is_none() || !pouch_indices(game, pgd).is_some_and(|slots| slots.contains(&-1)) {
+                                    let body = r#"{"ok":false,"terminal":true,"error":"no usable empty pouch slot"}"#.to_owned();
+                                    goods_op_put(&mut ops, &op, &body);
+                                    (200, body)
                                 } else {
                                     let before = goods_count(pgd, id).map(|c| c.0);
                                     let add = |n: u32| {
@@ -3299,13 +3328,22 @@ fn handle(mut s: TcpStream, allow_write: bool) -> std::io::Result<()> {
                                         (Some(b), Some(a)) => a as i64 - b as i64,
                                         _ => -1,
                                     };
-                                    let ok = index >= 0 && added != 0;
+                                    let pouch_slot = if added == i64::from(qty) {
+                                        bind_granted_stack(game, pgd, id, qty, index)
+                                    } else { None };
+                                    let ok = pouch_slot.is_some();
                                     let n = |v: Option<u32>| v.map(|v| v as i64).unwrap_or(-1);
                                     let body = format!(
                                         "{{\"ok\":{ok},\"terminal\":true,\"id\":{id},\"qty\":{qty},\"index\":{index},\"before\":{},\"after\":{},\"added\":{added},\"top_up\":{top_up},\"verified\":{},\"expedition\":{},\"op\":\"{op}\"}}",
                                         n(before), n(after), added >= qty as i64, e.seq);
                                     log(&format!("API give_goods op={op} id={id} qty={qty} index={index} before={} after={} top_up={top_up} seq={}",
                                                  n(before), n(after), e.seq));
+                                    let body = if let Some(slot) = pouch_slot {
+                                        log(&format!("Armory bound goods {id} entry {index} to pouch slot {slot}"));
+                                        format!("{},\"pouch_slot\":{slot}}}", body.trim_end_matches('}'))
+                                    } else {
+                                        r#"{"ok":false,"terminal":true,"error":"could not confirm granted stack in pouch"}"#.to_owned()
+                                    };
                                     goods_op_put(&mut ops, &op, &body);
                                     (200, body)
                                 }

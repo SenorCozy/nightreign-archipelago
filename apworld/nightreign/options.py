@@ -246,7 +246,7 @@ class EventChecks(DefaultOnToggle):
     display_name = "Event Checks"
 
 
-POI_MILESTONES = ("ruins", "great_church", "camp", "fort", "chest")
+POI_MILESTONES = ("ruins", "great_church", "camp", "fort", "chest", "poi_boss")
 MILESTONE_CATEGORIES = ("field", "night", "evergaol", "flask", "rise", "condemned",
                         "castle_basement", "castle_rooftop", *POI_MILESTONES)
 MAX_MILESTONE_THRESHOLD = 255  # existing stable location IDs reserve one byte for the total
@@ -263,7 +263,7 @@ class MilestoneThresholds(OptionDict):
     Example: {flask: [5, 10, 20], field: [10, 20, 40, 80]}. Valid totals are 1 through 255.
     Categories: field, night, evergaol, flask, rise, condemned, castle_basement, castle_rooftop.
     Additional opt-in categories: ruins, great_church, camp (main encampment bosses), fort,
-    chest (buried treasure chests with an identifiable lid).
+    chest (buried treasure chests with an identifiable lid), and poi_boss (bosses at confirmed sites).
     A listed category replaces its count-check setting. An empty list turns that category off.
     Omitted categories use their normal settings. The check budget may trim eligible late milestones."""
     display_name = "Custom Milestone Thresholds"
@@ -370,11 +370,10 @@ class NightfarersPerNightlord(Range):
 
 
 class ExpeditionChecks(Range):
-    """Number of extra map objectives per enabled expedition before the check budget is applied. Per Nightlord keeps
-    a separate list for each target. Global combines the lists so an eligible expedition can advance shared checks.
-    Expedition Checks Per Run limits how many open objectives appear at once. The budget settings supply the counts
-    when Check Budget is active. With both Check Budget and Expedition Checks at zero, no extra objectives appear.
-    Pinned Layouts controls whether maps repeat."""
+    """With Check Budget off, sets the number of extra AP locations per enabled expedition.
+    For example, 6 checks and 3 per run gives a Nightlord 6 rewards to earn over multiple runs.
+    With shared scope, all expeditions draw from the combined pool. With Check Budget on, the budget
+    options set the pool size instead. Set both Check Budget and Expedition Checks to 0 to disable these objectives."""
     display_name = "Expedition Checks"
     range_start = 0
     range_end = 20
@@ -396,14 +395,13 @@ class ExpeditionPermitsFirst(DefaultOnToggle):
 
 
 class ExpeditionCheckSpots(_Named, Choice):
-    """Where expedition checks can be placed.
-    all: field bosses, Evergaols, churches and the Day 1/2 night bosses. bosses: field bosses and Evergaols only.
-    bosses_and_churches: plus churches (no night bosses)."""
+    """Boss encounters includes roaming field bosses, eligible landmark bosses and Evergaols.
+    Add churches to include flask churches. All spots also includes the Day 1 and Day 2 night bosses."""
     display_name = "Expedition Check Spots"
     choice_names = {
-        "all": "Bosses, Evergaols, churches and night bosses",
-        "bosses": "Field bosses and Evergaols",
-        "bosses_and_churches": "Field bosses, Evergaols and churches",
+        "all": "All spots",
+        "bosses": "Boss encounters",
+        "bosses_and_churches": "Bosses and churches",
     }
     option_all = 0
     option_bosses = 1
@@ -602,21 +600,24 @@ class ArmoryMurkPercent(Range):
 
 
 class ArmoryKinds(OptionSet):
-    """Equipment categories eligible for Armory selection."""
+    """Choose weapon, talisman and/or goods. All three start enabled. Removing a category excludes it.
+    In Options Creator, type at least three letters, choose a suggestion and press + to add it."""
     display_name = "Armory Equipment Categories"
     valid_keys = {"weapon", "talisman", "goods"}
     default = frozenset(valid_keys)
 
 
 class ArmoryFamilies(OptionSet):
-    """Eligible armament families. An empty list includes all families."""
+    """Leave empty to include every weapon family allowed by the other filters. To narrow the list in
+    Options Creator, type at least three letters, choose a family such as staves and press +."""
     from .armory_catalog import WEAPON_FAMILIES as valid_keys
     display_name = "Armory Weapon Families"
     default = frozenset()
 
 
 class ArmoryGroups(OptionSet):
-    """Eligible broad armament categories. An empty list includes all categories."""
+    """Leave empty to include all weapon groups, or add melee, ranged, shields or catalysts.
+    In Options Creator, type at least three letters, choose the group and press +. Family filters still apply."""
     from .armory_catalog import WEAPON_GROUPS
     valid_keys = frozenset(WEAPON_GROUPS)
     display_name = "Armory Weapon Groups"
@@ -624,8 +625,9 @@ class ArmoryGroups(OptionSet):
 
 
 class ArmoryRarities(OptionSet):
-    """Specific weapon rarities within the maximum. Colors: white, blue, purple, gold/yellow/orange.
-    Legacy names: common = white, uncommon = blue, rare = purple, legendary = gold. Empty includes all."""
+    """Leave empty to include every weapon rarity up to your maximum. To narrow the list in Options Creator,
+    type at least three letters of common (white), uncommon (blue), rare (purple) or legendary (gold),
+    choose the suggestion and press +."""
     valid_keys = {"common", "uncommon", "rare", "legendary"}
     display_name = "Armory Weapon Rarities"
     default = frozenset()
@@ -636,12 +638,15 @@ class ArmoryRarities(OptionSet):
 
 
 class ArmoryBundles(Toggle):
-    """Award related equipment together. Each bundle consumes one location."""
+    """One bundle receipt unlocks several related pieces from your filtered catalog. Starting unlocks are
+    selected individually first. Fill mode can split bundles into individual rewards to reach the Murk target.
+    Equip slots and rental costs still apply when choosing a loadout."""
     display_name = "Themed Armory Bundles"
 
 
 class ArmoryCategoryRarities(OptionDict):
-    """Set exact rarity lists for weapon, goods, talisman, melee, ranged, shields, catalysts, or any weapon family.
+    """Optional YAML setting (armory_category_rarities). Set exact rarity lists for weapon, goods,
+    talisman, melee, ranged, shields, catalysts, or any weapon family.
     Normal/white, rare/blue, epic/purple, legendary/gold/yellow/orange. Example: {melee: [normal, rare], staves: [purple]}.
     Omit a category to allow all its rarities; [] disables it. Overlapping filters must all match."""
     from .armory_catalog import RARITY_CATEGORIES as valid_keys
@@ -791,7 +796,9 @@ class ArmoryEquipMurk(Toggle):
 
 
 class ArmoryEquipPrices(OptionDict):
-    """Murk per expedition by equipment rarity. Missing tiers use their default price. A zero-price tier is free."""
+    """Optional YAML setting (armory_equip_prices) for weapon rentals when Pay Murk for Armory Loadouts is on.
+    Defaults in Murk are normal 100, rare 250, epic 500 and legendary 1000. Omitted tiers keep their defaults.
+    In Options Creator, use Armory Equip Price Percent to scale all four prices together."""
     display_name = "Armory Equip Prices"
     default = {"normal": 100, "rare": 250, "epic": 500, "legendary": 1000}
     valid_keys = frozenset(default)
@@ -829,9 +836,9 @@ class CheckBudget(Range):
 
 
 class BudgetNightlordChecks(Range):
-    """check_budget: how many Nightlord-locked expedition checks in total, split evenly over the goal's Nightlords
-    (e.g. 80 with the goal "7 base + Heolstor" = 10 each; any remainder goes to random ones). At most 20 per
-    Nightlord. They count toward check_budget."""
+    """Used when Check Budget is above 0. This is a total for the seed. With Per Nightlord scope,
+    40 checks split over 8 goal expeditions gives 5 each. Each goal expedition can receive up to 20.
+    With shared scope, the full total goes into one pool available across eligible expeditions."""
     display_name = "Budget Nightlord Checks"
     range_start = 0
     range_end = 200
@@ -855,8 +862,8 @@ class BudgetIncludeRemembrances(Toggle):
 
 class SovereignSigilItems(Range):
     """How many "Sovereign Sigil" items are in the item pool (0 = none). Sigils are the Collector Signboard's
-    currency: conjuring a Shifting Earth costs 1 (Great Hollow 2). The signboard appears after your first Everdark
-    Sovereign defeat."""
+    currency: conjuring a Shifting Earth costs 1 (Great Hollow 2). The default Shifting Earth Sigils setting also
+    opens the signboard on your AP save."""
     display_name = "Sovereign Sigil Items"
     range_start = 0
     range_end = 50
@@ -865,9 +872,8 @@ class SovereignSigilItems(Range):
 
 class ShiftingEarthSigils(Range):
     """Sovereign Sigils given along with each "Shifting Earth: <name>" item you receive (0 = none). Conjuring a
-    Shifting Earth at the Collector Signboard costs 1 Sigil (Great Hollow 2), and the signboard only appears once you
-    hold a Sigil (or after your first Everdark Sovereign win), so 1+ makes a received Shifting Earth usable right
-    away."""
+    Shifting Earth at the Collector Signboard costs 1 Sigil (Great Hollow 2). A positive value also opens the
+    signboard on your AP save. At the default of 1, Great Hollow still requires a second Sigil."""
     display_name = "Shifting Earth Sigils"
     range_start = 0
     range_end = 5
@@ -1007,7 +1013,10 @@ class ChurchFlaskReward(_Named, Choice):
 
 
 class ChurchCheckPercent(Range):
-    """church_checks: share of the 13 church sites that hold a check, picked per seed (the rest are normal churches).
+    """church_checks: share of the available church sites that hold a check, picked per seed. Great Hollow adds
+    two fixed churches and four possible church sites when DLC map content and a route there are enabled.
+    Two of the four possible sites contain churches in each Great Hollow layout. The other sites give a normal flask
+    when they contain churches.
     Below 100, the picked churches are protected from check_budget trimming."""
     display_name = "Church Check Percent"
     range_start = 0
@@ -1062,11 +1071,36 @@ class OrbApProgression(DefaultOnToggle):
 
 
 class ScarabCheck(Toggle):
-    """EXPERIMENTAL. One extra check: the first scarab talisman you pick up, once per seed. Scarabs keep
-    their normal talisman; picking it up also sends the check. Killing a scarab or letting it escape sends nothing.
-    Scarabs aren't on every route, so this check only holds filler. Once it's sent, scarab drops are back to normal.
-    Passed live in a lab on Nov 24 (one pickup, one receipt, no repeat on reconnect); multi-drop scarabs untested."""
+    """Scarabs appear in every expedition. Picking up your first scarab talisman sends one filler check
+    for the seed and gives you the normal talisman. Only the pickup triggers the check."""
     display_name = "Scarab Talisman Check"
+
+
+class ScarabPickups(Range):
+    """Number of sequential scarab talisman pickups that send checks. The first shares its location
+    with Scarab Talisman Check. Each pickup keeps its native talisman."""
+    display_name = "Scarab Talisman Pickups"
+    range_start = 0
+    range_end = 3
+    default = 0
+
+
+class ExpeditionChestPickups(Range):
+    """Number of sequential pickups from eligible small expedition chests that send checks.
+    Wait for the next pickup to arm before opening another chest of the same kind."""
+    display_name = "Small Expedition Chest Pickups"
+    range_start = 0
+    range_end = 3
+    default = 0
+
+
+class BuriedTreasurePickups(Range):
+    """Number of sequential buried treasure weapon pickups that send checks. Opening the lid can
+    separately pay a Buried Treasure Chests Opened milestone."""
+    display_name = "Buried Treasure Pickups"
+    range_start = 0
+    range_end = 3
+    default = 0
 
 
 class ShopHints(DefaultOnToggle):
@@ -1147,8 +1181,8 @@ class FormidableReveal(_Named, Choice):
 
 
 class CastleBasementChecks(Range):
-    """Checks for defeating N castle basement bosses in total (across all expeditions): 1, 2, ... up to this
-    number. Every Limveld map has a castle, so these can hold progression."""
+    """Count castle basement boss defeats across expeditions with a castle, up to this many checks.
+    Noklateo and the Great Hollow have no castle. These checks can hold progression."""
     display_name = "Castle Basement Boss Checks"
     range_start = 0
     range_end = 15
@@ -1156,9 +1190,9 @@ class CastleBasementChecks(Range):
 
 
 class CastleRooftopChecks(Range):
-    """Checks for defeating N castle rooftop bosses (always formidable) in total: 1, 2, ... up to this number.
-    Counted when the boss on the castle roof slot of this run's map dies (needs the layout to be detected).
-    Can hold progression."""
+    """Count castle rooftop boss defeats across expeditions with a castle, up to this many checks.
+    The client must identify the layout to credit the rooftop. Noklateo and the Great Hollow have no castle.
+    These checks can hold progression."""
     display_name = "Castle Rooftop Boss Checks"
     range_start = 0
     range_end = 15
@@ -1167,14 +1201,16 @@ class CastleRooftopChecks(Range):
 
 SET_PIECES = ("Crater Legendary Anvil", "Crater Magma Wyrm", "Mountaintop Frost Ward", "Mountaintop Ice Dragon",
               "Noklateo Revive", "Noklateo Astel", "Rotted Woods Favor", "Rotted Woods Ancestral Followers",
-              "Great Hollow Crystal Favor")
+              "Great Hollow Crystal Favor", "Great Hollow Resonating Crystal", "Great Hollow Great Crystal Shattered")
 
 
 class SetPieceChecks(OptionSet):
     """Choose which Shifting Earth bosses and rewards send an AP check. Examples include defeating Noklateo Astel,
     opening the chest behind him for the revive favor, and using the Crater legendary anvil. The chest check fires
-    when you take the favor. You can select the boss and chest separately. Great Hollow requires DLC map content.
-    An empty list adds no checks. Shifting Earth Objective Rewards controls what happens to the native reward."""
+    when you take the favor. You can select the boss and chest separately. With Great Hollow DLC map content,
+    you can separately check the first Resonating Crystal you activate, the great crystal shattering, and taking its favor.
+    An empty list adds no checks. In Options Creator type at least three letters, such as Nok or Cra, choose a
+    suggestion and press +. Shifting Earth Objective Rewards controls what happens to the native reward."""
     display_name = "Shifting Earth Objective Checks"
     valid_keys = SET_PIECES
     default = frozenset()
@@ -1678,6 +1714,9 @@ class NightreignOptions(PerGameCommonOptions):
     orb_ap_progression: OrbApProgression
     orb_ap_scale_merchant: OrbApScaleMerchant
     scarab_check: ScarabCheck
+    scarab_pickups: ScarabPickups
+    expedition_chest_pickups: ExpeditionChestPickups
+    buried_treasure_pickups: BuriedTreasurePickups
     murk_cache_amount: MurkCacheAmount
     skip_tutorial: SkipTutorial
     death_link: DeathLink
@@ -1739,7 +1778,8 @@ OPTION_GROUPS = [
                                      RemembranceUnlocks, RemembranceChapterItems]),
     OptionGroup("Map checks", [FieldBossChecks, NightBossChecks, NightBossesCountAsField, EvergaolBossChecks,
                                EventChecks, EventCheckList, LibraChecks, ChurchChecks, ChurchFlaskReward,
-                               ChurchCheckPercent, ChurchReplacedPercent, ReplacedChurchStaysEmpty, ScarabCheck]),
+                               ChurchCheckPercent, ChurchReplacedPercent, ReplacedChurchStaysEmpty, ScarabCheck,
+                               ScarabPickups, ExpeditionChestPickups, BuriedTreasurePickups]),
     OptionGroup("Shops and orb cards", [MerchantChecks, MerchantListingMode, MerchantPoolSize, MerchantOffers, MerchantApItems, MerchantApPrice, WanderingMerchantApItems,
                                         WanderingMerchantApPrice, BazaarApItems, BazaarApPrice, BazaarStockListings,
                                         ShopHints, OrbApItems, OrbApOfferChance, OrbApProgression, OrbApScaleMerchant]),
@@ -1755,7 +1795,7 @@ OPTION_GROUPS = [
                                                                     NightBossFlaskRole, RestoreClearedRewards],
                 start_collapsed=True),
     OptionGroup("Rewards", [MurkCacheAmount, SovereignSigilItems, SovereignSigilsPerItem, ShiftingEarthSigils]),
-    OptionGroup("Relics (experimental)", [RelicMode, RelicBuilds, RelicBuildMurkCost, RelicBuildPurchaseLimit,
+    OptionGroup("Relics, vessels and garbs", [RelicMode, RelicBuilds, RelicBuildMurkCost, RelicBuildPurchaseLimit,
                                           RelicStartingGroups, StartingArtUnlocks, ChaliceUnlocks, GarbUnlocks], start_collapsed=True),
     OptionGroup("Loadout (experimental)", [StartingWeapon, AbilityLocks, SkillUnlocks, UltimateUnlocks, PassiveUnlocks,
                                            SkillLockExempt, Armory, ArmoryPoolMode, ArmoryMurkPercent, ArmoryKinds,

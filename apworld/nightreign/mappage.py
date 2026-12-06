@@ -14,6 +14,7 @@ RELIC_API = None  # set by the client: relics.RelicBuilder (snapshot / craft / b
 ARMORY_API = None  # set by the client: armory.Armory (snapshot / save)
 HERO_API = None  # set only for a connected Hero Builder seed
 DEPTH_SET = None  # set by the client: NightreignContext.set_depth_choice (Deep of Night depth picker)
+HEIGHT_SET = None
 _server: Optional[ThreadingHTTPServer] = None
 
 
@@ -709,7 +710,8 @@ svg text{font-size:11px;fill:var(--fg);paint-order:stroke;stroke:#000;stroke-wid
 <span><i class="dot" style="background:var(--boss)"></i>boss (no check left)</span>
 <span><i class="dot" style="background:var(--poi)"></i>other POI</span></span>
 <a href="/relics" style="color:var(--dim)">Relic builder →</a> <a href="/armory" style="color:var(--dim)">Armory →</a>
-<span><label><input type="checkbox" id="fx"> flip ↔</label> <label><input type="checkbox" id="fz"> flip ↕</label></span></header>
+<span><label><input type="checkbox" id="fx"> flip ↔</label> <label><input type="checkbox" id="fz"> flip ↕</label></span>
+<label id="heightControl" hidden>Elevation <select id="heightPick" aria-label="Great Hollow elevation"></select></label></header>
 <div id="prog" style="padding:8px 16px;color:var(--dim);font-size:13px"></div>
 <div class="kits"><section id="shops" hidden><h2>Archipelago shops &amp; orbs</h2>
 <div id="offers"></div></section>
@@ -770,6 +772,22 @@ async function followPlayer(){
                              : 'Player data unavailable. Check that the game is running with the companion.') : '';
   setTimeout(followPlayer, 250);
 }
+const heightControl = document.getElementById('heightControl'), heightPick = document.getElementById('heightPick');
+function showElevations(s){
+  heightControl.hidden = !s.height_bands;
+  if (heightControl.hidden) return;
+  const values = s.height_bands.join(',');
+  if(heightPick.dataset.values !== values){
+    heightPick.replaceChildren(new Option('All elevations','all'),
+      ...s.height_bands.map(b => new Option(b+' to '+(b+25)+' m', String(b))));
+    heightPick.dataset.values = values;
+  }
+  if(document.activeElement !== heightPick) heightPick.value = String(s.height_band ?? 'all');
+}
+heightPick.onchange = async () => {
+  try { await fetch('/map-height?band='+encodeURIComponent(heightPick.value), {cache:'no-store'}); }
+  finally { heightPick.blur(); }
+};
 async function tick(){
   const sub = document.getElementById('sub'), map = document.getElementById('map'), list = document.getElementById('list');
   let s;
@@ -785,6 +803,7 @@ async function tick(){
     sub.textContent = 'Companion disconnected. Waiting to reconnect.';
     return;
   }
+  showElevations(s);
   const pr = s.progress;
   const offers = s.shops || [];
   document.getElementById('shops').hidden = !offers.length;
@@ -793,10 +812,10 @@ async function tick(){
   document.getElementById('kits').hidden = !loadouts.length;
   document.getElementById('loadouts').textContent = loadouts.join('\n');
   renderDeepNight(s.deep_night || {});
-  const CN = {field:'Field bosses', night:'Night bosses', evergaol:'Evergaols', flask:'Flask charges', rise:"Sorcerer's Rises"};
+  const CN = {field:'Field bosses', poi_boss:'POI bosses', great_church:'Great churches', castle_basement:'Castle basement', castle_rooftop:'Castle rooftop', night:'Night bosses', evergaol:'Evergaols', flask:'Flask charges', rise:"Sorcerer's Rises"};
   document.getElementById('prog').innerHTML = pr ? `<b style="color:var(--fg)">Checks ${pr.done}/${pr.total}</b> · `
     + Object.entries(pr.checks).sort().map(([c,[d,t]]) => `${esc(c)} ${d}/${t}`).join(' · ')
-    + (Object.keys(pr.counters).length ? '<br>Counters: ' + Object.entries(pr.counters).map(([k,[v,n]]) => `${esc(CN[k]||k)} ${Math.min(v,n)}/${n}`).join(' · ') : '') : '';
+    + (Object.keys(pr.counters).length ? '<br>Counters: ' + Object.entries(pr.counters).map(([k,[v,n]]) => `${esc(CN[k]||k)} ${v <= n ? v + "/" + n : v + " total (final target " + n + ")"}`).join(' · ') : '') : '';
   if(!s.in_expedition){ placePlayer=null; document.getElementById('title').textContent='Nightreign AP Map'; sub.textContent='Not in an expedition. The layout is detected when one starts.'; map.innerHTML=''; list.innerHTML=''; return; }
   document.getElementById('title').textContent = s.label;
   if(s.level === 'off'){ placePlayer=null; sub.textContent = 'Map info is off for this seed (/mapinfo to change).'; map.innerHTML=''; list.innerHTML=''; return; }
@@ -813,8 +832,12 @@ async function tick(){
   const pois = [...s.pois].sort((a,b)=>order[kind(a)]-order[kind(b)]);
   for(const p of pois){
     const k = kind(p), r = k==='poi' ? 5 : 9;
-    const tip = `${p.type||''}${p.map?' ('+p.map+')':''}${p.bosses.length?': '+p.bosses.join(', '):''}${p.open_checks.length?'\nChecks: '+p.open_checks.join(', '):''}${p.possible_checks?.length?'\nPossible: '+p.possible_checks.join(', '):''}${p.done_checks.length?'\nDone: '+p.done_checks.join(', '):''}`;
-    g += `<g><title>${esc(tip)}</title><circle cx="${X(p.x)}" cy="${Y(p.z)}" r="${r}" fill="${color[k]}" ${p.certain?'':'stroke="#fff" stroke-dasharray="3 3" fill-opacity="0.5"'}/>`;
+    const tip = (p.hover || '') + (['check','full'].includes(s.level) ? [
+      ...(p.open_checks||[]).map(c=>'Check: '+c), ...(p.possible_checks||[]).map(c=>'Possible: '+c),
+      ...(p.done_checks||[]).map(c=>'Done: '+c)
+    ].map(line=>'\n'+line).join('') : '');
+    const altitude = Number.isFinite(p.elevation) ? '\nElevation '+Math.round(p.elevation)+' m' : '';
+    g += `<g><title>${esc(tip+altitude)}</title><circle cx="${X(p.x)}" cy="${Y(p.z)}" r="${r}" fill="${color[k]}" ${p.certain?'':'stroke="#fff" stroke-dasharray="3 3" fill-opacity="0.5"'}/>`;
     if(k!=='poi') g += `<text x="${X(p.x)+12}" y="${Y(p.z)+4}">${esc(p.bosses[0]||p.map)}</text>`;
     g += `</g>`;
   }
@@ -933,6 +956,9 @@ class _Handler(BaseHTTPRequestHandler):
         elif url.path == "/depth":
             res = DEPTH_SET(q.get("d", [""])[0]) if DEPTH_SET else {"ok": False, "error": "client not connected"}
             body, ctype = json.dumps(res).encode(), "application/json"
+        elif url.path == "/map-height":
+            result = HEIGHT_SET(q.get("band", [""])[0]) if HEIGHT_SET else {"ok": False}
+            body, ctype = json.dumps(result).encode(), "application/json"
         elif url.path in ("/", "/index.html"):
             body, ctype = PAGE.encode(), "text/html; charset=utf-8"
         elif url.path == "/relics":

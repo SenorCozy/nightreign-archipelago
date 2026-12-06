@@ -14,6 +14,7 @@ Standalone module (no package imports): tools/talkmod/build_talkmod.py loads it 
 """
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -30,6 +31,7 @@ EXTRACT = [TALK_BND, "/msg/engus/item_dlc01.msgbnd.dcx", "/msg/engus/menu_dlc01.
            "/msg/engus/ngword.msgbnd.dcx"]
 
 ESD = "t605001000"  # the Small Jar Bazaar's talk script
+SIGNBOARD_ESD = "t618001000"
 MENU = '''
 def t605001000_x50():
     """Archipelago menu (added by Nightreign AP). Returns 1 = open the vanilla Bazaar, 0 = leave."""
@@ -119,6 +121,32 @@ def patch_script(src: str) -> str:
     if src.count(OLD) != 1:
         raise RuntimeError("the vanilla Bazaar talk script changed (game patch?): this version can't patch it")
     return src.replace(OLD, NEW, 1).rstrip("\n") + "\n" + MENU
+
+
+def patch_signboard(src: str) -> str:
+    """Include the fifth Earth in the native parent Conjure option. Check the exact action before editing."""
+    func, = (node for node in ast.parse(src).body if isinstance(node, ast.FunctionDef)
+             and node.name == SIGNBOARD_ESD + "_x6")
+    calls = [n for n in ast.walk(func) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+             and n.func.id == "AddTalkListDataAltIf" and len(n.args) == 6
+             and all(isinstance(v, (ast.Constant, ast.UnaryOp)) for v in n.args[1:])
+             and [ast.literal_eval(v) for v in n.args[1:]] == [3, 26100020, -1, 0, False]]
+    if len(calls) != 1:
+        raise ValueError("Unrecognized Signboard Conjure action")
+    predicate = calls[0].args[0]
+    expected = " or ".join(f"GetEventFlag({n})" for n in range(140, 144))
+    desired = expected + " or GetEventFlag(144)"
+    syntax = ast.dump(predicate)
+    if syntax == ast.dump(ast.parse(desired, mode="eval").body):
+        return src
+    if syntax != ast.dump(ast.parse(expected, mode="eval").body):
+        raise ValueError("Unrecognized Signboard Conjure condition")
+    # AST columns are UTF-8 byte offsets. Preserve all other bytes in this decompilation.
+    lines = src.encode("utf8").splitlines(keepends=True)
+    i = predicate.end_lineno - 1
+    pos = predicate.end_col_offset
+    lines[i] = lines[i][:pos] + b" or GetEventFlag(144)" + lines[i][pos:]
+    return b"".join(lines).decode("utf8")
 
 
 def steam_libraries() -> List[Path]:
@@ -227,15 +255,17 @@ def build_talk_menu(out_pkg: Path, work: Path, log: Callable[[str], None], game_
         shutil.rmtree(py_dir)
     py_dir.mkdir(parents=True)
     run = lambda args: subprocess.run([str(esdtool), "-nr", "-basedir", str(base), *args],  # noqa: E731
-                                      cwd=str(esdtool.parent), capture_output=True, text=True)
-    r = run(["-i", str(bnd), "-f", ESD, "-writepy", str(py_dir / "%e.py")])
-    src_py = py_dir / f"{ESD}.py"
-    if not src_py.is_file():
+                                      cwd=str(esdtool.parent), capture_output=True, text=True,
+                                      env={"DOTNET_ROLL_FORWARD": "Major", **os.environ})
+    r = run(["-i", str(bnd), "-f", ESD, SIGNBOARD_ESD, "-writepy", str(py_dir / "%e.py")])
+    src_py, board_py = (py_dir / f"{name}.py" for name in (ESD, SIGNBOARD_ESD))
+    if not all(p.is_file() for p in (src_py, board_py)):
         r = run(["-i", str(bnd), "-writepy", str(py_dir / "%e.py")])  # older esdtool: no -f filter
-    if not src_py.is_file():
-        log(f"esdtool couldn't decompile the Bazaar script: {(r.stderr or r.stdout)[-300:]}")
+    if not all(p.is_file() for p in (src_py, board_py)):
+        log(f"esdtool couldn't decompile the Bazaar and Signboard: {(r.stderr or r.stdout)[-300:]}")
         return False
     src_py.write_text(patch_script(src_py.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
+    board_py.write_text(patch_signboard(board_py.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
     # Compile into a fresh staging folder and only replace the live file once a non-empty binder came out
     # (Astra's review: compiling straight into the package let an old file pass the existence check, and a failed
     # build could leave a broken menu in place).
@@ -243,7 +273,7 @@ def build_talk_menu(out_pkg: Path, work: Path, log: Callable[[str], None], game_
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
-    r = run(["-i", str(bnd), "-i", str(src_py), "-writebnd", str(stage.resolve())])
+    r = run(["-i", str(bnd), "-i", str(src_py), str(board_py), "-writebnd", str(stage.resolve())])
     built = stage / bnd.name
     if r.returncode != 0 or not built.is_file() or built.stat().st_size < 1024:
         log(f"esdtool couldn't build the menu: {(r.stderr or r.stdout)[-300:]}")
@@ -307,7 +337,8 @@ def build_grace_gate(out_pkg: Path, work: Path, log: Callable[[str], None], game
     shutil.copy2(game / "regulation.bin", base / "regulation.bin")
     bnd = base / GRACE_BND.lstrip("/")
     run = lambda args: subprocess.run([str(esdtool), "-nr", "-noannotate", "-basedir", str(base), *args],  # noqa: E731
-                                      cwd=str(esdtool.parent), capture_output=True, text=True)
+                                      cwd=str(esdtool.parent), capture_output=True, text=True,
+                                      env={"DOTNET_ROLL_FORWARD": "Major", **os.environ})
     py_dir = work / "grace-py"
     for d in (py_dir, work / "grace-check"):
         if d.exists():
