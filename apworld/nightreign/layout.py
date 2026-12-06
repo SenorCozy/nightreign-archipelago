@@ -402,7 +402,7 @@ def apply_native_map_points(state: dict, on: Set[int]) -> None:
         state["bounds"] = (min(x0, min(xs)), max(x1, max(xs)), min(z0, min(zs)), max(z1, max(zs)))
 
 
-def redact(state: dict, level: str, *, labels_are_plain=False) -> dict:
+def redact(state: dict, level: str, *, labels_are_plain=False, hollow_band=None) -> dict:
     """Trim the map state to the player's chosen information level (see the map_info_level option)."""
     candidates = state.get("candidates", [])
     if state.get("ambiguous") and len(candidates) > 1:
@@ -427,6 +427,8 @@ def redact(state: dict, level: str, *, labels_are_plain=False) -> dict:
                                     flags=[], open_checks=[], done_checks=[], possible_checks=[], killed=False))
         state = {**state, "pois": display}
     lv = LEVELS.index(level) if level in LEVELS else 4
+    if lv and state.get("earth") == "Great Hollow":
+        state = hollow.display_markers(state, hollow_band)
     if lv >= 3 and candidates:
         state = {**state, "pois": [dict(p, direction=castle_direction(p["slot"], candidates))
                                    if p.get("bosses") else p for p in state["pois"]]}

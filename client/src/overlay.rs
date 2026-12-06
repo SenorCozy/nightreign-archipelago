@@ -75,6 +75,7 @@ pub static SHOW_PROGRESS: AtomicBool = AtomicBool::new(true);
 // button in either window's menu; every change is saved to overlay_layout.txt ("opt <name> <value>") by lib.rs.
 pub static OPTIONS_OPEN: AtomicBool = AtomicBool::new(false);
 pub static LEGEND_ON: AtomicBool = AtomicBool::new(false); // legend under the map at any detail level
+static MARKER_HOVER: AtomicBool = AtomicBool::new(true);
 static OPTIONS_KEY: AtomicI32 = AtomicI32::new(0x74); // VK_F5
 static SCALE_DIRTY: AtomicBool = AtomicBool::new(false);
 pub fn set_options_key(k: i32) {
@@ -101,11 +102,13 @@ opt map {}
 opt detail {}
 opt zoom {}
 opt legend {}
+opt marker_hover {}
 ",
             b(VISIBLE.load(Ordering::Relaxed)), ALPHA_X100.load(Ordering::Relaxed), MAX_LINES.load(Ordering::Relaxed),
             FADE_S.load(Ordering::Relaxed), b(SHOW_PROGRESS.load(Ordering::Relaxed)), SCALE_X100.load(Ordering::Relaxed),
             b(MINIMAP_ON.load(Ordering::Relaxed)), MAP_ALPHA_X100.load(Ordering::Relaxed),
-            MINIMAP_DETAIL.load(Ordering::Relaxed), MINIMAP_ZOOM.load(Ordering::Relaxed), b(LEGEND_ON.load(Ordering::Relaxed)))
+            MINIMAP_DETAIL.load(Ordering::Relaxed), MINIMAP_ZOOM.load(Ordering::Relaxed), b(LEGEND_ON.load(Ordering::Relaxed)),
+            b(MARKER_HOVER.load(Ordering::Relaxed)))
 }
 
 /// Apply one saved option (last session's choices win over nr_ap_client.ini).
@@ -121,6 +124,7 @@ pub fn apply_option(name: &str, v: u32) {
         "map_alpha" => MAP_ALPHA_X100.store(v.min(100), Ordering::Relaxed),
         "detail" => MINIMAP_DETAIL.store(v.min(4), Ordering::Relaxed),
         "legend" => LEGEND_ON.store(v != 0, Ordering::Relaxed),
+        "marker_hover" => MARKER_HOVER.store(v != 0, Ordering::Relaxed),
         "zoom" => MINIMAP_ZOOM.store(match v { 2 | 4 | 8 => v, _ => 1 }, Ordering::Relaxed),
         _ => {}
     }
@@ -226,6 +230,7 @@ fn draw_options(ui: &imgui::Ui, hero: &mut hero_panel::Panel) {
             checkbox_atomic(ui, "Show the map (F7)", &MINIMAP_ON);
             checkbox_atomic(ui, "Show the legend", &LEGEND_ON);
             ui.text_wrapped("The legend lists only icons revealed on your map.");
+            checkbox_atomic(ui, "Show marker details on hover", &MARKER_HOVER);
             slider_u32(ui, "Map opacity %", &MAP_ALPHA_X100, 0, 100, track);
             let mut d = MINIMAP_DETAIL.load(Ordering::Relaxed).min(4) as i32;
             if ui.slider_config(options_slider_label(ui, "Map detail", track), 0, 4)
@@ -269,7 +274,7 @@ fn draw_options(ui: &imgui::Ui, hero: &mut hero_panel::Panel) {
 /// d done, b boss, p other); the player dot comes from the DLL's last open-world position. Toggle: overlay_minimap
 /// in the ini, /overlay?minimap=0|1, or the minimap key (default F7). North is up, like the map page.
 pub struct MiniMap {
-    pub markers: Vec<(f32, f32, u8, u8)>, // x, z, status, POI type code
+    pub markers: Vec<MapMarker>,
     pub bounds: [f32; 4],
 }
 pub static MINIMAP: Mutex<MiniMap> = Mutex::new(MiniMap { markers: Vec::new(), bounds: [0.0; 4] });
@@ -280,7 +285,7 @@ pub static MARKER_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 // view or size change; the player position costs ~10 memory reads plus two tracker locks, so it is sampled at
 // 10 Hz (the 250 ms poll thread still drives the tracker on its own).
 std::thread_local! {
-    static LAYOUT_CACHE: std::cell::RefCell<(Option<[u64; 9]>, Vec<([f32; 2], u8, u8)>)> =
+    static LAYOUT_CACHE: std::cell::RefCell<(Option<[u64; 9]>, Vec<PlacedMarker>)> =
         const { std::cell::RefCell::new((None, Vec::new())) };
     static PLAYER_CACHE: std::cell::Cell<Option<(Instant, crate::MapPlayer)>> = const { std::cell::Cell::new(None) };
 }
@@ -305,15 +310,34 @@ pub fn set_minimap_key(k: i32) {
     MINIMAP_KEY.store(k, Ordering::Relaxed);
 }
 
-/// "x,z,status[,type]" separated by ';' (type: see LEGEND; older AP clients send no type -> plain dots).
-pub fn parse_markers(s: &str) -> Vec<(f32, f32, u8, u8)> {
+#[derive(Debug)]
+pub struct MapMarker {
+    x: f32,
+    z: f32,
+    status: u8,
+    kind: u8,
+    label: String,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct PlacedMarker {
+    center: [f32; 2],
+    index: usize,
+}
+
+/// The optional fifth column is an escaped label already filtered to the user's map information level.
+pub fn parse_markers(s: &str) -> Vec<MapMarker> {
     s.split(';').filter_map(|m| {
-        let f: Vec<&str> = m.split(',').collect();
-        if f.len() < 3 {
+        let mut fields = m.splitn(5, ',');
+        let x: f32 = fields.next()?.parse().ok()?;
+        let z: f32 = fields.next()?.parse().ok()?;
+        if !x.is_finite() || !z.is_finite() {
             return None;
         }
-        let t = f.get(3).and_then(|t| t.as_bytes().first().copied()).unwrap_or(b'.');
-        Some((f[0].parse().ok()?, f[1].parse().ok()?, *f[2].as_bytes().first()?, t))
+        let status = *fields.next()?.as_bytes().first()?;
+        let kind = fields.next().and_then(|s| s.as_bytes().first().copied()).unwrap_or(b'.');
+        let label = pct_decode(fields.next().unwrap_or("")).replace('\0', "");
+        Some(MapMarker { x, z, status, kind, label })
     }).collect()
 }
 
@@ -601,6 +625,7 @@ pub fn set_minimap_zoom_key(k: i32) {
 fn status_colour(k: u8) -> [f32; 4] {
     match k {
         b'c' => [1.0, 0.81, 0.36, 1.0],
+        b'u' => [0.78, 0.60, 0.94, 1.0],
         b'd' => [0.54, 0.81, 0.60, 1.0],
         b'b' => [0.58, 0.76, 1.0, 1.0],
         _ => [0.73, 0.74, 0.78, 1.0],
@@ -697,32 +722,43 @@ fn draw_icon(dl: &imgui::DrawListMut, p: [f32; 2], r: f32, kind: u8, col: [f32; 
 
 /// Pure layout of the markers on screen: which ones the detail level shows, and a nudge so close markers don't
 /// sit on top of each other (spots with checks are placed first and never move for later ones). Returns
-/// (screen position, status, kind). Unit-tested below.
-pub fn layout_markers(markers: &[(f32, f32, u8, u8)], detail: u32, to: &dyn Fn(f32, f32) -> [f32; 2], r: f32)
-    -> Vec<([f32; 2], u8, u8)> {
+/// each screen position with its original marker index, in descending priority order.
+fn layout_markers(markers: &[MapMarker], detail: u32, to: &dyn Fn(f32, f32) -> [f32; 2], r: f32)
+    -> Vec<PlacedMarker> {
     let keep = |k: u8| match detail {
         0 => false,
-        1 => k == b'c',
-        2 => k == b'c' || k == b'b',
+        1 => matches!(k, b'c' | b'u'),
+        2 => matches!(k, b'c' | b'u' | b'b'),
         _ => true,
     };
-    let prio = |k: u8| match k { b'c' => 0, b'b' => 1, b'd' => 2, _ => 3 };
-    let mut list: Vec<&(f32, f32, u8, u8)> = markers.iter().filter(|m| keep(m.2)).collect();
-    list.sort_by_key(|m| prio(m.2));
-    let mut placed: Vec<([f32; 2], u8, u8)> = Vec::with_capacity(list.len());
+    let prio = |k: u8| match k { b'c' => 0, b'u' => 1, b'b' => 2, b'd' => 3, _ => 4 };
+    let mut list: Vec<_> = markers.iter().enumerate().filter(|(_, m)| keep(m.status)).collect();
+    list.sort_by_key(|(_, m)| prio(m.status));
+    let mut placed: Vec<PlacedMarker> = Vec::with_capacity(list.len());
     let min_d = r * 2.25;
-    for &&(x, z, k, t) in &list {
-        let origin = to(x, z);
+    for (index, marker) in list {
+        let origin = to(marker.x, marker.z);
         // Try the true position first, then one ring around it. If the neighbourhood
         // is full, retain the true position; draw order keeps open checks on top.
         let p = [(0,0),(1,0),(-1,0),(0,1),(0,-1),(1,1),(-1,-1),(1,-1),(-1,1)]
             .into_iter()
             .map(|(dx,dy)| [origin[0] + dx as f32 * min_d, origin[1] + dy as f32 * min_d])
-            .find(|p| placed.iter().all(|(q,_,_)| (p[0]-q[0]).hypot(p[1]-q[1]) + 0.01 >= min_d))
+            .find(|p| placed.iter().all(|q| (p[0]-q.center[0]).hypot(p[1]-q.center[1]) + 0.01 >= min_d))
             .unwrap_or(origin);
-        placed.push((p, k, t));
+        placed.push(PlacedMarker { center: p, index });
     }
     placed
+}
+
+fn hovered_marker(placed: &[PlacedMarker], mouse: [f32; 2], radius: f32, inside: impl Fn([f32; 2]) -> bool)
+    -> Option<usize> {
+    if !inside(mouse) {
+        return None;
+    }
+    placed.iter().filter(|p| inside(p.center)).filter_map(|p| {
+        let distance = (p.center[0] - mouse[0]).hypot(p.center[1] - mouse[1]);
+        (distance <= radius).then_some((distance, p.index))
+    }).min_by(|a,b| a.0.total_cmp(&b.0)).map(|(_, index)| index)
 }
 
 #[derive(Default)]
@@ -807,7 +843,7 @@ fn draw_minimap(ui: &imgui::Ui, feedback: &mut PositionFeedback) {
             let avail = ui.content_region_avail();
             let show_legend = detail >= 4 || LEGEND_ON.load(Ordering::Relaxed);
             let visible: Vec<_> = LEGEND.iter().filter(|(code, _)| show_legend &&
-                mm.markers.iter().any(|m| m.3 == *code)).collect();
+                mm.markers.iter().any(|m| m.kind == *code)).collect();
             let line_h = ui.text_line_height_with_spacing();
             let column = visible.iter().map(|(_, name)| ui.calc_text_size(name)[0] + 24.0).fold(1.0, f32::max);
             let columns = ((avail[0] / column) as usize).clamp(1, 4);
@@ -841,7 +877,21 @@ fn draw_minimap(ui: &imgui::Ui, feedback: &mut PositionFeedback) {
                     }
                     c.1.clone()
                 });
-                for (p, k, t) in placed.into_iter().rev() {
+                if MARKER_HOVER.load(Ordering::Relaxed) && ui.is_window_hovered() {
+                    if let Some(index) = hovered_marker(&placed, ui.io().mouse_pos, r * 1.35, inside) {
+                        let label = &mm.markers[index].label;
+                        if !label.is_empty() {
+                            ui.tooltip(|| {
+                                let _wrap = ui.push_text_wrap_pos_with_pos(26.0 * ui.current_font_size());
+                                ui.text(label);
+                            });
+                        }
+                    }
+                }
+                for placed_marker in placed.into_iter().rev() {
+                    let p = placed_marker.center;
+                    let marker = &mm.markers[placed_marker.index];
+                    let (k, t) = (marker.status, marker.kind);
                     if !inside(p) {
                         continue;
                     }
@@ -869,7 +919,7 @@ fn draw_minimap(ui: &imgui::Ui, feedback: &mut PositionFeedback) {
                 // legend: status colours, then the icon shapes that appear on this map
                 ui.separator();
                 let mut used = 0.0;
-                for (k, label) in [(b'c',"Open"), (b'd',"Done"), (b'b',"Boss"), (b'p',"Other")] {
+                for (k, label) in [(b'c',"Open"), (b'u',"Possible"), (b'd',"Done"), (b'b',"Boss"), (b'p',"Other")] {
                     let w = ui.calc_text_size(label)[0];
                     if used > 0.0 && used + 8.0 + w <= avail[0] {
                         ui.same_line_with_spacing(0.0, 8.0);
@@ -964,6 +1014,18 @@ mod options_tests {
 mod minimap_tests {
     use super::*;
     #[test]
+    fn hover_uses_drawn_marker_and_retains_only_the_supplied_label() {
+        let markers = parse_markers("0,0,b,G,Fire%20Monk%3B%20Church;0,0,c,G,Mausoleum%20Knight;20,0,p;30,0,d,G");
+        let placed = layout_markers(&markers, 2, &|x,z| [x,z], 4.0);
+        let pick = |pos| hovered_marker(&placed, pos, 4.0, |p| p[0] >= 0.0 && p[0] < 20.0);
+        assert_eq!(markers[pick([0.0,0.0]).unwrap()].label, "Mausoleum Knight");
+        assert_eq!(markers[pick([9.0,0.0]).unwrap()].label, "Fire Monk; Church");
+        assert_eq!(pick([19.0,0.0]), None);
+        assert_eq!(pick([-1.0,0.0]), None);
+        assert_eq!(markers[2].kind, b'.');
+        assert!(markers[2].label.is_empty() && markers[3].label.is_empty());
+    }
+    #[test]
     fn locating_message_recovers_and_does_not_follow_the_player_into_the_hold() {
         use crate::MapPlayer::*;
         let t = Instant::now();
@@ -1000,7 +1062,7 @@ mod minimap_tests {
 
     #[test]
     fn detail_levels_filter_markers() {
-        let m = [(0.0, 0.0, b'c', b'C'), (100.0, 0.0, b'b', b'B'), (200.0, 0.0, b'd', b'R'), (300.0, 0.0, b'p', b'M')];
+        let m = parse_markers("0,0,c,C;100,0,b,B;200,0,d,R;300,0,p,M");
         let to = |x: f32, z: f32| [x, z];
         assert_eq!(layout_markers(&m, 0, &to, 4.0).len(), 0);
         assert_eq!(layout_markers(&m, 1, &to, 4.0).len(), 1);
@@ -1010,14 +1072,14 @@ mod minimap_tests {
 
     #[test]
     fn overlapping_markers_are_nudged_apart_and_checks_stay_put() {
-        let m = [(10.0, 10.0, b'p', b'M'), (10.0, 10.0, b'c', b'C'), (11.0, 10.0, b'b', b'B')];
+        let m = parse_markers("10,10,p,M;10,10,c,C;11,10,b,B");
         let to = |x: f32, z: f32| [x, z];
         let out = layout_markers(&m, 3, &to, 4.0);
-        assert_eq!(out[0].1, b'c');
-        assert_eq!(out[0].0, [10.0, 10.0], "the check keeps its spot");
+        assert_eq!(m[out[0].index].status, b'c');
+        assert_eq!(out[0].center, [10.0, 10.0], "the check keeps its spot");
         for i in 0..out.len() {
             for j in i + 1..out.len() {
-                let (a, b) = (out[i].0, out[j].0);
+                let (a, b) = (out[i].center, out[j].center);
                 assert!((a[0] - b[0]).hypot(a[1] - b[1]) >= 4.0 * 1.9 - 0.01, "{i} {j} overlap: {out:?}");
             }
         }
