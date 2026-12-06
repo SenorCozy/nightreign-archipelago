@@ -28,7 +28,7 @@ def journal_text(entries: list) -> str:
     return "\n".join(lines)
 
 
-def unlocked_range(dn: dict, depth_items: int, rating: int) -> Tuple[int, int]:
+def unlocked_range(dn: dict, depth_items: int, rating: int, *, shared_slot: bool = False) -> Tuple[int, int]:
     """(lowest, highest) depth the player may choose this seed.
     progressive_items / ap_rating: any depth from 1 up to the highest unlocked one (start + items, or the rating's
     depth), capped at the limit. fixed: only the start depth."""
@@ -37,7 +37,9 @@ def unlocked_range(dn: dict, depth_items: int, rating: int) -> Tuple[int, int]:
     if model == "progressive_items":
         hi = start + depth_items
     elif model == "ap_rating":
-        hi = max(start, sum(1 for v in dn["ratings"] if rating >= v))
+        hi = sum(1 for v in dn["ratings"] if rating >= v)
+        if shared_slot:
+            hi = max(start, hi)
     else:
         return start, start
     hi = max(1, min(limit, hi))
@@ -81,6 +83,40 @@ def loss_points(dn: dict, depth: int, day: int) -> int:
     loss = {"vanilla": 1.0, "gentle": 0.5}.get(dn.get("loss_penalty"), 0.0)
     base_loss = (0, 0, 200, 400, 600, 800)[max(0, min(5, int(depth or 0)))]
     return int(loss * (max(0, base_loss - 100 * (max(1, int(day)) - 1)) if base_loss else 0))
+
+
+# The departure notices and the native chaos-rating request use these flags.
+HIDDEN_FLAGS = {7811: "hidden map", 7812: "hidden Nightlord"}
+
+
+def score_solo_result(dn, state, counters, entry, rating, observed):
+    """Store one result's points and rank protection in the same seed journal as its expedition."""
+    depth, day = entry["depth"], entry["day"]
+    thresholds = dn["ratings"]
+    rank = sum(rating >= threshold for threshold in thresholds)
+    hidden = [label for flag, label in HIDDEN_FLAGS.items() if depth >= 3 and flag in (observed or ())]
+    base = 200 if entry["won"] else -loss_points(dict(dn, loss_penalty="vanilla"), depth, day)
+    bonus = len(hidden) * (100 if entry["won"] else 200)
+    delta = base + bonus
+    if delta < 0:
+        if dn["loss_penalty"] == "gentle":
+            delta //= 2
+        elif dn["loss_penalty"] == "none":
+            delta = 0
+    floor = thresholds[1] if dn.get("depth_floor") and counters.get("don_depth", 0) >= 2 else 0
+    after = max(floor, rating + delta)
+    used = state.get("don_protection_used", 0)
+    protected = rank >= 3 and after < thresholds[rank - 1] and used < (1 if rank == 3 else 2)
+    if protected:
+        after = thresholds[rank - 1]
+        used += 1
+    elif rank != sum(after >= threshold for threshold in thresholds):
+        used = 0
+    state["don_protection_used"] = used
+    state["don_rating"] = after
+    entry["rating"] = dict(before=rating, after=after, base=base, bonus=bonus, hidden=hidden,
+                           observed=depth < 3 or observed is not None, protected=protected)
+    return after
 
 
 def record_result(state: dict, entry: dict, cap: int = HISTORY_CAP) -> bool:
@@ -140,6 +176,31 @@ def describe(e: dict) -> str:
 # 131151 = its description panel (found in memory on the live game Nov 27; written with the DLL's /text).
 MENU_FMG = (172, 2919)
 MENU_NAME_ID, MENU_DESC_ID = 131150, 131151
+
+
+def rating_display(dn: dict, rating: int) -> str:
+    thresholds = dn["ratings"]
+    rank = max(1, sum(rating >= floor for floor in thresholds))
+    floor = thresholds[rank - 1]
+    ceiling = thresholds[rank] if rank < len(thresholds) else max(9999, thresholds[-1])
+    percent = min(100, max(0, 100 * (rating - floor) // max(1, ceiling - floor)))
+    return f"Rank {rank}  |  Rating {rating:,} / {ceiling:,} ({percent}%)"
+
+
+def result_display(dn: dict, entry: dict) -> str:
+    result = entry["rating"]
+    delta = result["after"] - result["before"]
+    change = f"{delta:+d}" if delta else "0"
+    notes = []
+    if result["hidden"]:
+        notes.append(f"{', '.join(result['hidden'])}, +{result['bonus']}")
+    if not result["observed"]:
+        notes.append("concealment unobserved")
+    if result["protected"]:
+        notes.append("rank protected")
+    detail = "".join(f" ({note})" for note in notes)
+    outcome = "quit" if entry.get("quit") else "win" if entry["won"] else "loss"
+    return f"Depth {entry['depth']} {outcome}: {change}{detail}  |  {rating_display(dn, result['after'])}"
 
 
 def menu_text(dn: dict, lo: int, hi: int, depth: int, c: dict, rating: int,

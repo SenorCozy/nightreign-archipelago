@@ -99,10 +99,13 @@ class Kraken:
         return result
 
 
-def grid_sprites(layout, codec):
-    bundle = dcx(layout, codec.decode)
-    atlas = ET.fromstring(member(bundle, binder(bundle)[SHEET+".layout"]))
+def sheet_sprites(bundle, name):
+    atlas = ET.fromstring(member(bundle, binder(bundle)[name+".layout"]))
     return {e.attrib["name"]: tuple(int(e.attrib[k]) for k in ("x","y","width","height")) for e in atlas}
+
+
+def grid_sprites(layout, codec):
+    return sheet_sprites(dcx(layout, codec.decode), SHEET)
 
 
 def grid_rows(dds, rectangle):

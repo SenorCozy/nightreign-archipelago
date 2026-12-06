@@ -1095,6 +1095,13 @@ def launch_packages(ctx, trial):
     # The Archipelago talk menu (Small Jar Bazaar): a file package built locally by tools/talkmod (only the talk
     # script m10_00_00_00.talkesdbnd changes). Optional: without it everything else works.
     talkmod = INSTALL_DIR / "talkmod"
+    icon_package = player_icons.installed(INSTALL_DIR)
+    if (icon_package and (icon_package / player_icons.BADGE_MARKER).is_file()
+            and player_icons.legacy_installed(talkmod)):
+        try:
+            talkmod = player_icons.without_legacy_icons(talkmod)
+        except OSError as e:
+            logger.warning(f"Using the legacy merchant icons. Could not prepare the upgraded menu: {e}")
     bnd = talkmod / "script" / "talk" / talkmenu.TALK_BND
     packages, why = "", ""
     try:
@@ -1109,10 +1116,11 @@ def launch_packages(ctx, trial):
     ctx.talkmod_launched = bool(packages)
     trial_conflicts = [talkmod] if trial and packages else []
     ctx.ap_icon_launched = bool(packages) and player_icons.legacy_installed(talkmod)
-    icon_package = player_icons.installed(INSTALL_DIR)
+    ctx.merchant_badges_launched = False
     if icon_package and not ctx.ap_icon_launched:
         packages += f'[[packages]]\nid = "nightreign-ap-icons"\npath = {json.dumps(str(icon_package))}\n\n'
         ctx.ap_icon_launched = True
+        ctx.merchant_badges_launched = (icon_package / player_icons.BADGE_MARKER).is_file()
         if trial:
             trial_conflicts.append(icon_package)
     if ctx.talkmod_launched:
@@ -2668,6 +2676,20 @@ class NightreignContext(CommonContext):
                     vals[int(k)] = v
         return vals
 
+    async def remember_concealment(self, run):
+        flags = await self.read_flags(deepnight.HIDDEN_FLAGS)
+        if flags and all(flags.get(f) in ("0", "1") for f in deepnight.HIDDEN_FLAGS):
+            seen = set(run.get("hidden_flags", ()))
+            seen.update(f for f in deepnight.HIDDEN_FLAGS if flags[f] == "1")
+            run["hidden_flags"] = sorted(seen)
+
+    def report_solo_rating(self, dn, state, c, entry, rating, observed):
+        after = deepnight.score_solo_result(dn, state, c, entry, rating, observed)
+        text = deepnight.result_display(dn, entry)
+        logger.info("Nightreign: %s", text)
+        self.overlay_queue.append((text, "hint"))
+        return after
+
     async def read_change_log(self, state: dict, tracked: Set[int]) -> Optional[list]:
         """Events [(ms, flag, on)] for tracked flags from the DLL's own flag-change log since the last one we
         processed, or None if the log can't be used (then we fall back to polling).
@@ -3152,6 +3174,7 @@ class NightreignContext(CommonContext):
         if mode == 2 and 1 <= live_depth <= 5:
             state["don_actual_depth"] = live_depth
         start = int(dn["start_depth"]) if dn else 1
+        solo_rating = bool(dn and dn.get("depth_model") == "ap_rating" and not _coop_seed(self) and not _coop(self))
         rating = int(state.get("don_rating", dn["ratings"][start - 1])) if dn else 0
         checklist = (dn or {}).get("checklist") or {}
         ended_don = False
@@ -3187,23 +3210,28 @@ class NightreignContext(CommonContext):
                     st.get("target_name") or (st.get("target") if isinstance(st.get("target"), str) else None),
                     st.get("map"),
                     getattr(self, "last_layout_label", None) or None, missed=exped - last - 1)
-                if deepnight.record_result(state, entry):
+                new_result = deepnight.record_result(state, entry)
+                if new_result:
                     logger.info("Nightreign: result " + deepnight.describe(entry))
-                if is_don and dn:
+                if is_don and dn and new_result:
                     ended_don = True
                     if won:
                         c["don_wins"] = c.get("don_wins", 0) + 1
                         c["don_depth_won"] = max(c.get("don_depth_won", 0), run_depth)
-                        rating += 200
                         found += deepnight.checklist_match(
                             checklist, st.get("target_row", st.get("target")))
+                    if solo_rating:
+                        witness = run if run.get("exped") == last == exped - 1 else {}
+                        if run_depth >= 3 and last == exped - 1:
+                            await self.remember_concealment(witness)
+                        observed = witness.get("hidden_flags")
+                        rating = self.report_solo_rating(dn, state, c, entry, rating, observed)
                     else:
-                        rating -= deepnight.loss_points(dn, run_depth, run_day)
-                    logger.info(f"Nightreign: Deep of Night run on Day {run_day}"
-                                + (f"; rating now {max(rating, 0)}." if dn.get("depth_model") == "ap_rating" else "."))
-                    floor = dn["ratings"][1] if dn.get("depth_floor") and c.get("don_depth", 0) >= 2 else 0
-                    rating = max(rating, floor)
-                    state["don_rating"] = rating
+                        rating += 200 if won else -deepnight.loss_points(dn, run_depth, run_day)
+                        floor = dn["ratings"][1] if dn.get("depth_floor") and c.get("don_depth", 0) >= 2 else 0
+                        rating = state["don_rating"] = max(rating, floor)
+                        logger.info(f"Nightreign: Deep of Night run on Day {run_day}"
+                                    + (f"; rating now {rating}." if dn.get("depth_model") == "ap_rating" else "."))
                     if _coop(self):  # D12: the party's result, counted once per run
                         _coop(self).record_don(won, run_depth, run_day)
                 state["don_expeditions"], state["don_wins_seen"] = exped, wins
@@ -3213,10 +3241,13 @@ class NightreignContext(CommonContext):
         if quit_entry and quit_entry.get("don") and dn:
             # JP (Nov 28): the game never counts a quit-out, but the rating treats it as a loss at that day.
             q_depth, q_day = int(quit_entry.get("depth") or start), int(quit_entry.get("day", 1))
-            rating -= deepnight.loss_points(dn, q_depth, q_day)
-            floor = dn["ratings"][1] if dn.get("depth_floor") and c.get("don_depth", 0) >= 2 else 0
-            rating = max(rating, floor)
-            state["don_rating"] = rating
+            if solo_rating:
+                quit_entry["depth"] = q_depth
+                rating = self.report_solo_rating(dn, state, c, quit_entry, rating, [])
+            else:
+                rating -= deepnight.loss_points(dn, q_depth, q_day)
+                floor = dn["ratings"][1] if dn.get("depth_floor") and c.get("don_depth", 0) >= 2 else 0
+                rating = state["don_rating"] = max(rating, floor)
             logger.info(f"Nightreign: Deep of Night quit-out at Depth {q_depth} on Day {q_day} counts as a loss"
                         + (f"; rating now {max(rating, 0)}." if dn.get("depth_model") == "ap_rating" else "."))
         # the furthest day seen in this run (flags may clear before the results are read)
@@ -3241,7 +3272,7 @@ class NightreignContext(CommonContext):
             if party is not None:
                 rating = state["don_rating"] = party
         items = sum(1 for i in self.items_received if i.item == dn["depth_item"])
-        lo, hi = deepnight.unlocked_range(dn, items, rating)
+        lo, hi = deepnight.unlocked_range(dn, items, rating, shared_slot=_coop_seed(self) or bool(_coop(self)))
         self.don_range = (lo, hi)
         c["don_depth"] = max(c.get("don_depth", 0), hi)
         pick = getattr(self, "don_choice_pending", None)
@@ -3345,6 +3376,11 @@ class NightreignContext(CommonContext):
                     run.pop("nightfarer_pair", None)
             if mode == 2:
                 run["depth"] = int(state.get("don_actual_depth") or state.get("don_run_depth") or 0) or None
+                dn = (self.slot_data or {}).get("deep_of_night") or {}
+                if ((run["depth"] or 0) >= 3 and dn.get("depth_model") == "ap_rating"
+                        and not _coop_seed(self) and not _coop(self)
+                        and len(run.get("hidden_flags", ())) < len(deepnight.HIDDEN_FLAGS)):
+                    await self.remember_concealment(run)
             run["day"] = max(int(run.get("day", 1)), int(state.get("run_day", 1)))
             target = st.get("target_name") or (st.get("target") if isinstance(st.get("target"), str) else None)
             for key, value in (("target", target), ("map", st.get("map"))):
@@ -3951,7 +3987,6 @@ class NightreignContext(CommonContext):
             return
         if session != getattr(self, "garb_session", None):
             self.garb_session, self.garb_written = session, {}
-            self.dresser_ready = False
         received = {item.item for item in self.items_received}
         writes, changed = [], {}
         for goods, _, _, _, rows in GARBS:
@@ -3966,13 +4001,6 @@ class NightreignContext(CommonContext):
             changed[goods] = owned
         if writes and await self.param_writes("ShopLineupParam", writes):
             self.garb_written.update(changed)
-        if not self.dresser_ready and any(self.garb_written.values()):
-            flags = await self.read_flags([6050])
-            if flags and flags.get(6050) == "1":
-                self.dresser_ready = True
-            elif flags and flags.get(6050) == "0":
-                reply = await self.dll("/set?id=6050&v=1")
-                self.dresser_ready = bool(reply and '"ok":true' in reply)
 
     async def sync_chalices(self) -> None:
         """chalice_unlocks: ap_items: a relic vessel is selectable only when its item arrived: AntiqueStandParam row
@@ -4001,21 +4029,23 @@ class NightreignContext(CommonContext):
             n = sum(1 for v in want.values() if v == FLAG_ALWAYS_ON)
             logger.info(f"Nightreign: relic vessels updated ({n} of {len(want)} unlocked by items).")
 
-    async def sync_signboard(self) -> None:
-        """shifting_earth_sigils > 0: the Roundtable's Collector Signboard (where Sigils conjure a Shifting Earth) only
-        appears once the player owns a Sigil or flag 10001861 is on (m10 event 100002690; Astra task 22). Turn the flag
-        on once so the board is there for an AP seed. Its own talk guards are left intact."""
-        if int((self.slot_data or {}).get("shifting_earth_sigils", 0) or 0) <= 0 or getattr(self, "signboard_done", False):
+    async def sync_hold_facilities(self, session) -> None:
+        """Open the Dresser, the Collector Signboard and their Hold-menu destinations on a loaded AP save."""
+        key = (seed_id(self), self.team, self.slot, session)
+        if session and getattr(self, "hold_facilities_ready", None) == key:
             return
-        vals = await self.read_flags([10001861])
-        if vals is None:
+        # 6050 opens the Dresser and gates menu row 1020. The Signboard uses 10001861 for the
+        # physical board and the persistent first-visit flag 10001860 for menu row 1065.
+        flags = (6050, 10001861, 10001860)
+        values = await self.read_flags(flags)
+        if not values or any(values.get(flag) not in ("0", "1") for flag in flags):
             return
-        if vals.get(10001861) != "1":
-            r = await self.dll("/set?id=10001861&v=1")
-            if not (r and '"ok":true' in r):
-                return
-            logger.info("Nightreign: Collector Signboard enabled in the Roundtable (Shifting Earth conjuring).")
-        self.signboard_done = True
+        for flag in flags:
+            if values[flag] == "0":
+                reply = await self.dll(f"/set?id={flag}&v=1")
+                if not reply or '"ok":true' not in reply:
+                    return
+        self.hold_facilities_ready = key
 
     async def sync_solo_default(self, solo: bool = True) -> None:
         """Expeditions -> Number of Players: we're always offline, so set One player once per game session when the
@@ -4793,7 +4823,7 @@ class NightreignContext(CommonContext):
         state = load_state(context_save(self))
         rating = int(state.get("don_rating", dn["ratings"][int(dn["start_depth"]) - 1]))
         items = sum(1 for i in self.items_received if i.item == dn["depth_item"])
-        return deepnight.unlocked_range(dn, items, rating)
+        return deepnight.unlocked_range(dn, items, rating, shared_slot=_coop_seed(self) or bool(_coop(self)))
 
     def set_depth_choice(self, value: str) -> dict:
         """Map page: choose the depth for the next runs (same rules as /depth). Runs on the page's thread, so it
@@ -4951,6 +4981,7 @@ class NightreignContext(CommonContext):
         try:
             profile = prof.read_text(encoding="utf-8") if prof.is_file() and game_running() else ""
             self.talkmod_launched = "nightreign-ap-menu" in profile
+            self.merchant_badges_launched = player_icons.badges_in_profile(INSTALL_DIR, profile)
             # the icon state too (Astra's review: after a reconnect the shops fell back to icon 680 and the orb
             # card kept the vanilla icon although the launched package had our icons)
             self.ap_icon_launched = ("nightreign-ap-icons" in profile or
@@ -5240,8 +5271,9 @@ class NightreignContext(CommonContext):
         save_state(save_name, st)
 
     async def sync_ordinary_icons(self, flag_loc, done, borrowed):
-        # Restore any icons left by a previous companion. Ordinary stock keeps its native art.
-        desired = {}
+        level = getattr(self, "map_level", None) or (self.slot_data or {}).get("map_info_level", "full")
+        desired = shopap.ordinary_icon_targets(flag_loc, done, borrowed, level,
+                                               getattr(self, "merchant_badges_launched", False))
         # Borrowed rows get their full AP lineup record, including its own icon policy.
         # Forget their previous mark so a later release restores the ordinary icon.
         for row in borrowed:
@@ -6072,6 +6104,7 @@ class NightreignContext(CommonContext):
         # Flags only mean something once a save is loaded.
         loaded = await self.dll(f"/flags?ids={SAVE_LOADED_FLAG}")
         if loaded != f"{SAVE_LOADED_FLAG}=1":
+            self.hold_facilities_ready = None
             if builder:
                 builder.leave_hold()
             return
@@ -6083,7 +6116,7 @@ class NightreignContext(CommonContext):
             await self.sync_armory_goods()
         await self.sync_solo_default(solo=not _coop(self))
         await self.check_data_profile()
-        await self.sync_signboard()
+        await self.sync_hold_facilities(process or info.get("flag_man"))
         await self.sync_favors()
         if self.slot_data.get("restore_cleared_rewards"):
             await self.sync_repeat_rewards(process_scope)

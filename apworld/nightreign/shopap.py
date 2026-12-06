@@ -19,6 +19,7 @@ from typing import Dict, Iterable, List, Optional, Set, Tuple
 
 from .shop_slots_data import SHOP_ROWS
 from .merchant_data import FIXED_STOCK_ICONS, MERCHANT_ROWS
+from .merchant_badges import STOCK_ART, VARIANT
 
 # FMG signatures (group count, string count), engus 1.03 data. ids 60-69 have empty slots in all three.
 GOODS_NAME = (98, 2773)
@@ -78,7 +79,8 @@ def ordinary_icon_targets(flag_loc, done, borrowed, level, assets):
         loc = flag_loc.get(flag)
         if loc is None or loc in done or row in borrowed:
             continue
-        targets[row] = AP_ICONS["filler"]  # The same compass marks every ordinary purchase check.
+        if flag in STOCK_ART:
+            targets[row] = VARIANT[STOCK_ART[flag]]
     return targets
 
 
