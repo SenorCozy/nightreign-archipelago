@@ -11,7 +11,7 @@ In Archipelago Launcher, open **Options Creator** and select **Elden Ring Nightr
 3. **Starting character, expeditions and map** sets your first departure and how much the map reveals.
 4. **Armory rewards** sets whether gear can drop, whether one reward can unlock a themed kit, whether the world can add checks for gear, and whether equips cost Murk.
 
-Continue to the check families or character build sections to choose activities. Open the catalog, slot, milestone and price sections when you want to tune a system you enabled. Experimental Hero Builder and co-op settings come near the end. Four advanced settings use dictionaries and can be edited directly in YAML. The desktop creator hides these controls.
+Continue to the check families or character build sections to choose activities. Open the catalog, slot, milestone and price sections when you want to tune a system you enabled. Experimental Hero Builder and co-op settings come near the end. The final **Advanced YAML settings** section lists four dictionary options. Desktop Creator 0.6.8 directs you to edit their values in the exported YAML.
 
 Export one YAML per player and give it to the host before generation. The ZIP also includes a starter YAML you can copy and edit. A fresh Creator form uses the world's defaults. The shipped starter and the four named web presets are separate starting points. Existing rooms retain the settings chosen at generation.
 
