@@ -19,7 +19,7 @@ class _Named:
 
 
 class Goal(_Named, Choice):
-    """What you need to do to finish.
+    """Choose what finishes an ordinary or mixed campaign. Deep of Night Only uses Deep of Night Goal instead.
     heolstor: defeat Heolstor (Night Aspect).
     all_base_nightlords: defeat the seven base Nightlords.
     all_base_and_heolstor: the seven base Nightlords, then Heolstor.
@@ -574,10 +574,9 @@ class RelicStartingGroups(Range):
 
 
 class Armory(Toggle):
-    """EXPERIMENTAL. Adds "Armory: <weapon / talisman / item>" unlocks to the item pool. On the Armory page
-    (http://127.0.0.1:38302/armory, or /armory in the client) you pick each Nightfarer's starting loadout from what
-    you've unlocked: extra weapons, talismans, and item stacks (Wending Grace, pots, Small Pouch...). Expeditions
-    start with that loadout. Each filled slot uses one Armory slot (see armory_starting_slots / armory_slot_items)."""
+    """Add permanent weapon, talisman and item unlocks to the reward pool. In the Hold, choose gear
+    for each Nightfarer's next expedition at the Small Jar Bazaar or on the companion's /armory page.
+    To keep your existing check count when enabling the Armory, set Armory Check Expansion to 0."""
     display_name = "Armory"
 
 
@@ -638,9 +637,9 @@ class ArmoryRarities(OptionSet):
 
 
 class ArmoryBundles(Toggle):
-    """One bundle receipt unlocks several related pieces from your filtered catalog. Starting unlocks are
-    selected individually first. Fill mode can split bundles into individual rewards to reach the Murk target.
-    Equip slots and rental costs still apply when choosing a loadout."""
+    """One check can award a themed kit containing several gear unlocks. Fill mode mixes kits with individual
+    finds to approach the Murk target. All mode keeps the selected kits together. Starting unlocks are
+    picked individually before bundling. Armory Check Expansion separately controls extra checks."""
     display_name = "Themed Armory Bundles"
 
 
@@ -675,7 +674,7 @@ class ArmoryCheckExpansion(Range):
 
 
 class ArmoryWeapons(Range):
-    """armory: how many random weapon unlocks are in the item pool (shields included)."""
+    """In Counts pool mode, choose how many eligible weapons to sample, including shields."""
     display_name = "Armory Weapons"
     range_start = 0
     range_end = len(ARMORY_WEAPONS)
@@ -698,8 +697,8 @@ class ArmoryWeaponRarity(_Named, Choice):
 
 
 class ArmoryItems(Range):
-    """armory: how many random item unlocks (consumables like Wending Grace, pots, throwing knives, greases, plus
-    Small Pouch, Stonesword Key, Smithing Stones) are in the item pool. Each fills a slot with a full stack."""
+    """In Counts pool mode, choose how many eligible goods to sample, such as pots, Wending Grace and
+    Small Pouch. Each equipped item fills one loadout slot with its stack."""
     display_name = "Armory Items"
     range_start = 0
     range_end = len(ARMORY_GOODS)
@@ -707,7 +706,7 @@ class ArmoryItems(Range):
 
 
 class ArmoryTalismans(Range):
-    """armory: how many random talisman unlocks are in the item pool."""
+    """In Counts pool mode, choose how many eligible talismans to sample."""
     display_name = "Armory Talismans"
     range_start = 0
     range_end = len(ARMORY_TALISMANS)
@@ -820,15 +819,10 @@ class ArmoryEquipPricePercent(Range):
 
 
 class CheckBudget(Range):
-    """EXPERIMENTAL (design may change). Target total number of checks for your slot; 0 = off (every enabled check
-    type is in, as before). When on:
-    - Nightlord-locked expedition checks are spread evenly over the Nightlords your goal needs
-      (budget_nightlord_checks), replacing expedition_checks;
-    - the "any expedition" checks (field / night / Evergaol bosses, events, churches, milestones) are trimmed at
-      random until the total fits. Nightlord / Everdark defeats and expedition checks always count and are always
-      kept. Remembrances count (and can be trimmed) only with budget_include_remembrances. Milestones are trimmed
-      from the top (the highest counts go first). If the kept checks alone exceed the budget, nothing more is
-      trimmed."""
+    """Set a target number of checks for the campaign. At 0 every enabled check is kept. A positive target
+    trims optional checks and uses Budget Nightlord Checks to allocate expedition checks. Required and
+    protected locations can exceed the target. Remembrances count only with Budget Include Remembrances.
+    Armory Check Expansion can add locations afterwards. The victory goal determines when play can finish."""
     display_name = "Check Budget"
     range_start = 0
     range_end = 1000
@@ -1472,12 +1466,9 @@ class EnemiesFelledStep(Range):
 
 
 class DeepOfNight(_Named, Choice):
-    """Deep of Night mode. The in-game client opens Deep of Night for offline solo play.
-    off: Deep of Night is only an unlock item, with no checks of its own.
-    mixed: Deep of Night checks exist alongside normal expedition checks; the "Deep of Night" item unlocks the mode.
-    only: EXPERIMENTAL (not yet tested in game). You start with Deep of Night and play it for everything. The normal
-    expedition rows stay locked and no expedition items are generated; Nightlord-specific checks become the Deep of
-    Night Nightlord checklist and the goal is Deep of Night Goal."""
+    """Choose how Deep of Night fits into this offline campaign. Off keeps the unlock item and adds no Deep
+    checks. Mixed adds Deep checks alongside ordinary expeditions, with the mode opened by its item.
+    Only starts you in Deep of Night, keeps ordinary expedition rows locked and uses Deep of Night Goal."""
     display_name = "Deep of Night Mode"
     choice_names = {
         "off": "Off (unlock item only)",
@@ -1769,53 +1760,84 @@ class NightreignOptions(PerGameCommonOptions):
     hero_rebuild_bazaar_stock: HeroRebuildBazaarStock
 
 
-# Sections of the options page / generated YAML (WebWorld.option_groups).
+# Desktop Options Creator uses this section order and the dataclass order within each
+# section. Keep fields in declaration order here so WebHost and generated YAML match.
+# Generate.py also rolls weighted options in dataclass order, so keep that order stable.
 OPTION_GROUPS = [
-    OptionGroup("Goal and DLC", [Goal, GoalBossCount, ForsakenHollows, DLCNightlords, DLCNightfarers, DLCMapContent]),
-    OptionGroup("Start and maps", [StartingNightfarer, NightfarerItems, StartingExpedition, PinnedLayouts,
-                                   MapInfoLevel, SkipTutorial]),
-    OptionGroup("Nightlord checks", [EverdarkChecks, EverdarkUnlocks, NightfarersPerNightlord, RemembranceChecks, RemembranceFightChecks,
-                                     RemembranceUnlocks, RemembranceChapterItems]),
-    OptionGroup("Map checks", [FieldBossChecks, NightBossChecks, NightBossesCountAsField, EvergaolBossChecks,
-                               EventChecks, EventCheckList, LibraChecks, ChurchChecks, ChurchFlaskReward,
-                               ChurchCheckPercent, ChurchReplacedPercent, ReplacedChurchStaysEmpty, ScarabCheck,
-                               ScarabPickups, ExpeditionChestPickups, BuriedTreasurePickups]),
-    OptionGroup("Shops and orb cards", [MerchantChecks, MerchantListingMode, MerchantPoolSize, MerchantOffers, MerchantApItems, MerchantApPrice, WanderingMerchantApItems,
-                                        WanderingMerchantApPrice, BazaarApItems, BazaarApPrice, BazaarStockListings,
-                                        ShopHints, OrbApItems, OrbApOfferChance, OrbApProgression, OrbApScaleMerchant]),
-    OptionGroup("Milestones", [MilestoneThresholds, SecondTierMilestones, FieldBossCountChecks, NightBossCountChecks, EvergaolCountChecks, FlaskCountChecks,
-                               RiseCountChecks, CondemnedCountChecks, EnemiesFelledChecks, EnemiesFelledStep]),
-    OptionGroup("Expedition checks and budget", [ExpeditionChecks, ExpeditionChecksPerRun, ExpeditionPermitsFirst, ExpeditionCheckSpots,
-                                                 ExpeditionCheckScope, CheckBudget, BudgetNightlordChecks,
-                                                 BudgetNonGoalNightlordChecks, BudgetIncludeRemembrances]),
-    OptionGroup("Difficulty and routing", [ExpeditionCheckDifficulty, ProgressionOnHardBosses, BasementCountsAsHard,
-                                           FormidableReveal, CastleBasementChecks, CastleRooftopChecks]),
-    OptionGroup("Shifting Earth and night rewards (experimental)", [SetPieceChecks, SetPieceProgression,
-                                                                    SetPieceRoles, SetPieceReplacedPercent,
-                                                                    NightBossFlaskRole, RestoreClearedRewards],
-                start_collapsed=True),
-    OptionGroup("Rewards", [MurkCacheAmount, SovereignSigilItems, SovereignSigilsPerItem, ShiftingEarthSigils]),
-    OptionGroup("Relics, vessels and garbs", [RelicMode, RelicBuilds, RelicBuildMurkCost, RelicBuildPurchaseLimit,
-                                          RelicStartingGroups, StartingArtUnlocks, ChaliceUnlocks, GarbUnlocks], start_collapsed=True),
-    OptionGroup("Loadout (experimental)", [StartingWeapon, AbilityLocks, SkillUnlocks, UltimateUnlocks, PassiveUnlocks,
-                                           SkillLockExempt, Armory, ArmoryPoolMode, ArmoryMurkPercent, ArmoryKinds,
-                                           ArmoryFamilies, ArmoryGroups, ArmoryRarities, ArmoryCategoryRarities,
-                                           ArmoryCheckExpansion, ArmoryBundles, ArmoryWeapons, ArmoryWeaponRarity,
-                                           ArmoryItems, ArmoryTalismans, ArmoryStartingUnlocks, ArmoryStartingSlots,
-                                           ArmorySlotItems, ArmorySlotMode, ArmoryWeaponSlots, ArmoryTalismanSlots,
-                                           ArmoryItemSlots, ArmoryMainHand, ArmoryLoadoutReset, ArmoryEquipMurk,
-                                           ArmoryEquipPrices, ArmoryEquipPricePercent], start_collapsed=True),
-    OptionGroup("Hero Builder (experimental)", [HeroBuilder, HeroBuilderAccess, HeroBuilderParts,
-                                                AllowLockedHeroAbilities, HeroRebuildCost, HeroRebuildTokenSource,
-                                                HeroRebuildTokenCount, HeroRebuildBazaarStock], start_collapsed=True),
-    OptionGroup("Deep of Night (experimental)", [DeepOfNight, DeepOfNightDepthModel, DeepOfNightStartDepth,
-                                                 DeepOfNightDepthLimit, DeepOfNightDepthFloor, DeepOfNightCheckTypes,
-                                                 DeepOfNightWinChecks, DeepOfNightLossPenalty, DeepOfNightGoal,
-                                                 DeepOfNightGoalWins, DeepOfNightGoalDepth, DeepOfNightChecklist],
-                start_collapsed=True),
-    OptionGroup("Pain (difficulty)", [LevelUnlocks, LevelUnlockMercy, LevelUnlockMercyPlacement, LevelChecks],
-                start_collapsed=True),
-    OptionGroup("Co-op (experimental)", [CoopMode, CoopMaxPlayers, CoopKillsRule, CoopSplitChoices, PartyProfiles], start_collapsed=True),
+    OptionGroup("Campaign and victory", [
+        Goal, GoalBossCount, ForsakenHollows, DeepOfNight, DeepOfNightGoal, DeepOfNightGoalWins,
+        DeepOfNightGoalDepth, DeepOfNightChecklist
+    ]),
+    OptionGroup("Campaign size", [
+        CheckBudget, BudgetNightlordChecks, BudgetNonGoalNightlordChecks, BudgetIncludeRemembrances
+    ]),
+    OptionGroup("Starting character, expeditions and map", [
+        StartingNightfarer, NightfarerItems, StartingExpedition, EverdarkUnlocks, MapInfoLevel, PinnedLayouts,
+        SkipTutorial
+    ]),
+    OptionGroup("Armory rewards", [
+        Armory, ArmoryPoolMode, ArmoryCheckExpansion, ArmoryBundles, ArmoryEquipMurk
+    ]),
+    OptionGroup("Bosses, exploration and story checks", [
+        EverdarkChecks, RemembranceChecks, RemembranceFightChecks, FieldBossChecks, NightBossChecks,
+        EvergaolBossChecks, EventChecks, ChurchChecks, NightfarersPerNightlord, SetPieceChecks
+    ], start_collapsed=True),
+    OptionGroup("Expedition assignments and difficulty", [
+        ExpeditionChecks, ExpeditionChecksPerRun, ExpeditionPermitsFirst, ExpeditionCheckSpots,
+        ExpeditionCheckScope, ExpeditionCheckDifficulty, ProgressionOnHardBosses, BasementCountsAsHard,
+        FormidableReveal, CastleBasementChecks, CastleRooftopChecks
+    ], start_collapsed=True),
+    OptionGroup("Merchants, Bazaar and orb cards", [
+        MerchantChecks, MerchantApItems, BazaarApItems, BazaarStockListings, WanderingMerchantApItems,
+        ShopHints, OrbApItems, OrbApProgression
+    ], start_collapsed=True),
+    OptionGroup("Character builds and unlocks", [
+        ChaliceUnlocks, GarbUnlocks, StartingWeapon, AbilityLocks, SkillUnlocks, UltimateUnlocks,
+        PassiveUnlocks, SkillLockExempt, RelicMode, StartingArtUnlocks, LevelUnlocks, HeroBuilder
+    ], start_collapsed=True),
+    OptionGroup("DLC and Deep of Night settings", [
+        DLCNightlords, DLCNightfarers, DLCMapContent, DeepOfNightDepthModel, DeepOfNightStartDepth,
+        DeepOfNightDepthLimit, DeepOfNightDepthFloor, DeepOfNightCheckTypes, DeepOfNightWinChecks,
+        DeepOfNightLossPenalty
+    ], start_collapsed=True),
+    OptionGroup("Armory catalog and reward mix", [
+        ArmoryMurkPercent, ArmoryKinds, ArmoryFamilies, ArmoryGroups, ArmoryRarities, ArmoryWeapons,
+        ArmoryWeaponRarity, ArmoryItems, ArmoryTalismans, ArmoryStartingUnlocks
+    ], start_collapsed=True),
+    OptionGroup("Armory loadout slots and rentals", [
+        ArmoryStartingSlots, ArmorySlotItems, ArmoryMainHand, ArmorySlotMode, ArmoryWeaponSlots,
+        ArmoryTalismanSlots, ArmoryItemSlots, ArmoryLoadoutReset, ArmoryEquipPricePercent
+    ], start_collapsed=True),
+    OptionGroup("Milestones and pickups", [
+        NightBossesCountAsField, SecondTierMilestones, RiseCountChecks, FieldBossCountChecks,
+        NightBossCountChecks, EvergaolCountChecks, FlaskCountChecks, ScarabCheck, ScarabPickups,
+        ExpeditionChestPickups, BuriedTreasurePickups, LevelChecks, CondemnedCountChecks, EnemiesFelledChecks,
+        EnemiesFelledStep
+    ], start_collapsed=True),
+    OptionGroup("Churches, Shifting Earths and map events", [
+        ChurchFlaskReward, ChurchCheckPercent, ChurchReplacedPercent, ReplacedChurchStaysEmpty,
+        SetPieceProgression, SetPieceRoles, NightBossFlaskRole, RestoreClearedRewards, SetPieceReplacedPercent,
+        EventCheckList, LibraChecks
+    ], start_collapsed=True),
+    OptionGroup("Murk, Sigils and shop tuning", [
+        SovereignSigilItems, ShiftingEarthSigils, SovereignSigilsPerItem, MerchantListingMode, MerchantPoolSize,
+        MerchantOffers, MerchantApPrice, BazaarApPrice, WanderingMerchantApPrice, OrbApOfferChance,
+        OrbApScaleMerchant, MurkCacheAmount
+    ], start_collapsed=True),
+    OptionGroup("Remembrance, relic and level tuning", [
+        RemembranceChapterItems, RemembranceUnlocks, RelicBuilds, RelicBuildMurkCost, RelicBuildPurchaseLimit,
+        RelicStartingGroups, LevelUnlockMercy, LevelUnlockMercyPlacement
+    ], start_collapsed=True),
+    OptionGroup("Hero Builder settings (experimental)", [
+        HeroBuilderAccess, AllowLockedHeroAbilities, HeroBuilderParts, HeroRebuildCost, HeroRebuildTokenSource,
+        HeroRebuildTokenCount, HeroRebuildBazaarStock
+    ], start_collapsed=True),
+    OptionGroup("Co-op and DeathLink (experimental)", [
+        DeathLink, CoopMode, CoopMaxPlayers, CoopKillsRule, CoopSplitChoices
+    ], start_collapsed=True),
+    OptionGroup("Advanced YAML settings", [
+        MilestoneThresholds, ArmoryCategoryRarities, ArmoryEquipPrices, PartyProfiles
+    ], start_collapsed=True),
 ]
 
 # Ready-made setups (WebWorld.options_presets). Anything not listed keeps its default.
