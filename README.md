@@ -24,4 +24,8 @@ Offline tests on the .131 gameplay build verified Armory pot delivery and two we
 
 With the game closed, run `python tools/test_player_installer.py` on Windows for an installer smoke test in temporary directories. The spare-PC acceptance test is to install from this tree, generate and host through Launcher, confirm a clean first connection, then play and reconnect on the same slot. Record which checks fired, whether receipts were applied once and whether F9 worked. Report the package version, options and steps needed to reproduce an issue.
 
+## Sharing the alpha
+
+Please share the official release link so players can find the current build and setup guide. If you plan to mirror the ZIP, include it in a modpack, or publish a modified build, a heads-up in a GitHub issue would be appreciated.
+
 Project code is [0BSD](LICENSE). Bundled components retain their own licenses. See [credits](player/CREDITS.md).
