@@ -1,28 +1,16 @@
 # Playing Nightreign Archipelago (alpha)
 
-## Two PCs sharing one Archipelago slot
-
-Install this player ZIP on both PCs. Each player needs their own Steam account with the same game version
-and the tested Nightreign Seamless Co-op mod by Yui. Place its `nrsc.dll`, `nrsc_settings.ini` and `locale`
-folder together under `%LOCALAPPDATA%\NightreignAP-coop\seamless\SeamlessCoop\` on each PC.
-Use matching private lobby settings. Solo play uses the default Co-op Mode of Off.
-
-1. On the host PC use one player YAML, choose Shared Slot for Co-op Mode and turn Death Link off. Generate
-   in Archipelago Launcher and host the generated room ZIP.
-2. Open Nightreign Client from Launcher on both PCs. Use the host address and port (the host can use localhost).
-   Both clients enter the same YAML slot name. Give each a distinct `/coop name <name>`, then use
-   `/coop host` on the PC that will choose expeditions. Check `/coop report` on both.
-3. Type `/launch` on both PCs, choose Continue, and join the host's private party through Seamless.
-   Each PC has its own copy of the seed save, named `NR0000.ap<seed tag>`. F9 pause is disabled in co-op.
-
 The game enforces your unlocks. The Expeditions menu only lists expeditions you've received, and Character
 Selection only lists Nightfarers you've received. Checks send themselves: Nightlord/Everdark defeats,
 Remembrance steps, field/night/Evergaol bosses, churches, map events, and count milestones.
 
 For Everdark targets, connect the Nightreign Client to your room, use `/launch` and open the expedition table in the Hold. The companion prepares the target list automatically using your seed's unlock rules. If the table was already open when a permit arrived, close and reopen it.
 
-## Install (each Nightreign player, once)
-1. **Archipelago 0.6.8+** installed.
+## Install on Windows
+
+Use the Windows Steam edition of **ELDEN RING NIGHTREIGN**. Open the game normally once with the Steam account you plan to play, reach the title screen, then quit. Keep Steam running for the modded launch. The base campaign works without The Forsaken Hollows. Enable its options only if you own the DLC.
+
+1. Install **Archipelago 0.6.8** for Windows on the generator/host PC and on each Nightreign player's PC. This is the version used for the alpha checks. [Official Archipelago 0.6.8 release](https://github.com/ArchipelagoMW/Archipelago/releases/tag/0.6.8)
 2. **me3 (ModEngine 3)**, the mod loader. Download `me3_installer.exe` from me3's official GitHub releases
    (https://github.com/garyttierney/me3/releases) and run it. It installs me3 to
    `%LOCALAPPDATA%\Programs\garyttierney\me3\`, where Install.bat and the client find it. Install me3 before you
@@ -35,13 +23,13 @@ For Everdark targets, connect the Nightreign Client to your room, use `/launch` 
      `me3.toml.before-nightreignap`. Install me3 before running our installer, or set the line to
      `crash_reporting = false` yourself. To keep crash reporting on, run the installer with `-KeepMe3CrashReporting`
      or set the line back to `true`.
-3. Unzip this release anywhere, close Nightreign, and double-click **Install.bat**. It copies:
+3. Extract the entire **NightreignAP-0.0.132.zip** to a writable folder. If you downloaded the repository instead, use its **player** folder. Close Nightreign and double-click **Install.bat** in the extracted folder. It copies:
    - the in-game client + settings to `%LOCALAPPDATA%\NightreignAP\`
    - the pause mod to `%LOCALAPPDATA%\NightreignAP\nrpause\`
    - the Archipelago base template (a fresh character save, see "Your first seed" below) to
      `%LOCALAPPDATA%\NightreignAP\template-base\`
    - `nightreign.apworld` to Archipelago's `custom_worlds`
-4. Restart the Archipelago Launcher.
+4. Restart Archipelago Launcher. **Elden Ring Nightreign** should appear in Options Creator and **Nightreign Client** should appear in the launcher. A separate generator PC needs the same version of `nightreign.apworld` in its Archipelago `custom_worlds` folder. A generator-only PC can copy that file directly.
 
 For an Archipelago install in a custom folder, open PowerShell in the extracted release and run
 `powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -ArchipelagoDir "D:\My Archipelago"`.
@@ -51,15 +39,9 @@ If it reports missing me3, install me3 (step 2) and restart the Archipelago Laun
 
 Uninstall: **Uninstall.bat** (your seed saves are kept and listed; add `-All` to also remove templates/state).
 
-**Safety:** nothing in the game folder is modified, and nothing writes to your vanilla save (`NR0000.sl2`). Seed
-saves normally start from the shipped base template, which holds only a fresh character ("Your first seed" below).
-Without a template the game itself reads `NR0000.sl2` when it creates a new seed save: it copies your normal
-character into that save's first slot (see "No template: choose New Game" below). Seed saves therefore start with a copy of your normal character. From 0.0.120 the client removes that copy
-from the template and from each new seed save made from it (game closed, see "Every later seed" below); the first
-seed save and the `.pre-clean` backups still hold it, so keep them private. The mod only loads when you start the game with `/launch` (me3, offline, no EAC, matchmaking blocked). Start from
-Steam as usual for vanilla and online play.
+Modded play uses a separate save per seed and slot. Launching from the companion uses me3 in offline mode with EAC off. Launching normally through Steam uses your vanilla setup. Keep seed saves and backups private. The included template supplies a fresh character. If the template is unavailable, follow the companion's New Game instructions below.
 
-## Optional helpers (not included; everything else works without them)
+## Optional helpers for the Bazaar menu and seeded layouts
 Two optional features use tools by thefifthmatt. They have their own licences, so this release doesn't include
 them. Get them from their authors only if you want the feature. The client says when a feature is skipped because
 its helper is missing.
@@ -73,16 +55,30 @@ its helper is missing.
 reward-change and shop-cleanup events (those need only your game files, except the Crater anvil change). Run it with the game closed and the client
 connected to your slot.
 
-## Make a game (one person)
-1. In Archipelago Launcher open **Options Creator**, select **Elden Ring Nightreign**, enter a slot name, choose options and export your YAML into **Players**. Alternatively, edit the bundled example YAML.
-2. All YAMLs (any games) go in Archipelago's `Players` folder → Launcher → **Generate**. Custom worlds generate
-   locally; host the result with **Host** or upload it to archipelago.gg.
+## Generate and host a room
 
-## Play
-1. Launcher → **Nightreign Client** → connect (address, then slot name at the bottom).
-2. Optional: with the game closed and the client connected to your slot, run **`/buildmods`** on a new PC if you want the native Bazaar menu (needs esdtool, see "Optional helpers") or AP compass artwork. Also run it when the client says this seed needs replacement rewards or AP shop placeholder cleanup. Wait for the build results, then type **`/launch`**. Later launches of the same setup can go straight to **`/launch`**. An ordinary run without those features can skip the build. A cleanup-only warning means purchases still send their checks but can leave an "Archipelago Item" in inventory. A room with zero Bazaar listings and Armory off has the ordinary Bazaar even with the menu built. Nightreign starts through me3 with a save just for this seed (`NR_AP_<seed>_<slot>.sl2`).
-3. Keep the client open. It applies locks/unlocks and sends checks every couple of seconds. Kills made while
-   it's closed are caught up when it reconnects.
+If someone else is hosting, give them your player YAML before generation. If they already generated the room, ask for the server address, port, slot name and any password, then skip to connecting.
+
+1. In **Archipelago Launcher → Options Creator**, choose **Elden Ring Nightreign**. Enter a unique slot name, such as `WylderAP`. For a first solo game, leave Co-op Mode off. Export the YAML to the **Players** folder of the Archipelago installation that will generate the room. Alternatively, copy **Nightreign-AP-template.yaml** there, rename the file and change the top-level `name: YourName`. The name inside the file is the login name.
+2. For a campaign with themed Armory bundles, enable **Armory** and **Themed Armory Bundles**, choose **Fill**, and set **Armory Check Expansion (%)** to **0**. In the example YAML, edit the existing values of `armory`, `armory_bundles`, `armory_pool_mode` and `armory_check_expansion`. Free equips are already the default. Choose this before generating.
+3. Put one YAML for each intended slot in **Players**. Move unrelated examples out of that folder. In Launcher choose **Generate**. On success, look in the output directory reported by Generate for the room archive named **AP_…zip**. The player download and the generated room archive serve different purposes.
+4. Choose **Host** and select the generated room archive. Leave the server running. On the same PC, connect to **127.0.0.1:38281** if the server is using the default port. Otherwise use the port shown in the server window. Players connecting to a host elsewhere use the address and port provided by that host. The Archipelago room handles checks and items while Nightreign itself runs offline.
+
+## Connect, launch and resume
+
+1. Open **Nightreign Client** from Archipelago Launcher. Connect to the room address, enter the YAML slot name when prompted and supply the room password if requested. Verify that the client reports the expected slot joining.
+2. With Nightreign closed and the client connected, enter **/buildmods** if your seed requests replacement rewards or shop cleanup, or if you want merchant badges or the in-game Small Jar Bazaar menu. The menu requires esdtool as described above. Wait for the build summary. With the Armory enabled you can also enter **/armory** to choose gear in the browser.
+3. Enter **/launch** in that same client. Wait for **connected to the in-game client**, then choose **Continue** at the title screen if prompted to use the shipped template. In the Roundtable Hold, check the starting Nightfarer and expedition before departing. **F8** toggles the Archipelago log. **F5** opens overlay settings.
+4. Leave the companion connected during play. To resume later, host the same generated room with its saved server progress, connect using the same slot, enter **/launch** and choose **Continue**. Reusing the room and slot preserves the reward ledger and seed save.
+
+### If setup stops
+
+| Symptom | What to check |
+|---|---|
+| Nightreign is missing from Launcher or Options Creator | Restart Launcher and confirm `custom_worlds/nightreign.apworld` is in the installation containing the Launcher you started. Use the custom-folder installer command above if needed. |
+| Client reaches the server but the slot is refused | Compare the YAML's top-level name with the name in the generated room. Check the host's port and password. Editing a YAML after generation only affects future rooms. |
+| Room connects but the game does not open | Check the installer's me3 result, keep Steam open, fully close any existing Nightreign process through the game's Quit menu, and enter `/launch` from the connected companion. |
+| Armory browser works but the native Bazaar menu is missing | Check that Armory is enabled for this seed. Install esdtool if you want the native menu. Close the game, reconnect to the slot, rerun `/buildmods`, check its Bazaar result and relaunch. |
 
 ### Your first seed: just Continue
 From 0.0.123 the release includes a base template: a save with one brand-new character named **Nightfarer**, already
@@ -93,10 +89,7 @@ installs it as `%LOCALAPPDATA%\NightreignAP\template\NR_AP_template.sl2`. It log
 for Steam account ...". An existing template (yours, from an earlier version) is never replaced.
 
 At the title screen choose **Continue**: it loads straight into the Roundtable Hold, as the seed's starting
-Nightfarer ("this seed's save starts as Recluse"). For Ironeye, Revenant and Executor the save can't be switched yet
-(their equipment slots differ), so the client switches you to them as before and the Hold model updates after
-Character Selection. The character's name is shown as "Nightfarer" (Load Game) until you change your player name in
-game: **System > Network > Player Name**. This needs no New Game, ever.
+Nightfarer ("this seed's save starts as Recluse"). The title screen's Load Game entry uses the template character name **Nightfarer**. Confirm your playable Nightfarer in the Hold.
 
 If the template can't be installed (several Steam accounts on the PC and Steam not running, or a check fails), the
 client says why and the seed takes the New Game step below. To skip the shipped template, put
@@ -317,18 +310,30 @@ map/equipment/status/system menus pause too, set those lines to `true` in
   `deep_of_night_checklist: off | nightlords | nightlords_and_everdark` adds one "Deep of Night: Defeat
   <Nightlord>" check per Nightlord Deep of Night can roll.
 
+## Two PCs sharing one Archipelago slot
+
+Install this player ZIP on both PCs. Each player needs their own Steam account with the same game version
+and the tested Nightreign Seamless Co-op mod by Yui. Place its `nrsc.dll`, `nrsc_settings.ini` and `locale`
+folder together under `%LOCALAPPDATA%\NightreignAP-coop\seamless\SeamlessCoop\` on each PC.
+Use matching private lobby settings. Solo play uses the default Co-op Mode of Off.
+
+1. On the host PC use one player YAML, choose Shared Slot for Co-op Mode and turn Death Link off. Generate
+   in Archipelago Launcher and host the generated room ZIP.
+2. Open Nightreign Client from Launcher on both PCs. Use the host address and port (the host can use localhost).
+   Both clients enter the same YAML slot name. Give each a distinct `/coop name <name>`, then use
+   `/coop host` on the PC that will choose expeditions. Check `/coop report` on both.
+3. Type `/launch` on both PCs, choose Continue, and join the host's private party through Seamless.
+   Each PC has its own copy of the seed save, named `NR0000.ap<seed tag>`. F9 pause is disabled in co-op.
+
 ## Known gaps (alpha)
 
 The Hero Builder development trial has a Hold editor under F5. Draft the whole recipe, then choose **Apply Build** or **Discard**. The editor opens pre-filled with the Nightfarer's own passive, skill, ultimate and loadout ("Own: ..."), and an Empty slot means the same thing. From 0.0.122 the Hero Builder never locks a skill or ultimate by itself: with `ability_locks` (or Skill/Ultimate Unlocks) off they always work; with them on, the Nightfarer's own skill and ultimate follow the same item locks as without the Builder. The client log and overlay say when a lock is set or released ("Ability lock: Wylder's Character Skill locked until you receive ..."). A token seed gives the first changed build free and shows the cost of later changes before Apply. Cross-hero actions, body and stat changes use the matched developer checkout and a fresh `/launch hero-trial`. The regular game launch can be used for the initial Hold visit. Passive suppression and cross-hero passive swaps currently support Guardian, Duchess and Ironeye as movement actors. The native portraits, guide text and icons can still follow the movement actor.
 
 If the expedition overlay says it is locating you, move into open terrain until the player marker returns before taking a church flask. If a pickup already triggered the unknown-position message, its named check stays available on a later expedition. For AP shop placeholders, run `/buildmods` with the game closed and then `/launch` to load the cleanup events.
 
-- No co-op yet: each Nightreign player runs their own slot solo (Seamless Co-op support is planned; community mod
-  networking is allowed for it, never FromSoftware's servers).
-- Mods: the default is no mods. Support for More Map Variations / MoreWeapons / Seamless Co-op / More Skins (in any
-  combination) is planned: a vanilla seed with a mod that changes the game data is not supported yet.
+- Shared-slot co-op is experimental. The alpha acceptance runs used offline solo play.
 - Scholar/Undertaker Remembrance steps are checks (DLC), but they're filler-only until verified in-game. Some
   of their steps only happen on DLC Nightlord expeditions.
 - Scale-Bearing deal and Collector Signboard shop checks are planned, not in yet.
-- The Armory and the PopTracker pack are new and not yet tried in a live game.
+- Offline solo tests verified Armory pot delivery, two weapon pages, loadout persistence over reconnect and both equipped weapons on landing. A clean spare-PC campaign and the optional PopTracker pack still need end-to-end verification.
 - After a Nightreign patch the in-game client may fail to attach until it's updated.
