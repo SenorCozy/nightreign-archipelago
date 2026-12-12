@@ -28,6 +28,11 @@ if ($ArchipelagoDir) {
 # 1. In-game client (me3 native) + settings. Keep a backup of an existing ini.
 New-Item -ItemType Directory -Force $dst | Out-Null
 Copy-Item -LiteralPath (Join-Path $here "nr_ap_client\nr_ap_client.dll") -Destination $dst -Force
+$runtime = Join-Path $dst "hero-runtime"
+New-Item -ItemType Directory -Force $runtime | Out-Null
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $here "hero-runtime") -File) {
+    Copy-Item -LiteralPath $file.FullName -Destination $runtime -Force
+}
 $ini = Join-Path $dst "nr_ap_client.ini"
 $shippedIni = Join-Path $here "nr_ap_client\nr_ap_client.ini"
 if ((Test-Path -LiteralPath $ini) -and

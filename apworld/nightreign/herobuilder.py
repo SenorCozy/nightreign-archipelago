@@ -120,7 +120,7 @@ def native_ability_item(config, part, hero, slot_gates, skill_exempt=()):
     """The AP item that gates a Nightfarer's OWN skill or art in a Builder-controlled slot, or None.
 
     Only the seed's ability locks (ability_locks / skill_unlocks / ultimate_unlocks) can lock it. The Hero Builder
-    itself never holds an ability: an Empty slot means the Nightfarer's own one (0.0.122, JP decision)."""
+    itself never holds an ability: an Empty slot means the Nightfarer's own one (0.0.122)."""
     if (slot_gates or {}).get(part, "off") == "off":
         return None
     if part == "skill" and (hero in skill_exempt or hero in config.get("skill_exempt", ())):

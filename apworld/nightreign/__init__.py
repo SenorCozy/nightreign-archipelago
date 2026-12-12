@@ -155,7 +155,7 @@ SET_PIECE_SITES = {"Crater Legendary Anvil": "crater", "Mountaintop Frost Ward":
                    "Noklateo Revive": "noklateo", "Rotted Woods Favor": "woods", "Great Hollow Crystal Favor": "hollow"}
 FAVOR_ITEMS = {"mountaintop": "Favor of the Mountaintop", "woods": "Favor of the Rotted Woods",
                "hollow": "Favor of the Great Hollow"}
-FAVOR_FLAGS = {"woods": 69781, "mountaintop": 69782, "hollow": 69783}  # Astra 17: AP entitlement flags
+FAVOR_FLAGS = {"woods": 69781, "mountaintop": 69782, "hollow": 69783}  # : AP entitlement flags
 for _n in FAVOR_ITEMS.values():
     _item(_n)
 # 0.0.88: Noklateo Revive as an AP item (noklateo_revive_items; one revive per copy). Append-only.
@@ -218,7 +218,7 @@ for _farer, _steps in REMEMBRANCE_DLC.items():
         _name = remembrance_loc(_farer, _i, _desc)
         _loc(_name, _flag)
         REMEMBRANCE_DLC_GATES[_name] = (_farer, _gate)
-# 0.0.88: Remembrance boss fights in Limveld (Astra task 30): one check per defeat flag. The logic step code is
+# 0.0.88: Remembrance boss fights in Limveld (): one check per defeat flag. The logic step code is
 # the matching objective's (our own REMEMBRANCE_STEPS row), so the fight needs what that objective needs.
 from .remembrance_fights_data import FIGHTS as REM_FIGHTS  # noqa: E402
 REM_FIGHT_LOCS: Dict[str, tuple] = {}  # location -> (hero, step code)
@@ -295,7 +295,7 @@ for _n in range(1, 201 + len(ARMORY_ENTRIES)):
     LOCATION_TABLE[_name] = BASE_ID + 0xB00000 + _n
     EXP_POOL_LOCS[_name] = (-1, _n)
 
-# Shifting Earth set pieces (0.0.74, flags from Astra's 2026-11-23 trace; to be confirmed live).
+# Shifting Earth set pieces (0.0.74, flags from 2026-11-23 trace; to be confirmed live).
 # name -> (flag, Shifting Earth it needs, option key)
 SET_PIECE_DEFS = {
     "Set Piece: Crater Legendary Anvil": (9194, "The Crater", "Crater Legendary Anvil"),   # anvil used
@@ -303,7 +303,7 @@ SET_PIECE_DEFS = {
     "Set Piece: Mountaintop Frost Ward": (9193, "Mountaintop", "Mountaintop Frost Ward"),  # frost protection taken
     "Set Piece: Noklateo Revive": (9191, "Noklateo", "Noklateo Revive"),                    # chest favor acquired
     "Set Piece: Noklateo Astel": (1026500800, "Noklateo", "Noklateo Astel"),               # guardian killed
-    # 0.0.75 (Astra 10:30 brief 3)
+    # 0.0.75 ()
     "Set Piece: Rotted Woods Favor": (9192, "Rotted Woods", "Rotted Woods Favor"),         # favor picked up
     "Set Piece: Great Hollow Crystal Favor": (9195, "Great Hollow", "Great Hollow Crystal Favor"),  # DLC map
     # The solo and party branches set this when the great crystal shatters. Favor collection happens later.
@@ -348,7 +348,7 @@ CASTLE_ROOF_FLAGS = sorted({f for _p in PATTERNS.values() for _s, _t in _p[3] if
 CASTLE_BASEMENT_FLAGS = sorted({f for _p in PATTERNS.values() for _s, _t in _p[3] if _s in CASTLE_BASEMENT_SLOTS
                                 for f in TILE_FLAGS.get(_t, ())})
 CASTLE_POS = SLOTS[CASTLE_ROOF_SLOTS[0]]
-CONDEMNED_BITS = (8155, 8156, 8157)  # "Dark Spirit Defeat Count", 3-bit per-expedition counter (Astra: capped at 4)
+CONDEMNED_BITS = (8155, 8156, 8157)  # "Dark Spirit Defeat Count", 3-bit per-expedition counter ( capped at 4)
 
 # All "any of these flags" checks, by name (field bosses, night bosses, Evergaol bosses, events).
 FLAG_SET_LOCS: Dict[str, List[int]] = {**FIELD_BOSS_LOCS, **NIGHT_BOSS_LOCS, **EVERGAOL_LOCS, **EVENT_LOCS,
@@ -677,7 +677,7 @@ class NightreignWorld(World):
                 and (se != GREAT_HOLLOW[0] or self._dlc_map()) and self._set_piece_prog_for(se)}
 
     def _set_piece_prog_for(self, se: str) -> bool:
-        """Astra's review: conjuring the Great Hollow costs 2 Sovereign Sigils at the Collector Signboard (the others
+        """conjuring the Great Hollow costs 2 Sovereign Sigils at the Collector Signboard (the others
         1), so it can hold progression only when one Shifting Earth item gives at least 2."""
         if se == GREAT_HOLLOW[0] and not self._hollow_ordinary():
             return False  # a randomly rolled Deep of Night map cannot guarantee progression
@@ -781,13 +781,14 @@ class NightreignWorld(World):
                     raise OptionError(f"{self.player_name}: party_profiles {name!r} may only set {sorted(COOP_PROFILE_KEYS)}.")
         if self.options.deep_of_night:
             o = self.options
-            if o.deep_of_night_start_depth.value > o.deep_of_night_depth_limit.value:
+            start, limit = self._depths()
+            if o.deep_of_night_start_depth.value > limit:
                 logging.getLogger(__name__).warning(
-                    f"{self.player_name}: Deep of Night start depth {o.deep_of_night_start_depth.value} is above the "
-                    f"depth limit {o.deep_of_night_depth_limit.value}; starting at the limit.")
-            if o.level_unlocks and o.deep_of_night_depth_limit.value >= 4 and o.level_unlock_mercy.value < 5:
+                    f"{self.player_name}: Deep of Night Starting Depth {o.deep_of_night_start_depth.value} is deeper "
+                    f"than Deepest Depth {limit}; starting at Depth {limit}.")
+            if o.level_unlocks and limit >= 4 and o.level_unlock_mercy.value < 5:
                 logging.getLogger(__name__).warning(
-                    f"{self.player_name}: Deep of Night up to Depth {o.deep_of_night_depth_limit.value} with Level "
+                    f"{self.player_name}: Deep of Night up to Depth {limit} with Level "
                     f"Unlocks and mercy {o.level_unlock_mercy.value} will be very hard.")
             if self._don_only():
                 log = logging.getLogger(__name__)
@@ -796,10 +797,18 @@ class NightreignWorld(World):
                 if o.starting_expedition.current_key != "tricephalos":
                     log.warning(f"{self.player_name}: deep_of_night: only has no normal expeditions; "
                                 "starting_expedition is ignored.")
-                if o.deep_of_night_goal == o.deep_of_night_goal.option_depth \
-                        and o.deep_of_night_goal_depth.value != self._don_goal_depth():
-                    log.warning(f"{self.player_name}: Deep of Night Goal Depth {o.deep_of_night_goal_depth.value} "
-                                f"lowered to {self._don_goal_depth()} (depth limit / fixed depth).")
+                if self._don_depth_goal():
+                    target = o.deep_of_night_goal_depth.value
+                    if o.deep_of_night_depth_model == DeepOfNightDepthModel.option_fixed:
+                        if target > start:
+                            raise OptionError(
+                                f"{self.player_name}: Deep of Night Goal is Win at a depth with Target Depth {target}, "
+                                f"but How Depth Changes is Fixed depth, so every run is Depth {start}. Either set "
+                                f"Starting Depth and Deepest Depth to {target} or deeper, or change How Depth Changes "
+                                "to Progressive Depth items or AP rating.")
+                    elif target > o.deep_of_night_depth_limit.value:
+                        log.info(f"{self.player_name}: Deepest Depth raised from "
+                                 f"{o.deep_of_night_depth_limit.value} to {target} to match Target Depth.")
                 if not o.forsaken_hollows:
                     log.warning(f"{self.player_name}: Deep of Night also rolls DLC Nightlords and maps when the game "
                                 "owns Forsaken Hollows. Those runs count as wins, but this slot has no DLC checks "
@@ -985,7 +994,7 @@ class NightreignWorld(World):
                     roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
             elif self._set_piece_prog_for(se):
                 add(name, lambda s, se=se: s.has(f"Shifting Earth: {se}", self.player))
-            else:  # filler-only: no logic rule (the Shifting Earth item stays "useful"; Astra's review)
+            else:  # filler-only: no logic rule (the Shifting Earth item stays "useful"; review)
                 add(name, lambda s: True)
                 roundtable.locations[-1].progress_type = LocationProgressType.EXCLUDED
         counts = {"field": self.options.field_boss_count_checks.value,
@@ -1172,10 +1181,18 @@ class NightreignWorld(World):
             armory_rewards = remaining
         return armory_rewards
 
+    def _don_depth_goal(self) -> bool:
+        return self._don_only() and self.options.deep_of_night_goal == self.options.deep_of_night_goal.option_depth
+
     def _depths(self) -> tuple:
-        """(start, limit) of the Deep of Night depth range; start is clamped to the limit."""
-        limit = self.options.deep_of_night_depth_limit.value
-        return min(self.options.deep_of_night_start_depth.value, limit), limit
+        """(start, limit) of the Deep of Night depth range; start is clamped to the limit. Deep of Night only with a
+        depth goal and a model that can climb (Progressive Depth items, AP rating) raises the limit to the target
+        depth. Item counts, rules, reward locations and slot data all read this one range."""
+        o = self.options
+        limit = o.deep_of_night_depth_limit.value
+        if self._don_depth_goal() and o.deep_of_night_depth_model != DeepOfNightDepthModel.option_fixed:
+            limit = max(limit, o.deep_of_night_goal_depth.value)
+        return min(o.deep_of_night_start_depth.value, limit), limit
 
     def _deep_night_rule(self, key: str, n: int):
         """Logic rule for a Deep of Night location, or None when the location doesn't exist on this slot."""

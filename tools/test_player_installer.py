@@ -22,6 +22,9 @@ def main():
                    PROGRAMDATA=str(program_data), NIGHTREIGN_AP_ME3="")
         env["PATH"] = os.pathsep.join(str(Path(os.environ["SystemRoot"]) / rel) for rel in (
             "System32", "System32/WindowsPowerShell/v1.0"))
+        # The batch installer starts Windows PowerShell 5.1, including when this
+        # harness runs from pwsh 7 or a development shell with its own module path.
+        env["PSModulePath"] = str(Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/Modules")
         copytree(player, bundle)
 
         def run(args, expected=0, keypress=None):
@@ -51,6 +54,8 @@ def main():
             (bundle / "template-base/base_template.sl2", installed / "template-base/base_template.sl2"),
         ):
             assert hashlib.sha256(source.read_bytes()).digest() == hashlib.sha256(target.read_bytes()).digest()
+        for file in (bundle / "hero-runtime").iterdir():
+            assert (installed / "hero-runtime" / file.name).read_bytes() == file.read_bytes()
         assert hashlib.sha256((bundle / "template-base/base_template.sl2").read_bytes()).hexdigest() == \
             "a3358d40a2cc22662761d86efecdefe3e51db054a897c982fe7e3d6b735e698c"
         # 0.0.123: the installer only copies the base template; it never creates or replaces the player's template,
@@ -90,6 +95,7 @@ def main():
         assert own.read_bytes() == b"player's own template"
         assert sorted(p.name for p in saves.iterdir()) == ["NR0000.sl2"]
         action("uninstall", second_ap)
+        assert not (installed / "hero-runtime").exists()
         assert state.is_file() and not (second_ap / world).exists() and (default_ap / world).is_file()
         assert own.read_bytes() == b"player's own template" and not (installed / "template-base").exists()
         assert (saves / "NR0000.sl2").read_bytes() == b"fake vanilla save"

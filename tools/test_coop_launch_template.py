@@ -170,7 +170,7 @@ class CoopLaunchTemplateTests(unittest.TestCase):
         self.untouched(spare)
 
     def test_own_template_from_another_account_is_bound_to_this_one(self):
-        # live 2026-11-29 (PC 1): JP's own template (main account) copied for the spare account -> "Failed to load
+        # live 2026-11-29 (PC 1): player template (main account) copied for the spare account -> "Failed to load
         # save data". The prepared save must belong to the save folder's account before it is copied to NR0000.<tag>.
         spare = self.account(SPARE)
         self.active = SPARE
@@ -217,7 +217,7 @@ class CoopLaunchTemplateTests(unittest.TestCase):
     def test_own_template_with_the_vanilla_copy_is_cleaned(self):
         main = self.account(MAIN)
         self.template.parent.mkdir(parents=True)
-        self.template.write_bytes(b"JP's own template")
+        self.template.write_bytes(b"player template")
         with patch.object(client, "save_characters", return_value=[0, 1]), \
                 patch.object(client, "clean_copied_character",
                              return_value=SimpleNamespace(ok=True, status="cleaned")) as clean, \
@@ -229,8 +229,8 @@ class CoopLaunchTemplateTests(unittest.TestCase):
         self.assertEqual(hero.call_args.kwargs["exts"], (TAG,))
         self.assertEqual(hero.call_args.args[0], main / STAGE)
         self.assertIn(client.CLEANED_SEED_MESSAGE, log)
-        self.assertEqual(self.template.read_bytes(), b"JP's own template")
-        self.assertEqual((main / LIVE).read_bytes(), b"JP's own template")
+        self.assertEqual(self.template.read_bytes(), b"player template")
+        self.assertEqual((main / LIVE).read_bytes(), b"player template")
         self.assertFalse(client.template_origin_path().exists())
 
     def test_solo_save_is_copied_and_a_one_character_copy_is_not_cleaned(self):
@@ -333,7 +333,7 @@ class CoopLaunchTemplateTests(unittest.TestCase):
     def test_failed_template_copy_falls_back_to_new_game(self):
         main = self.account(MAIN)
         self.template.parent.mkdir(parents=True)
-        self.template.write_bytes(b"JP's own template")
+        self.template.write_bytes(b"player template")
         with patch.object(client, "copy_template_to_seed", return_value=False):
             ctx, log = self.launch()
         self.assertFalse((main / LIVE).exists())

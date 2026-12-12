@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
@@ -885,12 +886,14 @@ class _Handler(BaseHTTPRequestHandler):
         from urllib.parse import parse_qs
         from .hero_session import StaleSelection
         paths = {"/hero-builder/equip", "/hero-builder/draft", "/hero-builder/apply", "/hero-builder/discard"}
-        if self.path not in paths:
+        template_action = self.path.rsplit("/", 1)[-1]
+        template_edit = self.path in {"/hero-builder/defaults", "/hero-builder/browse", "/hero-builder/activate"}
+        if self.path not in paths and not template_edit:
             self.send_error(404)
             return
         port = self.server.server_address[1]
         legacy = self.path == "/hero-builder/equip"
-        supported = ("1", "2") if legacy else ("3", "4")  # 4: overlay with template library; no templates here
+        supported = ("1", "2") if legacy else ("4",) if template_edit else ("3", "4")
         if (self.headers.get("Host") != f"127.0.0.1:{port}" or self.headers.get("Origin") is not None
                 or self.headers.get("X-NR-Hero-Builder") not in supported):
             self.hero_reply(403, "Open Hero Builder in the Nightreign overlay.")
@@ -910,14 +913,19 @@ class _Handler(BaseHTTPRequestHandler):
                               strict_parsing=True, max_num_fields=4)
             edit_slot = legacy or self.path == "/hero-builder/draft"
             expected = {"scope", "revision", "part", "donor"} if edit_slot else {"scope", "revision"}
+            if template_edit and template_action != "defaults":
+                expected.add("index")
             if set(fields) != expected or any(len(values) != 1 for values in fields.values()):
                 raise ValueError("Invalid Hero Builder form fields.")
             scope, revision = fields["scope"][0], fields["revision"][0]
-            if edit_slot:
+            if template_edit:
+                result = api.template_action(scope, revision, template_action, int(fields.get("index", ["0"])[0]))
+            elif edit_slot:
                 edit = api.equip if legacy else api.edit_draft
                 result = edit(scope, revision, fields["part"][0], fields["donor"][0] or None)
             else:
-                result = api.finish_draft(scope, revision, apply=self.path == "/hero-builder/apply")
+                result = api.finish_draft(scope, revision, apply=self.path == "/hero-builder/apply",
+                                          library=self.headers.get("X-NR-Hero-Builder") == "4")
         except StaleSelection as e:
             self.hero_reply(409, str(e))
         except ValueError as e:
@@ -930,7 +938,13 @@ class _Handler(BaseHTTPRequestHandler):
     def hero_state_reply(self, snapshot):
         # First-generation panels only understand the original keys. They still
         # display the location message and their POST goes through the same guard.
-        if self.headers.get("X-NR-Hero-Builder") not in ("2", "3", "4"):
+        version = self.headers.get("X-NR-Hero-Builder")
+        if version == "4" and self.headers.get("X-NR-Expedition-Draft") == "1":
+            snapshot = snapshot.replace("\naccess\taway\n", "\naccess\tdraft\n")
+        if version != "4":
+            snapshot = "".join(line for line in snapshot.splitlines(keepends=True)
+                               if not line.startswith(("templates\t", "template_summary\t", "next_launch\t", "target_actor\t")))
+        if version not in ("2", "3", "4"):
             snapshot = "".join(line for line in snapshot.splitlines(keepends=True) if not line.startswith("access\t"))
         self.hero_reply(200, snapshot)
 
@@ -1007,12 +1021,24 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
+class _PageServer(ThreadingHTTPServer):
+    # On Windows HTTPServer's SO_REUSEADDR lets two companions accept edits for
+    # different slots on the very same address. Reserve the overlay port instead.
+    allow_reuse_address = not hasattr(socket, "SO_EXCLUSIVEADDRUSE")
+    allow_reuse_port = False
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def start() -> Optional[str]:
     """Start the page server once; returns its URL (None if the port is taken)."""
     global _server
     if _server is None:
         try:
-            _server = ThreadingHTTPServer(("127.0.0.1", PORT), _Handler)
+            _server = _PageServer(("127.0.0.1", PORT), _Handler)
         except OSError:
             return None
         threading.Thread(target=_server.serve_forever, name="nightreign-map", daemon=True).start()

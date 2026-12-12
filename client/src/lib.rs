@@ -12,6 +12,13 @@
 
 mod credit;
 mod overlay;
+mod trial_skills;
+mod claw_contact;
+mod family_slots;
+mod cocktail_hud;
+mod sword_motion;
+mod trance_hit;
+mod necromancy;
 mod prologue;
 
 use std::collections::HashMap;
@@ -2482,6 +2489,9 @@ fn main_thread() {
 
     let port = cfg.port;
     let allow_write = cfg.allow_write;
+    if allow_write && trial_skills::is_trial(&std::env::var("NIGHTREIGN_AP_HERO_TRIAL_NONCE").unwrap_or_default()) {
+        std::thread::spawn(trial_skills::apply_at_boot);
+    }
     ITEM_DROP_ON.store(cfg.item_drop, Ordering::SeqCst);
     std::thread::spawn(move || http_server(port, allow_write));
     if allow_write {

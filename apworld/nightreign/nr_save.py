@@ -21,7 +21,7 @@
 # set_current_hero, which makes a seed save start as the seed's starting Nightfarer (CharaInitParam row and the
 # equipped default kit in the saved PlayerGameData; the project's own finding).
 # Addition (0.0.123, from staging/shippable-template, live PASS 2026-11-28: the rebound template loaded as
-# "Nightfarer" on JP's main account): the shippable base template (SteamID placeholder, neutral name) and rebind(),
+# "Nightfarer" in the Hold): the shippable base template (SteamID placeholder, neutral name) and rebind(),
 # which writes the player's SteamID64 into every location, as EonaCat's transfer does.
 #
 # SAFETY: this module never opens a file whose name starts with NR0000 (the vanilla save). clean_vanilla_slot only
@@ -45,7 +45,7 @@ ENTRY_COUNT = 14            # USER_DATA000..013
 CHAR_SLOTS = range(0, 10)   # USER_DATA000..009
 USER_DATA_INDEX = 10        # USER_DATA010: account/profile data, holds the SteamID at +0x08
 SLOT_PLAIN_SIZE = 1048608   # decrypted size of a character slot (stored size 1048624 = IV + this)
-# Slot bookkeeping in the decrypted USER_DATA010 (and the copy in USER_DATA011), found by diffing JP's AP saves.
+# Slot bookkeeping in the decrypted USER_DATA010 (and the copy in USER_DATA011), for the active character.
 ACTIVE_OFF = 0x1958         # 10 bytes, 1 = slot occupied
 SUMMARY_OFF = 0x1962        # 10 profile-summary records (start with a UTF-16 name)
 SUMMARY_STRIDE = 0x290
@@ -784,6 +784,53 @@ def _kit_edits(s: Save, slot: int, pgd: int, src_hero: int, hero: int):
     return edits, f"kit set to {HERO_NAMES[hero - 1]}'s default ({changed} slots changed)"
 
 
+def _finale_default_art(s, slot, cur, borrowers):
+    """Restore only the stock art slot of a saved borrower with a retained Finale prop."""
+    row = cur["row"]
+    actor = cur["hero"]
+    if not actor or actor == 4 or HERO_NAMES[actor - 1] not in borrowers:
+        return row, [], "character has no borrowed Finale to restore"
+    pgd = cur["pgd"][0]
+    buf = bytes(s.entries[slot].plain)
+    item_offset = pgd + CHRASM_IDS_OFF + 7 * 4
+    old_item, = struct.unpack_from("<i", buf, item_offset)
+    if old_item != default_kit(4)[7]:
+        return row, [], "art slot has no Finale prop"
+    # Confirmed against CharaInitParam for every playable stock garb, including Revenant's extra row.
+    garb_offset = row - default_row(actor)
+    if garb_offset not in (0, 10, 20, 30, 50, 60) and (actor, garb_offset) != (6, 70):
+        raise SaveError(f"unverified stock art for character row {row}")
+    if len(cur["pgd"]) != 1 or cur["hero_byte"] != actor or cur["summary_hero"] != actor:
+        raise SaveError("saved character identity is ambiguous")
+    handles = struct.unpack_from("<32I", buf, pgd + CHRASM_HANDLES_OFF)
+    handle = handles[7]
+    index, = struct.unpack_from("<i", buf, pgd + _CHRASM_INDICES + 7 * 4)
+    count, = struct.unpack_from("<I", buf, pgd + _INVENTORY_START - 4)
+    pos = index - _INVENTORY_BASE_INDEX
+    if not (0 <= pos < count <= 384 and _gaitem_type_bits(handle) == 0 and handles.count(handle) == 1):
+        raise SaveError("equipped Finale inventory slot is ambiguous")
+    inv = pgd + _INVENTORY_START + pos * _INVENTORY_ROW.size
+    if _INVENTORY_ROW.unpack_from(buf, inv)[:2] != (handle, 1):
+        raise SaveError("equipped Finale inventory handle does not match")
+    record = struct.pack("<II", handle, old_item)
+    offset = buf.find(record, 0, pgd)
+    if offset < 0 or offset % 4 or buf.count(struct.pack("<I", handle), 0, pgd) != 1:
+        raise SaveError("equipped Finale weapon record is ambiguous")
+    stock_item = default_kit(actor)[7]
+    if stock_item == -1:
+        # Executor's stock art slot is empty. Remove its single inventory entry using the
+        # same hole-preserving representation as _wylder_special_slot. Keep the dormant record.
+        if (buf.count(struct.pack("<I", handle)) != 3 or
+                _INVENTORY_ROW.unpack_from(buf, inv)[3:] != (0, 0)):
+            raise SaveError("cannot safely detach the equipped Finale inventory entry")
+        changes = [(inv, bytes(_INVENTORY_ROW.size)), (pgd + _INVENTORY_START - 4, struct.pack("<I", count - 1)),
+                   (pgd + _CHRASM_INDICES + 28, struct.pack("<i", -1)), (item_offset, struct.pack("<i", -1)),
+                   (pgd + CHRASM_HANDLES_OFF + 28, bytes(4))]
+        return row, [(slot, off, data) for off, data in changes], "restored empty ultimate art slot"
+    native = struct.pack("<I", stock_item)
+    return row, [(slot, item_offset, native), (slot, offset + 4, native)], "restored stock ultimate art prop"
+
+
 def _hero_edits(s: Save, slot: int, hero: int, row: Optional[int], equipment: bool = True):
     """(row, [(entry index, offset, bytes)], kit note) that make the slot's Nightfarer `hero`. Nothing is applied."""
     pgds = find_pgd(s, slot)
@@ -905,6 +952,17 @@ def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], he
         return HeroResult("refused", f"hero must be 1..{len(HERO_NAMES)}")
     if not 1 <= hero <= len(HERO_NAMES):
         return HeroResult("refused", f"hero must be 1..{len(HERO_NAMES)}")
+    return _update_hero_save(path, roots, game_running, hero, backups, include_bak, equipment, require_kit, exts)
+
+
+def restore_finale_props(path, roots, game_running, borrowers) -> HeroResult:
+    """Reconcile Return to defaults with the current actor in each solo AP save."""
+    return _update_hero_save(path, roots, game_running, None, 1, True, False, False, ("sl2",),
+                             frozenset(borrowers))
+
+
+def _update_hero_save(path, roots, game_running, hero, backups, include_bak, equipment, require_kit, exts,
+                      borrowers=None):
     roots = list(roots)
     try:
         main = guard_save_path(path, roots, exts)
@@ -929,7 +987,10 @@ def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], he
             cur = current_hero(before, slot)
             previous = cur["hero"] if previous is None else previous
             edited = Save(raw, f.name)
-            row, edits, kit_note = _hero_edits(edited, slot, hero, None, equipment)
+            if borrowers is not None:
+                row, edits, kit_note = _finale_default_art(edited, slot, cur, borrowers)
+            else:
+                row, edits, kit_note = _hero_edits(edited, slot, hero, None, equipment)
             if require_kit and kit_note.startswith("kit left as is"):
                 return HeroResult("unsupported", f"{HERO_NAMES[hero - 1]}: {kit_note}", hero=hero,
                                   previous=cur["hero"])
@@ -941,11 +1002,11 @@ def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], he
             for idx, off, data in edits:
                 edited.entries[idx].plain[off:off + len(data)] = data
             new = edited.build()
-            verify_hero(before, Save(new, f.name), slot, hero, row, edits)
+            verify_hero(before, Save(new, f.name), slot, row_hero(row), row, edits)
             plans.append((f, sig, raw, (before, slot, row, edits, new)))
     except (SaveError, OSError, ValueError, struct.error) as e:
         return HeroResult("refused", str(e))
-    name = HERO_NAMES[hero - 1]
+    name = HERO_NAMES[hero - 1] if hero is not None else "stock ultimate art"
     if all(p[3] is None for p in plans):
         return HeroResult("already_set", f"already {name}", hero=hero, row=row_main, previous=previous,
                           files=[str(f) for f, *_ in plans])
@@ -966,7 +1027,7 @@ def set_current_hero(path, roots: Iterable, game_running: Callable[[], bool], he
             written.append((f, raw))
             before, slot, row, edits, new = edit
             _write_atomic(f, new)
-            verify_hero(before, Save(f.read_bytes(), f.name), slot, hero, row, edits)
+            verify_hero(before, Save(f.read_bytes(), f.name), slot, row_hero(row), row, edits)
     except Exception as e:  # put every file already replaced back, byte for byte
         problems = []
         for f, raw in written:
@@ -1176,8 +1237,7 @@ def rebind(template, steamid64: int, out, overwrite: bool = False, with_bak: boo
 def rebind_save(path, roots: Iterable, game_running: Callable[[], bool], steamid64: int,
                 exts: Iterable[str] = ("sl2",)) -> RebindResult:
     """A player's own AP save (not the placeholder template) bound in place to steamid64, with its .bak: every 8-byte
-    record of its current SteamID becomes the new one (replace_sid; Claude 1's manual fix on PC 1, 2026-11-29: a
-    co-op save copied from the main account's template failed to load on the spare account). Only NR_AP_*.<ext> names
+    record of its current SteamID becomes the new one (replace_sid). Only NR_AP_*.<ext> names
     in roots (guard_save_path), never while the game runs. Each changed file is kept as <name>.pre-rebind, rebuilt,
     re-read and verified (same slots, no old SteamID left); on failure every file is put back."""
     try:

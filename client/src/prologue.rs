@@ -14,7 +14,6 @@
 //!
 //! Prototyped in Python on the stock exe (staging/coop/tools/prologue_sim.py): all four entry patterns unique on
 //! disk, no relocated bytes in their windows, all detour kinds accepted, edits and body changes refused.
-//! THIS FILE HAS NOT BEEN COMPILED: Rust is on build-node.
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};

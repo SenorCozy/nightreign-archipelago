@@ -86,9 +86,9 @@ def test_identity_created_once_and_reused():
 def test_identity_damaged_file_gets_new_id_keeps_name():
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "coop_identity.json"
-        p.write_text('{"player_id": "bad", "name": "JP", "named": true}', encoding="utf-8")
+        p.write_text('{"player_id": "bad", "name": "Alex", "named": true}', encoding="utf-8")
         a = coop.load_identity(p, token_hex=hexes("0123456789ab"))
-        assert a["player_id"] == "0123456789ab" and a["name"] == "JP" and a["named"]
+        assert a["player_id"] == "0123456789ab" and a["name"] == "Alex" and a["named"]
         p.write_text("{not json", encoding="utf-8")
         assert coop.valid_player_id(coop.load_identity(p, token_hex=hexes("abcdefabcdef"))["player_id"])
 
@@ -722,7 +722,7 @@ def test_party_don_rating_counts_each_run_once():
 
 
 def test_party_don_rating_takes_the_best_member_result():
-    # D30 (JP): members' expeditions can end differently under Seamless (2026-11-28: one failed alone, one played on).
+    # D30: members' expeditions can end differently under Seamless (2026-11-28: one failed alone, one played on).
     # The party counts the best result, whatever order the entries reach the server in.
     dn = {"ratings": [0, 1000, 2000, 3000], "start_depth": 3, "loss_penalty": "vanilla"}
     for order in ("ab", "ba"):
@@ -918,7 +918,7 @@ def test_build_gate_against_party_online_only():
                       "build": {**BUILD, "world_version": "0.0.100"}}}
     a.cache[coop.key(T, S, "players")] = players
     v, why = a.gate(sd)
-    # JP 21:15: another player's different build is a WARNING (it never pauses the player who is right)
+    # another player's different build is a WARNING (it never pauses the player who is right)
     assert v == "warn" and len(why) == 1 and "Bob" in why[0] and "DLL" in why[0] and "d1" in why[0]
     players[B_ID]["build"] = {**BUILD, "ap_version": "0.6.7"}
     a.build["ap_version"] = "0.6.8"

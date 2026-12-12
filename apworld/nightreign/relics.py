@@ -66,7 +66,7 @@ def resolve_deep_shell(colour: int, n: int, k: int, dlc: bool) -> int:
 
 
 def rules_error(shell, pairs: List[tuple], dlc: bool) -> Optional[str]:
-    """relic_mode relic_builder_rules: could the game roll this relic? Port of Astra's reference validator
+    """relic_mode relic_builder_rules: could the game roll this relic? Port of reference validator
     (tools/relic_loadout_rules.py relic_error): pairs = 3 (positive, curse) tuples in roll order (None = empty);
     every slot the game would fill is filled, each positive comes from a slot table with positive weight, Deep cursed
     slots carry a curse from their curse table, no two effects share a compatibility group.
@@ -265,7 +265,7 @@ class RelicBuilder:
             "groups": groups,
             "all_groups": RELIC_GROUPS,
             "shells": shells,
-            # 5th field (0.0.88, Astra 35): 1 = the effect doesn't stack with itself across equipped relics
+            # 5th field (0.0.88, ): 1 = the effect doesn't stack with itself across equipped relics
             "effects": [[eid, label, group, compat, int(eid in NO_SELF_STACK)]
                         for eid, (label, group, compat) in RELIC_EFFECTS.items() if eid in allowed],
             "curses": [[eid, name] for eid, name in sorted(CURSES.items())],

@@ -4,8 +4,9 @@ from Options import Choice, Range
 
 
 class HeroRebuildCost(Choice):
-    """Unlimited permits free changes. Token grants the first changed build free, then spends one
-    Hero Rebuild Token per changed build applied in the Hold. Requires Hero Builder."""
+    """Only used with Hero Builder on.
+    Unlimited: change your build as often as you like.
+    Token: the first changed build is free, then each changed build you apply in the Hold costs one Hero Rebuild Token."""
     display_name = "Hero Rebuild Cost"
     option_unlimited = 0
     option_token = 1
@@ -13,8 +14,10 @@ class HeroRebuildCost(Choice):
 
 
 class HeroRebuildTokenSource(Choice):
-    """AP items puts rebuild tokens in the multiworld. Bazaar guarantees a finite supply at the Small Jar
-    Bazaar for bazaar_ap_price Murk each. Both enables both sources. Requires token rebuild costs."""
+    """Only used with Hero Rebuild Cost set to Token.
+    Archipelago items: tokens are in the multiworld.
+    Small Jar Bazaar: a fixed supply sold at the Bazaar for Small Jar Bazaar AP Item Price each.
+    Both: both sources."""
     display_name = "Hero Rebuild Token Source"
 
     @classmethod
@@ -27,7 +30,7 @@ class HeroRebuildTokenSource(Choice):
 
 
 class HeroRebuildTokenCount(Range):
-    """How many additional Hero Rebuild Tokens to place in the multiworld when using AP items or both sources."""
+    """Only used when tokens come from Archipelago items. How many extra tokens go into the multiworld."""
     display_name = "Hero Rebuild Tokens in Multiworld"
     range_start = 1
     range_end = 30
@@ -35,9 +38,9 @@ class HeroRebuildTokenCount(Range):
 
 
 class HeroRebuildBazaarStock(Range):
-    """How many Small Jar Bazaar AP listings to reserve for your own rebuild tokens. Creates enough listings
-    when bazaar_ap_items is smaller. Each sells one token once at bazaar_ap_price and follows the seed's
-    progressive Bazaar stock setting."""
+    """Only used when tokens are sold at the Small Jar Bazaar. How many Bazaar AP listings are kept for your
+    tokens. Extra listings are added if Small Jar Bazaar AP Items is lower. Each sells one token once and follows Small
+    Jar Bazaar Hidden Listings."""
     display_name = "Hero Rebuild Tokens in Bazaar"
     range_start = 1
     range_end = 3

@@ -14,10 +14,11 @@ os.environ.update(AP_TEST_WORLDS="generic", SKIP_REQUIREMENTS_UPDATE="1")
 import Utils
 Utils.user_path.cached_path = Utils.local_path()
 import worlds
-worlds.__path__.insert(0, str(ROOT / "apworld"))
+world = Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else ROOT / "apworld"
+worlds.__path__.insert(0, str(world))
 from worlds.nightreign import client, player_icons, shopap
 
-assert Path(client.__file__).resolve().is_relative_to(ROOT / "apworld")
+assert Path(client.__file__).resolve().is_relative_to(world)
 
 
 class MerchantBadges(unittest.TestCase):

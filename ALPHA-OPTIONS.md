@@ -1,85 +1,128 @@
-# Choosing a Nightreign campaign
+# Choosing your options
 
-Start with the mode, goal and the kind of rewards you want. Each player can customize their YAML before generation. The campaign sizes below were measured with the .131 player rules.
+There are a lot of options, but you only need the first five groups to make a seed. Everything after that is fine left alone.
 
-### Using Options Creator in 0.0.132
+In Archipelago Launcher, open **Options Creator** and choose **Elden Ring Nightreign**. Every option has help text that says what it does and when it's used. Options are locked in when the seed is generated, so changing them later means making a new seed.
 
-In Archipelago Launcher, open **Options Creator** and select **Elden Ring Nightreign**. The first four Nightreign sections cover the decisions most players should make before their first export.
+## A good first seed
 
-1. **Campaign and victory** sets what counts as a win, which modes you can enter, and whether you own the DLC.
-2. **Campaign size** sets the check budget and which checks that budget includes.
-3. **Starting character, expeditions and map** sets your first departure and how much the map reveals.
-4. **Armory rewards** sets whether gear can drop, whether one reward can unlock a themed kit, whether the world can add checks for gear, and whether equips cost Murk.
+This seed ends when you beat Heolstor and has about 80 checks. On a WebHost running this world, select **Short first seed (Heolstor, about 80 checks)**. On desktop, download **Short-First-Seed.yaml** from the release, change the player name and put it in the generator's **Players** folder. To enter the same settings in Options Creator, use these values:
 
-Continue to the check families or character build sections to choose activities. Open the catalog, slot, milestone and price sections when you want to tune a system you enabled. Experimental Hero Builder and co-op settings come near the end. The final **Advanced YAML settings** section lists four dictionary options. Desktop Creator 0.6.8 directs you to edit their values in the exported YAML.
-
-Export one YAML per player and give it to the host before generation. The ZIP also includes a starter YAML you can copy and edit. A fresh Creator form uses the world's defaults. The shipped starter and the four named web presets are separate starting points. Existing rooms retain the settings chosen at generation.
-
-### Major decisions, in review order
-
-| Order | Question for the seed designer | Choices and consequences |
+| Group | Option | Set it to |
 |---|---|---|
-| 1 | What campaign can the player enter? | Choose ordinary expeditions, ordinary plus Deep of Night, or Deep only. Decide DLC availability separately for expeditions, Nightfarers and map content. The starter YAML is offline solo, base game, ordinary expeditions. Shared-slot co-op is a separate experimental configuration outside the solo alpha test. |
-| 2 | What ends the campaign? | Ordinary goals include Heolstor, the seven base Nightlords, all seven plus Heolstor, the Everdarks plus Heolstor, or a chosen number of distinct bosses. Deep-only campaigns use wins, a win at a target depth, or a Nightlord checklist. The starter YAML asks for the seven base Nightlords plus Heolstor. |
-| 3 | How much play should a seed ask for? | Choose the goal and check families before setting a check budget. A larger pool gives players more discoveries. The goal determines when they can finish. Decide whether expedition checks belong to each Nightlord or share a global pool, and whether repeat victories on different Nightfarers count. The packaged Short preset targets 80 checks and Classic targets 200. The starter YAML has its budget off. Armory expansion can add expedition checks after budget trimming. |
-| 4 | What is available on the first departure, and what opens later? | Choose the starting Nightfarer and expedition, whether other Nightfarers are items, how Everdarks open, and how players access Shifting Earths. For Deep, choose fixed depth, depth unlock items, or a rating earned through play. Those produce different campaigns even with the same win goal. |
-| 5 | What actions deserve a check? | Choose the main activities: Nightlord wins, named field/night/Evergaol bosses, churches, map events, Shifting Earth objectives, Remembrances, expedition assignments, pickups, shops and orb cards. A named check pays for one particular encounter. A milestone pays at a specified lifetime total. An expedition assignment pays for an eligible action on a run. The same kill can satisfy more than one. |
-| 6 | What should finding an item feel like? | Decide the role of gear, Murk and progression in the pool. For the Armory choose individual finds, themed kits, or the mixture produced by fill mode with bundles enabled. Independently choose whether equipping unlocked gear is free or costs Murk for one expedition. Equipping unlocked gear is free by default. |
-| 7 | How much of the character build should AP control? | Vanilla starting gear, Armory additions, collectible skills or arts, relic crafting, vessels and Hero Builder offer different degrees of control. Decide whether level caps, skills or ultimates can gate basic combat. The starter YAML uses vanilla starting weapons and relics and leaves ability locks and Hero Builder off. Mixed abilities still need targeted live testing. |
-| 8 | How much should the game reveal, and how hard can required progression be? | Choose what the map reveals, from no markers through category, exact check, or item and recipient. Decide whether progression can require hard bosses and whether a church or set piece keeps its native reward alongside the AP check. The template shows full map information and keeps church flasks. A required difficult fight or a lost flask changes the experience more than a price adjustment. |
+| Campaign mode and victory | Goal | Heolstor only |
+| Campaign length | Check Budget | 80 |
+| Campaign length | Budget Nightlord Checks | 20 |
+| What counts as a check | Everdark Checks | Off |
+| What counts as a check | Remembrance Checks | Off |
+| Milestones and pickups | Field Boss Count Checks | 5 |
+| Milestones and pickups | Night Boss Count Checks | 3 |
 
-### Medium decisions once the campaign is set
+If you own Forsaken Hollows and want to use it, also turn on **Forsaken Hollows DLC** in the first group.
 
-| Area | What to settle |
+If you edit the YAML by hand, the same settings are:
+
+```yaml
+goal: heolstor
+check_budget: 80
+budget_nightlord_checks: 20
+everdark_checks: false
+remembrance_checks: false
+field_boss_count_checks: 5
+night_boss_count_checks: 3
+```
+
+## The five groups that matter most
+
+### 1. Game and content
+
+Do you own Forsaken Hollows, and which parts of it do you want? If you don't own it, leave it off.
+
+### 2. Campaign mode and victory
+
+**Campaign Mode** sets what kind of runs you play:
+
+| Mode | What you play |
 |---|---|
-| Armory catalog and carrying capacity | Choose weapons, goods and talismans, then family or rarity filters. Choose category-specific or shared slots, how many gear unlocks players start with, whether signature weapons can be replaced and whether free loadouts persist after an expedition. The player YAML keeps free selections across runs. Paid rentals reset after a run. |
-| Armory reward distribution | `armory_pool_mode: fill` aims for a Murk percentage. `counts` samples configured quantities per gear category. `all` includes the whole eligible selection and needs enough room. `armory_bundles` groups gear after catalog selection. `armory_check_expansion` controls how many expedition checks generation may add. |
-| Expedition routing | Choose fresh or repeatable layouts, which spots are eligible for assignments, how many assignments a run offers and whether unlocks get priority. Decide how castle basement and rooftop encounters fit the route. |
-| Merchants and orbs | Treat ordinary stock purchase checks, dedicated AP shop listings and boss-orb reward cards as three choices. Decide which merchants participate and whether orb cards can carry progression. Dedicated AP listings can be configured separately from ordinary purchase checks. |
-| Map objectives and milestones | Select which Shifting Earth objectives, Libra events and Remembrance fights count. Decide which objectives add, replace or later restore native rewards. Choose milestone tracks and whether a night boss also advances the field-boss count. |
-| Deep of Night | Choose start and maximum depth, which depth/win milestones give checks, and whether the checklist includes Everdarks. For rating-based seeds, set loss penalties and depth-floor protection. |
-| Hold progression and crafting | Choose how Remembrance chapters, garbs and vessels open. For relic crafting, choose allowed effects and how extra builds are earned. For Hero Builder, choose available parts and whether an individual ability can arrive before its Nightfarer. |
+| Expeditions only | Normal expeditions |
+| Expeditions and Deep of Night | Both. Deep of Night opens when you find its item. Beating a Nightlord there counts the same as beating them in an expedition |
+| Deep of Night only | Every run is Deep of Night. It has its own goals. Experimental |
 
-### Minor tuning after a test seed feels right
+**Goal** sets how you win. From shortest to longest, roughly:
 
-- **Payouts and prices.** Murk per cache, AP listing prices, rental prices by rarity, relic-build cost, and Sigils per reward. Revisit affordability after changing the proportion of Murk Caches.
-- **Frequency and stock.** Orb offer chance and card count, merchant listings per shop, pickup milestone counts, and which fraction of churches carry or replace rewards.
-- **Thresholds.** Exact field-boss, night-boss, flask, rise and Evergaol totals; enemy kills per milestone; early level-unlock allowance for seeds using level caps.
-- **Convenience and hints.** Skip tutorial, hint Bazaar items on inspection, and fine-tune what formidable encounters reveal. DeathLink is a separate opt-in for a multiworld.
+| Goal | You need to beat |
+|---|---|
+| Defeat a number of bosses | However many you choose |
+| Heolstor only | Heolstor |
+| All base Nightlords | The seven base Nightlords |
+| All base Nightlords, then Heolstor | Those seven, then Heolstor. This is the default |
+| All Everdark Sovereigns, then Heolstor | Every Everdark Sovereign, then Heolstor |
 
-### Armory bundles at the same check count
+Deep of Night only uses **Deep of Night Goal** instead: win a number of runs, win at a certain depth, or beat every Nightlord on a list. Deep of Night picks its Nightlords at random, so the list can take a long time.
 
-One check is one AP location. It can send one bundle containing several permanent gear unlocks. In fill mode the generator splits pieces out of larger kits when it needs more individual rewards to reach the Murk target. Themed kits and individual finds can therefore coexist in the same seed.
+### 3. Campaign length
 
-Packaged .131 single-player YAML, generator seed 20261206, same campaign goal and base checks, 15% Murk target in fill mode. The gear columns count placed reward items. Starting gear and other AP items are outside those columns. A repeat on the packaged .132 world confirmed 363 checks for both the starter and bundled fill with expansion at zero, with 344 and 54 Murk Caches respectively. Both rooms generated and passed the beatability check.
+**Check Budget** is the main control. Set it to the number of checks you want, and the seed trims down to about that many. Leave it at 0 to keep everything you turned on.
 
-| Armory setup | Checks | Kit rewards | Individual gear rewards | Murk Caches |
-|---|---:|---:|---:|---:|
-| Off (current player template) | 363 | 0 | 0 | 344 |
-| Fill, individuals, expansion 0 | 363 | 0 | 286 | 54 |
-| Fill, bundles, expansion 0 | 363 | 91 | 195 | 54 |
-| All, bundles, expansion 0 | 363 | 91 | 0 | 249 |
-| Fill, bundles, expansion 100 | 454 | 91 | 272 | 68 |
-| Fill, individuals, expansion 100 | 661 | 0 | 539 | 99 |
+More checks means more to find. It doesn't change what you need to beat.
 
-In the 363-check bundled fill run, the 91 kits contained 344 gear unlocks. The other 195 arrived individually. One Nox Armory reward unlocked Ant's Skull Plate, Nox Flowing Hammer and Nox Flowing Sword together. In the bundled all run, all 539 placed gear unlocks arrived through 91 kits, so gear drops were less frequent and Murk drops more frequent. All six generations passed the generator's beatability check. These are generator results for one seed. The live ArmoryPages test covered selecting individual unlocked weapons, reconnecting and expedition delivery.
-
-**Proposed starter Armory settings.** Enable the Armory, keep free equips, use fill with themed bundles, and set Armory check expansion to zero. This gives the starter campaign both memorable kit rewards and frequent gear discoveries. Players can opt into this setup when generating a seed.
-
-### Generated campaign sizes
-
-Packaged .131, solo, generator seed 20261206. Counts below are AP locations. They measure available checks, independently of how many the player needs to finish the goal. All listed configurations generated and passed the generator's beatability check.
-
-| Configuration | Checks |
+| Setup | Checks |
 |---|---:|
-| Deep only, fixed Depth 1, one-win goal and one win check, optional tracks off | 1 |
-| Ordinary expeditions, base game, one-boss goal, optional checks off | 8 |
-| Compact ordinary seed with an eight-check expedition pool and a budget of 30 | 30 |
-| Short web preset | 80 |
-| Current starter YAML | 363 |
-| Classic web preset (200 budgeted + 174 Remembrance checks outside its budget) | 374 |
-| Everything web preset | 494 |
-| Everything plus DLC, Remembrance fights, purchase checks for garbs and merchants, three of each pickup check, and Armory fill with themed bundles and expansion 100 | 688 |
-| Same large configuration with all eligible Armory entries placed individually and expansion 100 | 1,227 |
+| The first seed above | 80 |
+| Default settings | 363 |
+| Default settings plus Armory with themed bundles and 100% check expansion | 454 |
 
-Outside Deep-only mode the eight base boss locations are always present. Deep-only also generated an archive with zero checks and an accessibility warning when its last win check was disabled. This is a degenerate setup. The budget slider spans 0–1,000. Zero disables trimming, some checks are retained regardless of budget, and Armory expansion can add checks afterward. The 1,227-check seed is a verified example rather than an exhaustive maximum; it uses the Everything preset's ordinary milestone settings.
+**Expedition checks** are extra rewards placed around the map during runs. If you use a budget, **Budget Nightlord Checks** sets how many there are. If you don't, use **Expedition Checks**.
+
+### 4. Your start
+
+Choose your first Nightfarer and whether the others are items you have to find. You can also randomize your first expedition and starting weapon. Those two are experimental.
+
+### 5. Features
+
+These are the big optional systems:
+
+| Feature | What it adds |
+|---|---|
+| Armory | Find weapons, talismans and items, then bring them on expeditions |
+| Relic Mode | Build your own relics instead of relying on the ones you're given. Experimental |
+| Hero Builder | Mix abilities, movement and looks from different Nightfarers. Mixed builds need [extra tools](player/PLAY.md#hero-builder). Experimental |
+
+**Turning on the Armory?** Turn on **Themed Armory Bundles** too, so some checks give you a whole kit. Set **Armory Check Expansion** to 0 unless you want the Armory to make the seed longer.
+
+## Everything else
+
+| If you want to... | Look in |
+|---|---|
+| Turn types of checks on or off | What counts as a check |
+| Show more or less on the map, or make important items harder to reach | Difficulty and routing |
+| Lock skills, ultimates or Remembrances behind items | Character progression |
+| Get checks for totals, such as 10 field bosses | Milestones and pickups |
+| Buy Archipelago items from shops | Merchants, Bazaar and orb cards |
+| Change church flasks and Shifting Earths | Churches, Shifting Earths and events |
+| Limit which gear appears, or make it cost Murk | Armory rules and rentals, Armory catalog and slots |
+| Change how many relics you can build | Relic Builder |
+| Set how Deep of Night depth works | Deep of Night depth and rewards |
+| Choose which parts Hero Builder can mix | Hero Builder |
+| Play one slot with friends, or share deaths | Co-op and DeathLink |
+
+The last group, **Advanced YAML settings**, can only be changed by editing the exported file.
+
+## Options that need extra setup
+
+Leave these alone unless you've done the setup for them. Each one is covered under **Optional helpers** in the [setup guide](player/PLAY.md#optional-helpers-for-the-bazaar-menu-and-seeded-layouts), except Hero Builder and co-op, which have their own sections.
+
+| Option | Needs |
+|---|---|
+| Small Jar Bazaar AP Items | esdtool, then `/buildmods` |
+| Pinned Map Layouts: Same layout per expedition | NightreignRandomizerHelper.dll |
+| Shifting Earth Objective Rewards that replace the normal reward | `/buildmods`, plus esdtool for the Crater anvil |
+| Night Boss Flask Role with replaced rewards | `/buildmods` |
+| Hero Builder mixed builds | Windows x64 .NET 10 runtime and .NET Framework 4.x. Install.bat supplies the Smithbox libraries. |
+| Co-op | Seamless Co-op on every PC |
+
+## Tips
+
+- **Deep of Night, win at a depth:** with Fixed depth, set Starting Depth to at least your target. Otherwise generation stops and tells you what to change.
+- **More Armory gear than checks:** set Armory Reward Pool to Fill to Murk target. It picks gear to fit the seed. Everything selected can run out of room.
+- **Playing with other games:** field boss, night boss, church and event checks mostly depend on what the map rolls, so they never hold items anyone needs to finish.

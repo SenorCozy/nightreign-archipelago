@@ -1,4 +1,4 @@
-"""Rules-on relic builder (relic_mode: relic_builder_rules). Generated from Astra's tools/relic_rules.json
+"""Rules-on relic builder (relic_mode: relic_builder_rules). Generated from tools/relic_rules.json
 (tools/build_relic_rules.py, the game's relic shell / slot tables). The four shells the builder offers (Burning 102,
 Drizzly 111, Luminous 120, Tranquil 129) draw all three slots from the same tables (300 / 200 / 100)."""
 

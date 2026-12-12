@@ -1,5 +1,5 @@
 """Set-piece "replaced" roles (set_piece_roles): a seed-specific me3 package built on the PLAYER's machine from their
-own game files (nothing game-derived ships). Core patching by Astra (tools/build_setpiece_override.py, task 17): the
+own game files (nothing game-derived ships). Core patching (tools/build_setpiece_override.py, task 17): the
 reviewed vanilla event / talk files are patched so a replaced favor is granted by an AP entitlement flag instead of the
 physical pickup (Woods 69781, Mountaintop 69782, Great Hollow 69783), Noklateo's revive pickup grants nothing, and the
 Crater anvil's first use is a receipt that then leads to ordinary smithing. Inputs are checked against the reviewed
@@ -33,7 +33,7 @@ ESD = "t701006000"
 FAVORS = {"woods": (7603, 6999200, 9192, 3, 69781),
           "mountaintop": (7601, 6999300, 9193, 4, 69782),
           "hollow": (7604, 6999610, 9195, 13, 69783)}
-# Night-boss flask "replaced" (Astra task 36): event -> (zero-based instruction indices of the 2004[86] flask
+# Night-boss flask "replaced" (): event -> (zero-based instruction indices of the 2004[86] flask
 # charge, semantic SHA-256 of the whole original instruction stream). Each charge becomes a zero-argument label
 # (1014[00] / 1014[01]): same count, offsets and refills; 2004[87] Refill Estus right after stays.
 NIGHT_FLASK = {"night1": (1303, (3, 8), "5ce896b6fa252546170709bd45cb31cc7de1ca28e15604a5402f6926101e41d0"),
@@ -43,7 +43,7 @@ REPEAT_GATES = {"crater": ("Set Piece: Crater Legendary Anvil", 69791),
                 "noklateo": ("Set Piece: Noklateo Revive", 69792),
                 "night1": ("Day 1 Night Boss: Flask Charge", 69793),
                 "night2": ("Day 2 Night Boss: Flask Charge", 69794)}
-# Noklateo Revive as an AP item (0.0.88, Astra task 34): flags in the AP-reserved 69780 decade. The client raises
+# Noklateo Revive as an AP item (0.0.88, ): flags in the AP-reserved 69780 decade. The client raises
 # REQUEST for one outstanding receipt; event 69787 grants the Noklateo favor (6999100) once the expedition is under
 # way (7500), nothing is armed, the favor isn't already there and the player is alive, then ARMED on / REQUEST off.
 # Event 69788 is the spend witness: ARMED and the revive's own effect 6999101 (vanilla common 1181 grants it when
@@ -62,7 +62,7 @@ REVIVE_EVENTS = (69787, 69788, 69789)
 NOKLATEO_FAVOR, NOKLATEO_REVIVED = 6999100, 6999101
 # Persist between map loads. The reviewed OFF -> ON transition of 7500 starts a new attempt.
 REVIVE_READY, REVIVE_NEW_ATTEMPT, REVIVE_HOLD_EVENT = 69795, 69796, 69797
-# AP shop placeholder cleanup (after 0.0.93; JP's live 0.0.93 report): buying an AP listing hands the player the placeholder
+# AP shop placeholder cleanup (after 0.0.93; 0.0.93): buying an AP listing hands the player the placeholder
 # goods row (60-68: Castle 60-62, Shelter 63-65, Bazaar / Wandering Merchant 66-68). The purchase itself already set
 # the listing's stock flag (= the AP location flag), so the leftover item has no job: it showed "Archipelago Item",
 # couldn't be used, could be dropped, picked up again and kept across a relaunch. One event per goods id removes

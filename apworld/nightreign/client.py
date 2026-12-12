@@ -180,6 +180,7 @@ MURK_PER_CACHE = 3000  # default when slot_data has no murk_cache_amount (seeds 
 # ability_locks: which end of the cooldown counter means "not ready" is unverified; these are the holds used until
 # confirmed live (change per seed with /abilitymode skill zero|max, /abilitymode ult zero|max).
 ABILITY_HOLD_DEFAULT = {"skill": "flag", "ult": "zero"}  # both live-verified 2026-11-21
+STOCK_HERO_NONCE = "0" * 64  # The DLL echoes this marker for an explicitly stock launch.
 # WorldMapPointParam (row id = POI slot): u32 word holding variationIconId (low u16) at this byte offset
 # (Paramdex NR def via tools/paramdef_offsets.py). Used by the experimental /markers command.
 MARKER_OFF = 0x54
@@ -208,7 +209,7 @@ def hidden_formidable(ctx, spot: dict) -> bool:
             and spot.get("tier") == "H" and spot.get("slot") not in tier_data.CASTLE_ROOF_SLOTS)
 
 def spot_label(ctx, spot: dict, candidates=None) -> str:
-    """A bound spot's label; formidable_reveal: unmarked drops the "formidable" word (Astra's review)."""
+    """A bound spot's label; formidable_reveal: unmarked drops the "formidable" word."""
     if spot.get("kind") == "encounter":
         return exppool.encounter_objective(spot["count"], spot.get("hard", False),
                                            (ctx.slot_data or {}).get("exp_kinds", exppool.KINDS_ALL))
@@ -228,7 +229,7 @@ def spot_label(ctx, spot: dict, candidates=None) -> str:
 
 def poi_tiers(state: dict) -> None:
     """Tier of every map spot. Ambiguous layouts: "H" only when every candidate agrees, "?H" when some candidate
-    has a formidable boss there (hidden before the reveal, never promoted to a red rim: Astra's review, patterns
+    has a formidable boss there (hidden before the reveal, never promoted to a red rim: review, patterns
     2/12/17 put different red tiles on shared slots)."""
     cands = state.get("candidates") or []
     for poi in state.get("pois", []):
@@ -237,7 +238,7 @@ def poi_tiers(state: dict) -> None:
 
 
 def add_shifted_pois(state: dict, on, flag_locs: dict, checked, labels: dict) -> None:
-    """Shifting Earth runs (Astra's tools/shifted_*.tsv -> shifted_data): the terrain's fixed formidable bosses and its
+    """Shifting Earth runs (tools/shifted_*.tsv -> shifted_data): the terrain's fixed formidable bosses and its
     set pieces aren't map_data slots; add them so the map page / mini-map show them (live 2026-11-23: Noklateo was
     blank). Only when every candidate layout is the same Shifting Earth."""
     earths = {PATTERN_EARTH.get(c) for c in state.get("candidates") or []}
@@ -445,7 +446,7 @@ def save_folders() -> List[Path]:
 
 def save_dir() -> Optional[Path]:
     """The game's save folder: %APPDATA%\\Nightreign\\<steamid>\\ (the one holding NR0000.sl2). With several Steam
-    accounts on this PC (0.0.123: JP's main + a spare test account), the one Steam is logged into; None if that can't
+    accounts on this PC the one Steam is logged into; None if that can't
     be told (Steam not running): then /launch can't prepare the seed save and the New Game path applies."""
     dirs = save_folders()
     active = steam_active_account() if dirs else None
@@ -455,7 +456,7 @@ def save_dir() -> Optional[Path]:
     return match[0] if len(match) == 1 else None
 
 
-# First launch of a seed with no template (fresh PC 2026-11-28, staging/fresh-save-fix/NOTES.md): every save the game
+# First launch of a seed with no template: every save the game
 # creates for a new me3 savefile already holds the account's normal character in its first slot, and Continue loads
 # that copy. New Game writes a fresh character to the next empty slot; Continue loads that one afterwards.
 NEW_SEED_MESSAGE = ("New seed: at the title screen choose New Game (not Continue) to create this seed's Archipelago "
@@ -829,7 +830,7 @@ def set_seed_hero(path: Path, slot_data: dict, exts=("sl2",)):
 
 def load_state(name: str) -> dict:
     """Per-seed journal. A missing file is a fresh state; a damaged one falls back to the last good copy (.bak)
-    instead of silently resetting every journal (Astra's review 2026-11-23)."""
+    instead of silently resetting every journal."""
     p = INSTALL_DIR / "state" / f"{name}.json"
     for f in (p, p.with_suffix(".json.bak")):
         try:
@@ -980,7 +981,7 @@ def set_seamless_save_tag(tag: str) -> bool:
 def bind_seed_save(sdir: Path, name: str, ext: str, what: str) -> bool:
     """Bind a seed save this /launch prepared (sdir/name + .bak, an NR_AP_*.<ext> file) to the Steam account of its
     save folder. A save from another account (the player's own template or solo save made there, or a co-op save
-    brought from another PC) fails to load: "Failed to load save data" (live 2026-11-29, PC 1's spare account). True
+    brought from another PC) fails to load: "Failed to load save data". True
     when it belongs to this account (already, or now); False (and a warning) if it couldn't be bound. Never raises.
     what: how the messages name the file."""
     here = folder_steamid(sdir)
@@ -1295,16 +1296,16 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         return True
 
     def _cmd_launch(self, mode: str = "") -> bool:
-        """Start Nightreign with the current seed save. /launch hero-trial adds the selected developer action trial."""
+        """Start this slot with its selected Hero Builder template. /launch stock uses the default characters once."""
         ctx = self.ctx
-        if mode not in ("", "hero-trial"):
-            logger.error("Use /launch or /launch hero-trial.")
+        if mode not in ("", "stock", "hero-trial"):
+            logger.error("Use /launch to play your chosen build or /launch stock for default characters.")
             return False
         if not seed_id(ctx) or ctx.slot is None:
             logger.info("Connect to the room first, then /launch.")
             return False
-        if mode == "" and game_running():
-            logger.info("Nightreign is still running or closing. Wait for it to exit, then use /launch.")
+        if mode != "hero-trial" and game_running():
+            logger.info("Quit Nightreign to desktop, leave this client open, then enter /launch.")
             return False
         dll = INSTALL_DIR / "nr_ap_client.dll"
         me3 = find_me3()
@@ -1317,12 +1318,34 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                          "somewhere else, set NIGHTREIGN_AP_ME3 to the full path of me3.exe.")
             return False
         if _coop_seed(ctx):  # coop_mode: shared_slot seeds launch with Seamless Co-op (solo path below is unchanged)
-            if mode:
+            if mode == "hero-trial":
                 logger.error("Hero Builder trials are solo only; use /launch on a co-op seed.")
                 return False
             return self.launch_coop(ctx, context_save(ctx), dll, me3)
         from . import hero_package
         trial = None
+        if (ctx.slot_data or {}).get("hero_builder") and not mappage.start():
+            logger.error("Another program owns the Hero Builder port %s. Close the older Nightreign "
+                         "companion, keep this slot connected, then retry /launch.", mappage.PORT)
+            return False
+        finale_borrowers = set()
+        if not mode and (ctx.slot_data or {}).get("hero_builder"):
+            builder = getattr(ctx, "hero_builder", None)
+            if builder is None:
+                logger.error("Hero Builder is unavailable. Reconnect to load your build, or enter /launch stock.")
+                return False
+            try:
+                mode = builder.launch_choice()
+                if mode == "stock":
+                    with builder.lock:
+                        finale_borrowers = {
+                            recipe.get("movement") or builder.config["base"]
+                            for recipe in [builder.saved, *builder.budget.get("templates", [])]
+                            if recipe.get("ultimate") == "Duchess"
+                        } - {"Duchess"}
+            except (OSError, ValueError) as error:
+                logger.error("Could not load your saved hero: %s", error)
+                return False
         if mode == "hero-trial":
             try:
                 hero_package.require_game_closed()
@@ -1381,7 +1404,7 @@ class NightreignCommandProcessor(ClientCommandProcessor):
             else:
                 use_template = copy_template_to_seed(target)
                 # The player's own template may come from another Steam account on this PC: such a copy fails to
-                # load (live in co-op 2026-11-29, PC 1's spare account). Bind it here; on failure, New Game.
+                # load. Bind it here; on failure, New Game.
                 if use_template and helper:
                     bound = nr_save.rebind_save(target, [sdir], game_running_strict, folder_steamid(sdir), exts=(ext,))
                     if not bound.ok:
@@ -1458,6 +1481,15 @@ class NightreignCommandProcessor(ClientCommandProcessor):
                 logger.error(f"Hero Builder trial launch stopped: {e}")
                 return False
             packages += f'[[packages]]\nid = "nightreign-ap-hero-trial"\npath = {json.dumps(str(trial.package))}\n\n'
+        if (finale_borrowers and existing_plain and target and ext == "sl2"
+                and (ctx.slot_data or {}).get("data_profile", "vanilla") == "vanilla"):
+            from . import nr_save
+            repaired = nr_save.restore_finale_props(target, [sdir], game_running_strict, finale_borrowers)
+            if not repaired.ok:
+                logger.error("Could not restore the default ultimate art prop: %s", repaired.detail)
+                return False
+            if repaired.status == "set":
+                logger.info("Restored the default ultimate art prop.")
         profile.write_text(
             'profileVersion = "v1"\n'
             f'savefile = "{save}.sl2"\n\n'
@@ -1468,8 +1500,14 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         logger.info(f"Launching Nightreign (offline, save file {save}.{ext}) ...")
         child_env = os.environ.copy()
         child_env["NIGHTREIGN_AP_CREDIT_SCOPE"] = currency.scope(seed_id(ctx), getattr(ctx, "team", 0), ctx.slot)
+        # Only an Applied template that borrows Necromancy names its owner; every other launch clears it.
+        child_env.pop(hero_package.NECROMANCY_ENV, None)
         if trial:
             child_env[hero_package.NONCE_ENV] = trial.nonce
+            if trial.necromancy:
+                child_env[hero_package.NECROMANCY_ENV] = str(trial.necromancy)
+        elif mode == "stock":
+            child_env[hero_package.NONCE_ENV] = STOCK_HERO_NONCE
         else:
             child_env.pop(hero_package.NONCE_ENV, None)
         subprocess.Popen([me3, "launch", "-p", str(profile)], cwd=str(INSTALL_DIR), env=child_env,
@@ -1477,11 +1515,11 @@ class NightreignCommandProcessor(ClientCommandProcessor):
         ctx.hero_trial_ticket = trial
         ctx.last_launched_hero_trial = trial
         if trial:
-            logger.info("Hero Builder trial requested for %s. Confirm the model and each action in game.",
+            logger.info("Launching your Hero Builder template (%s).",
                         ", ".join(trial.applied_parts))
             if trial.movement_anchor:
-                logger.info("Experimental movement trial: manually choose the unlocked Nightfarer %s in Character "
-                            "Selection before checking the build.", trial.movement_anchor)
+                logger.info("After Continue, choose %s in Character Selection in the Roundtable Hold.",
+                            trial.movement_anchor)
         return True
 
     def _cmd_maketemplate(self) -> bool:
@@ -2100,7 +2138,7 @@ class NightreignContext(CommonContext):
             store = {}
         # A save for this seed is already here, but this PC's companion has never played it: it was copied from
         # another PC. Hold reward payouts until the player says /coop resume <old name> or /coop fresh, so the
-        # rewards already in that save aren't paid twice (JP 2026-11-28).
+        # rewards already in that save aren't paid twice.
         copied = self.coop_existing_save() if new_store else None
         if copied:
             store["resume_hold"] = copied
@@ -2193,7 +2231,7 @@ class NightreignContext(CommonContext):
         if not self.coop:
             return
         verdict, why = self.coop.gate(self.slot_data or {})
-        # Never START a pause mid-expedition (JP 21:15): warn now, pause once back in the Roundtable. A pause that is
+        # Never START a pause mid-expedition: warn now, pause once back in the Roundtable. A pause that is
         # already on stays on, and a fixed build resumes at once, wherever the player is.
         mid_run = self.coop.in_run() or bool(self.coop.store.get("deployed"))
         state = "ok" if verdict != "block" else ("block" if self.coop_blocked or not mid_run else "deferred")
@@ -2324,7 +2362,7 @@ class NightreignContext(CommonContext):
                     logger.info("Co-op: your last expedition ended while the companion was closed. The party's "
                                 "result is settled when everyone's expedition has ended (or anyone wins).")
         if not in_hold and (deployed or st.get("deployed") or self.coop.in_run()):
-            # L6 (live 2026-11-29): flag 9012 went off mid-expedition on PC 2, so the day is tracked for the whole run
+            # Flag 9012 can clear mid-expedition, so the day is tracked for the whole run
             st["day"] = max(int(st.get("day", 1)), 3 if vals.get(7507) == "1" else 2 if vals.get(7502) == "1" else 1)
         if deployed and not st.get("deployed") and not self.coop.in_run():
             stats = await self.coop_stats()
@@ -2351,8 +2389,7 @@ class NightreignContext(CommonContext):
         self.coop_check_save_written()
 
     def coop_check_save_written(self) -> None:
-        """After a co-op /launch: say once which save the game really writes (2026-11-28: Seamless wrote NR0000.co2
-        on PC 2; on PC 1 the game kept the solo seed save). Logs only; nothing is paused or moved."""
+        """After a co-op /launch: say once which save the game really writes. Logs only; nothing is paused or moved."""
         watch = getattr(self, "coop_save_watch", None)
         if not watch:
             return
@@ -2421,6 +2458,7 @@ class NightreignContext(CommonContext):
                 try:
                     self.hero_builder = HeroSession(
                         config, seed_id(self), self.team, self.slot, INSTALL_DIR / "state",
+                        slot_name=self.auth,
                         read_area=lambda: edit_area(lambda path: _get(path, timeout=0.5)),
                         data_profile=self.slot_data.get("data_profile", "vanilla"),
                         paid_preflight=self.preflight_hero_build)
@@ -2437,7 +2475,7 @@ class NightreignContext(CommonContext):
             self.coop_blocked, self.coop_gate_last = False, None
             if self.coop_on():
                 self.coop_start()
-            if self.slot_data.get("death_link") and not self.coop_on():  # Death Link is off in co-op (JP)
+            if self.slot_data.get("death_link") and not self.coop_on():  # Death Link is off in co-op
                 asyncio.create_task(self.update_death_link(True))
             logger.info(f"Nightreign: monitoring {len(self.location_flags)} direct location flags; starting Nightfarer "
                         f"{self.slot_data.get('starting_nightfarer')}. Type /launch to start the game "
@@ -2445,6 +2483,9 @@ class NightreignContext(CommonContext):
             url = mappage.start()
             if url:
                 logger.info(f"Nightreign: map page at {url} (or type /map; /layout prints it here).")
+            else:
+                logger.warning("Nightreign: another program owns companion port %s. Close the older "
+                               "Nightreign companion before using the in-game editor.", mappage.PORT)
             save = context_save(self)
             self.verify_new_save = bool(load_state(save).get("verify_new_save"))
             self.auto_template_stage = load_state(save + ".template").get("stage")
@@ -2866,7 +2907,7 @@ class NightreignContext(CommonContext):
             elif f in roof_flags:
                 role = encounter_counters.roof_role(f, pos, layout_cands)
                 if not layout_cands:
-                    # Astra's review: a rooftop kill before the layout is known used to be lost; keep it for this
+                    # a rooftop kill before the layout is known used to be lost; keep it for this
                     # attempt and decide once the layout is detected
                     state.setdefault("roof_pending", []).append([f, pos[0] if pos else None, pos[1] if pos else None,
                                                                  attempt_no])
@@ -3016,7 +3057,7 @@ class NightreignContext(CommonContext):
                 flask_increase(fvalue - previous, None, 7604 in on)
             state["flask_value"] = fvalue
         state["seen_on"] = sorted(on - counter_bits)
-        # (saved once below, together with the church results: Astra's review - two commits could lose a church
+        # (saved once below, together with the church results: review - two commits could lose a church
         # check whose pickup event was already consumed)
         on |= turned_on
 
@@ -3024,7 +3065,7 @@ class NightreignContext(CommonContext):
         # Church flasks: the pickup counts for the church site within CHURCH_RADIUS of where the player stood.
         # The pickup event is consumed above, so a church check is journaled (pending_locs, resent by the check
         # loop until the server has it) and a replace-mode charge is queued (flask_replace_due) BEFORE anything is
-        # sent or written (Astra's review: a disconnect here used to lose the check after taking the charge).
+        # sent or written (a disconnect here used to lose the check after taking the charge).
         church_new: list = []
         # church_flask_reward (0.0.76): keep | replace | mixed. church_roles: loc -> "check" / "replaced", fixed per
         # seed (older seeds: replace = every church check replaced). replaced_church_stays_empty: a replaced church
@@ -3051,7 +3092,7 @@ class NightreignContext(CommonContext):
         claimed_pool: set = set()
         for pos, loc_here in flask_pickups:
             # No position in the log: don't guess from where the player is NOW (after a reconnect that can be
-            # another church: Astra's review); the DLL logs positions for every change since 2026-11-21.
+            # another church: review); the DLL logs positions for every change since 2026-11-21.
             if pos is None:
                 if churches or pool_churches:
                     message = ("Flask pickup position unavailable. Site check still open. "
@@ -3103,7 +3144,7 @@ class NightreignContext(CommonContext):
         new += await self.sync_stats(state, c, sd.get("deep_of_night"), 3 if 7507 in on else 2 if 7502 in on else 1)
         if _coop(self) and coop_events:
             # Into the co-op store and onto disk BEFORE the change-log cursor is committed: a crash in between
-            # only replays events, and a replayed event is the same pool key (idempotent; Claude 1 P1-1).
+            # only replays events, and a replayed event is the same pool key (idempotent).
             _coop(self).add_events(coop_events)
             self.coop_persist()
         save_state(save_name, state)  # change-log cursor, counters, church checks and flask debt: one commit
@@ -3114,6 +3155,33 @@ class NightreignContext(CommonContext):
                 if loc not in self.checked_locations and totals.get(key, 0) >= n]
         if new:
             await self.send_msgs([{"cmd": "LocationChecks", "locations": new}])
+
+    async def note_boss_flags(self, state: dict, is_don: Optional[bool], won: bool, st: dict,
+                              exped: Optional[int] = None) -> None:
+        """Mixed-mode live diagnostic (no credit is awarded here): after each expedition, log which ordinary Nightlord
+        and Everdark defeat flags became set, so a Deep of Night win shows whether it sets the same flags as a normal
+        run. is_don None takes the baseline only. The baseline records the expedition count it was read at; a run
+        is compared only against a baseline from just before it (count exped - 1). A missing or older baseline, or
+        a failed read, logs "inconclusive" instead of "none" ()."""
+        flags = [int(f) for f in (self.slot_data or {}).get("boss_flags", [])]
+        r = await self.dll("/flags?ids=" + ",".join(map(str, flags))) if flags else None
+        target = st.get("target_name") or st.get("target_row") or st.get("target") or "not identified"
+        head = f"Nightreign: Deep of Night {'win' if won else 'loss'} (target {target}): "
+        if not r:
+            state.pop("boss_flags_seen", None)
+            state.pop("boss_flags_exped", None)
+            if is_don:
+                logger.info(head + "defeat flags could not be read; result inconclusive.")
+            return
+        now = sorted(int(p.split("=")[0]) for p in r.split(",") if p.endswith("=1"))
+        before, before_exped = state.get("boss_flags_seen"), state.get("boss_flags_exped")
+        state["boss_flags_seen"], state["boss_flags_exped"] = now, exped
+        if is_don:
+            if before is None or exped is None or before_exped != exped - 1:
+                logger.info(head + "no defeat-flag reading from just before this run; result inconclusive.")
+                return
+            new = [f for f in now if f not in set(before)]
+            logger.info(head + f"ordinary defeat flags newly set: {new or 'none'}.")
 
     async def sync_stats(self, state: dict, c: dict, dn: Optional[dict], day: int = 1) -> List[int]:
         """Enemies felled milestones, the AP-side result history and Deep of Night (staged prototype, Opus Nov 27).
@@ -3151,7 +3219,7 @@ class NightreignContext(CommonContext):
             state["great_value"] = great
         life = [int(st.get(k, -1)) for k in ("life_kills", "life_kills_depths")]
         # The lifetime backstop (runs played with the companion closed) is solo only: in co-op those totals include
-        # runs already pooled, so it would count them twice (Claude 1 P0-4). Known limit: such runs aren't pooled.
+        # runs already pooled, so it would count them twice. Known limit: such runs aren't pooled.
         if min(life) >= 0 and int(st.get("expeditions", -1)) >= 0 and not _coop(self):
             # Only once a save is loaded (the title screen may read zeros, then the save's totals)
             lv = await self.dll("/level")
@@ -3185,6 +3253,10 @@ class NightreignContext(CommonContext):
             last = state.get("don_expeditions")
             if last is None or exped < last:
                 state["don_expeditions"], state["don_wins_seen"] = exped, wins
+                if (dn or {}).get("mode") == "mixed":
+                    await self.note_boss_flags(state, None, False, st, exped)
+            elif exped == last and (dn or {}).get("mode") == "mixed" and state.get("boss_flags_exped") != exped:
+                await self.note_boss_flags(state, None, False, st, exped)  # retry a missed baseline
             elif exped > last:
                 won = wins > int(state.get("don_wins_seen", wins)) or won_byte > 0
                 # Only attribute a single observed victory to the hero from that expedition.
@@ -3207,6 +3279,8 @@ class NightreignContext(CommonContext):
                 state["run_day_hold"] = True  # ignore stale night flags until they read Day 1 again
                 logger.info(f"Nightreign: expedition ended (won={won}, session mode {mode}, Deep of Night depth "
                             f"{run_depth if is_don else '-'}).")
+                if (dn or {}).get("mode") == "mixed":
+                    await self.note_boss_flags(state, is_don, won, st, exped)
                 entry = deepnight.make_entry(
                     exped, won, is_don, run_depth, run_day, max(kills, int(state.get("run_kills_peak", 0))),
                     max(great, int(state.get("run_great_peak", 0))),
@@ -3242,7 +3316,7 @@ class NightreignContext(CommonContext):
         if getattr(self, "journal_in_hold", False):
             await self.sync_native_journal(state)
         if quit_entry and quit_entry.get("don") and dn:
-            # JP (Nov 28): the game never counts a quit-out, but the rating treats it as a loss at that day.
+            # the game never counts a quit-out, but the rating treats it as a loss at that day.
             q_depth, q_day = int(quit_entry.get("depth") or start), int(quit_entry.get("day", 1))
             if solo_rating:
                 quit_entry["depth"] = q_depth
@@ -3310,7 +3384,7 @@ class NightreignContext(CommonContext):
         return found
 
     async def track_quit_out(self, state: dict, st: dict, exped: int, mode: int) -> Optional[dict]:
-        """Quit-outs (0.0.123, JP Nov 28): the game counts no expedition when the player quits to the title or the
+        """Quit-outs (0.0.123): the game counts no expedition when the player quits to the title or the
         desktop mid-run (live 0.0.122, smoke-122: expeditions stayed 0). A run is open once the player is on an m6x
         field map after this seed's character has been in the Roundtable Hold (the New Game tutorial is an m6 map
         too). Seeing the Hold again with the expedition counter unchanged, on two passes in a row, records
@@ -3764,7 +3838,7 @@ class NightreignContext(CommonContext):
 
     async def sync_remembrance_locks(self) -> None:
         """remembrance_chapter_items: the Roundtable journal can Begin / Resume a chapter only when PersonalScenarioParam
-        +0x19 bit 0x02 is set on the selected row (Astra 12:30 brief 3). Clear it on every row of a chapter whose AP item
+        +0x19 bit 0x02 is set on the selected row (). Clear it on every row of a chapter whose AP item
         hasn't arrived; put the original byte back once it has, or when the chapter is already under way (its flashback
         flag is on: never block an active Remembrance). Param edits vanish on game restart: per game session cache."""
         sd = self.slot_data or {}
@@ -3806,7 +3880,7 @@ class NightreignContext(CommonContext):
             logger.info(f"Nightreign: Remembrance journal updated ({locked} chapter(s) locked until their item arrives).")
 
     async def check_data_profile(self) -> None:
-        """Mod data profiles (Astra task 18, tools/mod_profiles.md): three param words that AP never writes tell vanilla,
+        """Mod data profiles (, tools/mod_profiles.md): three param words that AP never writes tell vanilla,
         More Map Variations, MoreWeapons and Skin Overhaul apart. Once per game session, warn when the running game's
         data doesn't match the profile the seed was made for (map checks, kits and shops could be wrong)."""
         session = getattr(self, "shop_session", None) or "?"
@@ -3924,7 +3998,7 @@ class NightreignContext(CommonContext):
             self.native_heroes_applied = key
 
     async def sync_revives(self) -> None:
-        """Noklateo Revive items (0.0.88, Astra task 34): one Noklateo revive per received copy. Flags (slot_data
+        """Noklateo Revive items (0.0.88, ): one Noklateo revive per received copy. Flags (slot_data
         noklateo_revive.flags = request, armed, spent; the seed's package holds the two game events): with copies left
         (received - spent, spent journaled per save) and nothing requested / armed, raise REQUEST; the game grants the
         favor once the expedition is under way and turns ARMED on. When it revives you the game turns SPENT on: count
@@ -4007,7 +4081,7 @@ class NightreignContext(CommonContext):
 
     async def sync_chalices(self) -> None:
         """chalice_unlocks: ap_items: a relic vessel is selectable only when its item arrived: AntiqueStandParam row
-        +0x0C (signed unlock flag, CS::AntiqueStandParam::CalcCanUse; Astra task 23) -> 6001 (always on) when received,
+        +0x0C (signed unlock flag, CS::AntiqueStandParam::CalcCanUse; ) -> 6001 (always on) when received,
         6000 (always off) when not. Each Nightfarer's starting Urn is left alone. Params reset with the game: per
         session write cache."""
         if (self.slot_data or {}).get("chalice_unlocks") != "ap_items":
@@ -4052,7 +4126,7 @@ class NightreignContext(CommonContext):
 
     async def sync_solo_default(self, solo: bool = True) -> None:
         """Expeditions -> Number of Players: we're always offline, so set One player once per game session when the
-        save is loaded in the Roundtable (DLL /solo, Astra 0g: menu save data byte; the menu reads it when it opens).
+        save is loaded in the Roundtable (DLL /solo, : menu save data byte; the menu reads it when it opens).
         Once per session only, so a manual change in the menu is respected. Needs the in-game client 13:20+.
         Co-op seeds (solo=False) leave Number of Players alone (it would force Seamless's Solo Mission) and only turn
         the tutorial popups off."""
@@ -4083,7 +4157,7 @@ class NightreignContext(CommonContext):
             self.solo_session = session
             if res.get("before") != 2:
                 logger.info("Nightreign: Number of Players set to One player (offline play).")
-            # same moment, once per session: tutorial popups off (DLL /tips, Astra 20); a later manual change sticks
+            # same moment, once per session: tutorial popups off (DLL /tips, ); a later manual change sticks
             t = await self.dll("/tips?set=0")
             try:
                 tr = json.loads(t) if t else {}
@@ -4221,6 +4295,8 @@ class NightreignContext(CommonContext):
         sd = self.slot_data or {}
         use_armory = bool(api and api.enabled())
         builder = getattr(self, "hero_builder", None)
+        if getattr(self, "stock_hero_process", False):
+            builder = None
         if builder and "loadout" not in builder.config["parts"]:
             builder = None
         if not builder and not use_armory and not getattr(self, "builder_kit_rows", None):
@@ -4270,7 +4346,7 @@ class NightreignContext(CommonContext):
                 if donor is None:
                     status = "No donor equipment selected; using ordinary starting gear"
                 elif not matching or not anchor or movement != anchor or "movement" not in ticket.applied_parts:
-                    status = "Donor equipment is waiting for a matching movement trial launch"
+                    status = "Quit to desktop and use /launch to load this movement and equipment combination."
                 else:
                     try:
                         actor = int(json.loads(await self.dll("/hero") or "{}").get("hero", 0))
@@ -4417,11 +4493,22 @@ class NightreignContext(CommonContext):
                 if not isinstance(res, dict):
                     continue  # no answer: retry the same op next pass
                 if res.get("ok"):
-                    e.update(status="verified", at=time.time(), after=res.get("after"), pouch_slot=res["pouch_slot"])
+                    slot = res.get("pouch_slot")
+                    if type(slot) is not int or slot < 1:
+                        # Earlier DLLs can add the goods without binding them to a usable slot.
+                        # Retrying an acknowledged grant could add a second stack.
+                        e.update(status="unconfirmed", after=res.get("after"))
+                        save_state(name, j)
+                        message = (f"Armory: {label} grant acknowledged without a pouch slot. "
+                                   "Install the matching player build to confirm pouch delivery.")
+                        logger.warning("Nightreign: %s", message)
+                        self.overlay_queue.append((message, "hint"))
+                        continue
+                    e.update(status="verified", at=time.time(), after=res.get("after"), pouch_slot=slot)
                     save_state(name, j)
                     logger.info(f"Nightreign: Armory: {label} x{e['qty']} given for this expedition "
                                 f"(op {e['op']}, pouch {res.get('before')} -> {res.get('after')}).")
-                    self.overlay_queue.append((f"Armory: {label} x{e['qty']} in pouch slot {res['pouch_slot']}", "item"))
+                    self.overlay_queue.append((f"Armory: {label} x{e['qty']} in pouch slot {slot}", "item"))
                 elif res.get("terminal"):
                     e.update(status="failed", error=res.get("error"))
                     save_state(name, j)
@@ -4465,6 +4552,13 @@ class NightreignContext(CommonContext):
         sd = self.slot_data or {}
         api = getattr(self, "hero_builder", None)
         parts = (sd.get("hero_builder") or {}).get("parts", ())
+        process_reply = await self.dll("/herotrial") if api else ""
+        nonce = (process_reply or "").strip()
+        if process_reply is not None:
+            self.stock_hero_process = nonce == STOCK_HERO_NONCE
+        if api and getattr(self, "stock_hero_process", False):
+            api.applied(api.selection(), {p: "Playing default characters this launch." for p in parts})
+            api, parts, nonce = None, (), ""
         tracks = set(parts).intersection(("skill", "ultimate"))
         legacy = sd.get("ability_locks", "off")
         gates = sd.get("ability_gates") or {"skill": legacy, "ultimate": legacy, "passive": "off"}
@@ -4472,7 +4566,6 @@ class NightreignContext(CommonContext):
         if not api and not tracks and not native_locks and not getattr(self, "builder_holds_active", False):
             return
         selected = api.selection() if api else {}
-        nonce = (await self.dll("/herotrial") or "").strip() if api else ""
         ticket = self.trial_for_process(nonce)
         in_trial_process = len(nonce) == 64 and all(c in "0123456789abcdef" for c in nonce)
         trial_matches = False
@@ -4482,28 +4575,53 @@ class NightreignContext(CommonContext):
             trial_matches = hero_package.matching_config(ticket, nonce, seed_id(self), self.team, self.slot,
                                                          api.config, selected, received=have)
         trial_actor = (getattr(ticket, "movement_anchor", None) or api.config["base"]) if trial_matches else None
+        exempt = set(sd.get("skill_lock_exempt", []))
+        hero_name = None
+        read_actor_for_holds = bool(tracks or exempt or "per_nightfarer" in gates.values())
+        if read_actor_for_holds or "passive" in parts:
+            r = await self.dll("/hero")
+            try:
+                hero = int(json.loads(r).get("hero", -1)) if r else -1
+            except (ValueError, AttributeError, TypeError):
+                hero = -1
+            if 1 <= hero <= len(NIGHTFARERS):
+                hero_name = NIGHTFARERS[hero - 1].name
+                if api:
+                    api.own_hero = hero_name
+        if trial_matches and getattr(self, "hero_guide_nonce", None) != nonce:
+            from . import hero_guide
+            if await hero_guide.apply(trial_actor, selected, ticket.applied_parts,
+                                      self._param_words, self.param_writes):
+                self.hero_guide_nonce = nonce
         statuses = {}
         if api:
             for part in ("appearance", "stats", "movement"):
                 if part not in parts:
                     continue
                 if trial_matches and part in ticket.applied_parts:
-                    statuses[part] = f"Trial configured on {trial_actor}; verify in the expedition"
+                    statuses[part] = f"This build loaded for {trial_actor}. Select {trial_actor} in Character Selection."
                 elif ticket or in_trial_process:
-                    statuses[part] = "Recipe changed or launch unconfirmed; relaunch for the current selection"
+                    statuses[part] = "Quit to desktop and use /launch to load your saved selection."
                 elif selected[part] and selected[part] != api.config["base"]:
-                    statuses[part] = "Donor saved; a supported trial launch is required"
+                    statuses[part] = "Saved for your next /launch."
                 else:
                     statuses[part] = "Using the base Nightfarer's native trait"
         if api and "passive" in parts:
-            if not selected.get("passive"):
-                statuses["passive"] = f"Empty: {api.own()}'s own passive remains active"
+            if not hero_name:
+                statuses["passive"] = "Waiting for the current Nightfarer."
+            elif trial_matches and hero_name != trial_actor:
+                statuses["passive"] = (f"Choose {trial_actor} in Character Selection for this build. "
+                                       f"You are playing {hero_name}.")
+            elif (ticket or in_trial_process) and not trial_matches:
+                statuses["passive"] = "Quit to desktop and use /launch to load your saved passive."
+            elif not selected.get("passive"):
+                statuses["passive"] = f"Empty: {hero_name}'s own passive remains active"
             elif trial_matches and "passive" in ticket.applied_parts:
-                statuses["passive"] = "Passive action-script trial requested at launch; verify behavior in-game"
-            elif in_trial_process or ticket:
-                statuses["passive"] = "Current trial differs or is unconfirmed; relaunch to test this selection"
+                statuses["passive"] = f"This build loaded the selected passive for {trial_actor}."
+            elif selected["passive"] == hero_name:
+                statuses["passive"] = f"{hero_name}'s own passive is selected."
             else:
-                statuses["passive"] = "Stock passive remains active; a supported trial launch is required"
+                statuses["passive"] = "Your selected passive will load on the next /launch."
         if api and statuses:
             api.applied(selected, statuses)
         if not tracks and not native_locks and not getattr(self, "builder_holds_active", False):
@@ -4511,29 +4629,16 @@ class NightreignContext(CommonContext):
         save = context_save(self)
         modes = load_state(save).get("ability_hold", ABILITY_HOLD_DEFAULT)  # /abilitymode overrides, per seed
         from . import herobuilder
-        exempt = set(sd.get("skill_lock_exempt", []))
-        hero_name = None
         tracked_locks = any(gates.get(p, "off") != "off" for p in tracks)
-        if "per_nightfarer" in gates.values() or exempt or tracks:
-            # The lock follows the current Nightfarer (PlayerGameData + 0xC7, DLL /hero).
-            r = await self.dll("/hero")
-            try:
-                hero = int(json.loads(r).get("hero", -1)) if r else -1
-            except ValueError:
-                hero = -1
-            if not 1 <= hero <= len(NIGHTFARERS) and (not tracks or tracked_locks):
-                return  # not loaded yet: keep the current hold
-            if 1 <= hero <= len(NIGHTFARERS):
-                hero_name = NIGHTFARERS[hero - 1].name
-                if api:
-                    api.own_hero = hero_name
+        if read_actor_for_holds and hero_name is None and (not tracks or tracked_locks):
+            return  # actor not loaded yet: keep the current hold
         config = sd.get("hero_builder") or {}
         own = api.own() if api else (hero_name or config.get("base") or "The Nightfarer")
         want = []
         locked_by = {}  # part -> the AP item its lock waits for
         for part, mode in (("skill", "skill"), ("ultimate", "ult")):
             if part in tracks:
-                # 0.0.122 (JP): the Hero Builder never holds an ability by itself. An Empty slot, or any choice
+                # 0.0.122: the Hero Builder never holds an ability by itself. An Empty slot, or any choice
                 # the running game can't apply, keeps the Nightfarer's own skill/art, and only the seed's
                 # ability locks can lock that one (the same item rules as without the Builder).
                 donor = selected.get(part)
@@ -4547,17 +4652,17 @@ class NightreignContext(CommonContext):
                 kept = (f"{own}'s own {herobuilder.PART_NAMES[part]}" + (f" ({title})" if title else "")
                         + (" is active" if allowed else f" stays locked until you receive {item}"))
                 if scripted and donor:
-                    statuses[part] = f"{donor} trial requested at launch; native hold released for testing"
+                    statuses[part] = f"This build loaded {donor}'s {herobuilder.PART_NAMES[part]} for {trial_actor}."
                 elif donor is None:
                     statuses[part] = f"Empty: {kept}"
                 elif donor == hero_name and not (ticket or in_trial_process):
                     statuses[part] = kept
                 elif trial_matches and hero_name != trial_actor:
-                    statuses[part] = f"Choose {trial_actor} in Character Selection to test this recipe. {kept}"
+                    statuses[part] = f"Choose {trial_actor} in Character Selection for this build. {kept}"
                 elif ticket or in_trial_process:
-                    statuses[part] = f"Current trial differs or is unconfirmed; relaunch for this selection. {kept}"
+                    statuses[part] = f"Quit to desktop and use /launch to load your saved selection. {kept}"
                 else:
-                    statuses[part] = f"{donor} selected; a cross-hero action needs a trial launch. {kept}"
+                    statuses[part] = f"{donor}'s action will load on the next /launch. {kept}"
             else:
                 allowed = herobuilder.ability_allowed(part, hero_name, gates, have, skill_exempt=exempt)
                 want.append("off" if allowed else modes[mode])
@@ -4979,13 +5084,13 @@ class NightreignContext(CommonContext):
             return
         self._talk_probed = True
         # a co-op seed launches from <save>.coop.me3 (launch_coop); reading the solo name there found no file and
-        # turned the launched AP icons off (live 2026-11-29: vanilla orb-card icon on PC 2)
+        # turned the launched AP icons off
         prof = INSTALL_DIR / "profiles" / f"{context_save(self)}{'.coop' if _coop_seed(self) else ''}.me3"
         try:
             profile = prof.read_text(encoding="utf-8") if prof.is_file() and game_running() else ""
             self.talkmod_launched = "nightreign-ap-menu" in profile
             self.merchant_badges_launched = player_icons.badges_in_profile(INSTALL_DIR, profile)
-            # the icon state too (Astra's review: after a reconnect the shops fell back to icon 680 and the orb
+            # the icon state too (after a reconnect the shops fell back to icon 680 and the orb
             # card kept the vanilla icon although the launched package had our icons)
             self.ap_icon_launched = ("nightreign-ap-icons" in profile or
                                      self.talkmod_launched and player_icons.legacy_installed(INSTALL_DIR / "talkmod"))
@@ -4997,7 +5102,7 @@ class NightreignContext(CommonContext):
         copy of the template, which may carry them ON from another seed (live 2026-11-22: run8 started with the 3
         orb flags set, so all 3 orb checks were sent at once and the orbs never showed a card). Once per seed, before
         shops / orbs are set up or any check is read, clear the ones whose check the server doesn't have yet.
-        True once done. Every cleared flag must read back an explicit 0 (Astra's review: a timed-out readback used
+        True once done. Every cleared flag must read back an explicit 0 (a timed-out readback used
         to count as success, and the inherited flag was then sent as a check)."""
         state = load_state(save_name)
         if state.get("custom_flags_reset"):
@@ -5257,7 +5362,7 @@ class NightreignContext(CommonContext):
         except ValueError:
             session = None
         if not session or str(session).lower() in ("0x0", "0"):
-            return None  # no flag manager yet (loading): not a session (Astra's review)
+            return None  # no flag manager yet (loading): not a session
         if session != self.shop_session:
             saved = load_state(context_save(self)).get("shop_book") or {}
             if saved.get("session") == session:
@@ -5400,7 +5505,7 @@ class NightreignContext(CommonContext):
         for shop, c in cfg.items():
             new, _restore, write, displaced = plans[shop]
             # An assigned row whose twin we never wrote (assignment from before twins existed, kept across a
-            # reconnect to the same game) is written again, twin included (Astra's review).
+            # reconnect to the same game) is written again, twin included.
             write = sorted(set(write) | {r for r in new.values() if shopap.twin(r) and shopap.twin(r) not in self.shop_touched})
             last_flags = self.__dict__.setdefault("shop_offer_flags", {}).get(shop)
             if shop in getattr(self, "merchant_deals", {}) and last_flags != c["flags"]:
@@ -5555,7 +5660,7 @@ class NightreignContext(CommonContext):
         st = self.__dict__.setdefault("orb_state", {})
         if not flags and not st.get("orig") and not (load_state(context_save(self))
                                                      .get("orb_book") or {}).get("orig"):
-            return  # (a saved book still means our edits may be in the game: go on and restore: Astra's review)
+            return  # (a saved book still means our edits may be in the game: go on and restore: review)
         session = await self.shop_session_check()
         if session is None:
             return
@@ -5563,7 +5668,7 @@ class NightreignContext(CommonContext):
             st.clear()
             st["session"] = session
         # Same game process, AP client restarted: our edits are still in the game, so take the originals from the
-        # book before deciding anything, restoration included (Astra's review: after the last card the restore
+        # book before deciding anything, restoration included (after the last card the restore
         # path ran with no originals and left the lots / placeholder rows modified).
         save_name = context_save(self)
         if "orig" not in st:
@@ -5944,9 +6049,7 @@ class NightreignContext(CommonContext):
         a tutorial-cleared character (Continue loaded it, or the tutorial ended there). An expedition before the
         copy ends it (missed): that save would carry the run's progress into every later seed.
         Only an expedition after the Hold counts (0.0.122): a New Game character can't start a real expedition
-        without passing through the Hold, so any field map while still armed is the game's tutorial (PC 2,
-        skip_tutorial: New Game put the character on an m6 map and the template was given up 33 ms after
-        acceptance, before it ever reached the Hold)."""
+        without passing through the Hold, so any field map while still armed is the game's tutorial."""
         if getattr(self, "auto_template_stage", None) not in ("armed", "hold"):
             return  # the usual case: no file read per poll
         save = context_save(self)
@@ -6091,7 +6194,7 @@ class NightreignContext(CommonContext):
         if _coop(self):
             self.coop_gate()  # co-op seeds only: decides, before anything is sent, whether this build may play
         if getattr(self, "coop_blocked", False):
-            # D6 (JP): block everything (no locks, caps, items, checks or payouts) until the build matches. Only the
+            # D6: block everything (no locks, caps, items, checks or payouts) until the build matches. Only the
             # roster keeps going, so the party sees this build and the block lifts by itself once it's fixed.
             _coop(self).heartbeat()
             if getattr(self, "coop_seat_last", "in") == "full" and not getattr(self, "coop_build_blocked", False):
@@ -6106,7 +6209,8 @@ class NightreignContext(CommonContext):
         await self.sync_level_unlocks()
         await self.sync_abilities()
         builder = getattr(self, "hero_builder", None)
-        if (self.slot_data.get("armory") or (builder and "loadout" in builder.config["parts"])
+        if (self.slot_data.get("armory") or (builder and not getattr(self, "stock_hero_process", False)
+                and "loadout" in builder.config["parts"])
                 or getattr(self, "builder_kit_rows", None)):
             await self.sync_armory()  # also writes the seed's starting weapons
         else:

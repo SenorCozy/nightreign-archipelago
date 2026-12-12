@@ -267,7 +267,7 @@ def build_talk_menu(out_pkg: Path, work: Path, log: Callable[[str], None], game_
     src_py.write_text(patch_script(src_py.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
     board_py.write_text(patch_signboard(board_py.read_text(encoding="utf-8")), encoding="utf-8", newline="\n")
     # Compile into a fresh staging folder and only replace the live file once a non-empty binder came out
-    # (Astra's review: compiling straight into the package let an old file pass the existence check, and a failed
+    # (compiling straight into the package let an old file pass the existence check, and a failed
     # build could leave a broken menu in place).
     stage = work / "out"
     if stage.exists():

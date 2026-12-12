@@ -43,7 +43,7 @@ def name_context(area: str) -> str:
 
 
 # Live 2026-11-23: appended ids (30000-30003) draw the game's generic "unknown" swirl, but repainting an EXISTING sprite
-# works (Wending Grace probe). Astra task 19: four vanilla icon ids no Nightreign item / menu uses, repainted with our
+# works (Wending Grace probe). : four vanilla icon ids no Nightreign item / menu uses, repainted with our
 # class art in the talk-menu package's menu archives (gamedata/ap_icon_classes_v2).
 AP_ICONS = {"progression": 6032, "useful": 6054, "filler": 6057, "trap": 6058}
 

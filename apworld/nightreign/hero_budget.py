@@ -15,13 +15,23 @@ def load(path, blank):
     record = json.loads(path.read_text(encoding="utf-8"))
     budget = {}
     if isinstance(record, dict) and "rebuilds" in record:
-        if (set(record) != {"version", "recipe", "rebuilds"} or type(record["version"]) is not int
-                or record["version"] != 1):
+        version = record.get("version")
+        keys = {"version", "recipe", "rebuilds"}
+        if version == 2:
+            keys.update(("templates", "next_launch"))
+        if type(version) is not int or version not in (1, 2) or set(record) != keys:
             raise ValueError("Unrecognized Hero Builder budget format.")
         count = record["rebuilds"]
         if type(count) is not int or count < 0:
             raise ValueError("Invalid Hero Builder rebuild count.")
         budget = {"rebuilds": count}
+        if version == 2:
+            templates, target = record["templates"], record["next_launch"]
+            if (not isinstance(templates, list) or any(not isinstance(t, dict) or set(t) != set(blank)
+                    or any(v is not None and not isinstance(v, str) for v in t.values()) for t in templates)
+                    or not (target == "stock" or type(target) is int and 1 <= target <= len(templates))):
+                raise ValueError("Invalid Hero Builder templates.")
+            budget.update(templates=templates, next_launch=target)
         record = record["recipe"]
     if not isinstance(record, dict) or set(record) != set(blank):
         raise ValueError("Invalid saved Hero Builder selection.")
@@ -32,9 +42,13 @@ def summary(config, receipts, extras):
     if config.get("rebuild_cost", "unlimited") != "token":
         return ""
     rebuilds = extras.get("rebuilds", 0)
-    available = max(0, receipts - max(0, rebuilds - 1))
-    cost = "first build free" if not rebuilds else "1 token per changed build"
+    available = balance(receipts, extras)
+    cost = "first build free" if not rebuilds else "1 token per new build"
     return f"Rebuild tokens: {available} ({cost})"
+
+
+def balance(receipts, extras):
+    return max(0, receipts - max(0, extras.get("rebuilds", 0) - 1))
 
 
 @contextmanager
@@ -62,10 +76,20 @@ def _effective(config, selected):
 def rebuild_cost(config, previous, updated, extras):
     if config.get("rebuild_cost") != "token" or not extras.get("rebuilds", 0):
         return 0
-    return int(_effective(config, previous) != _effective(config, updated))
+    wanted = _effective(config, updated)
+    if wanted == _effective(config, previous):
+        return 0
+    return int(all(_effective(config, saved) != wanted for saved in extras.get("templates", ())))
 
 
-def commit(path, scope, config, receipts, previous, updated, extras):
+def templates(previous, extras):
+    saved = list(extras.get("templates", []))
+    if any(previous.values()) and previous not in saved:
+        saved.append(previous)
+    return saved
+
+
+def commit(path, scope, config, receipts, previous, updated, extras, *, library=False, next_launch=None):
     """Persist a validated Apply or raise without consuming a token."""
     mode = config.get("rebuild_cost", "unlimited")
     if mode not in ("unlimited", "token") or type(receipts) is not int or receipts < 0:
@@ -80,19 +104,28 @@ def commit(path, scope, config, receipts, previous, updated, extras):
         else:
             if stored != previous or extras != budget:
                 raise ValueError("Another client changed this build. Reconnect before applying edits.")
-        if previous == updated:
+        if previous == updated and next_launch is None:
             return extras
         payload = updated
+        saved = templates(previous, extras) if library else []
+        count = extras.get("rebuilds", 0)
         if mode == "token":
-            count = extras.get("rebuilds", 0)
             cost = rebuild_cost(config, previous, updated, extras)
-            if cost and receipts < count:
+            if cost > balance(receipts, extras):
                 raise ValueError("This rebuild needs one Hero Rebuild Token.")
             if cost or (count == 0 and _effective(config, previous) != _effective(config, updated)):
                 count += 1
             extras = {"rebuilds": count}
             payload = {"version": 1, "recipe": updated, **extras}
-        # Keep the unlimited-mode file readable by older development clients.
+        if library:
+            if previous != updated and updated not in saved:
+                saved.append(updated)
+            target = next_launch if next_launch is not None else saved.index(updated) + 1
+            if target != "stock" and (type(target) is not int or not 1 <= target <= len(saved)):
+                raise ValueError("Unknown saved template.")
+            extras = {"rebuilds": count, "templates": saved, "next_launch": target}
+            payload = {"version": 2, "recipe": updated, **extras}
+        # Replace the recipe, library and spending together.
         candidate = None
         try:
             with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as temp:

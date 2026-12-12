@@ -41,7 +41,7 @@ TRACKED.add(FLASK_REQUEST)
 # Common event 1312 records the targeted Nightlord at game over or victory, including both DLC lords.
 RESULT_ROWS = {9090 + n: n for n in range(10)}
 TRACKED.update({7512, 7516}, RESULT_ROWS)
-REVEAL_FLAG = 7517  # Day 2: the game reveals the formidable (red) field bosses (Astra: common event 1104)
+REVEAL_FLAG = 7517  # Day 2: the game reveals the formidable (red) field bosses ( common event 1104)
 TRACKED.add(REVEAL_FLAG)
 # Per-spot map reveal (live 2026-11-23: at the Day-2 reveal 73753 / 73761 / 73762 turned on = 73000 + this layout's
 # formidable slots 753 / 761 / 762). Expected to also be what the game sets when you find a red boss up close.
@@ -148,7 +148,7 @@ def bind(open_locs: List[int], spots: List[dict], per_run: int, seed: int, tier_
 
 
 def consensus_hard_tiles(patterns: Iterable[int], kinds: Iterable[str], basement_hard: bool = True) -> Set[int]:
-    """Tiles that sit on a hard slot in EVERY candidate layout and on no ordinary slot in any (Astra's review: a tile
+    """Tiles that sit on a hard slot in EVERY candidate layout and on no ordinary slot in any (a tile
     missing from one candidate can't be promised)."""
     common: Optional[Set[int]] = None
     soft: Set[int] = set()
@@ -458,7 +458,7 @@ def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checke
         exact = possible == [p] and not attempt.get("deferred")
         if not new_bindings and not (tier_mode == "hard_only" and exact):
             # No map coordinates are asserted. Each distinct eligible boss tile can count once this attempt.
-            # hard_only: only tiles that are formidable / castle on EVERY candidate layout count (Astra's review:
+            # hard_only: only tiles that are formidable / castle on EVERY candidate layout count (
             # the generic count used to accept a Great Church kill on ambiguous patterns 2/12/17).
             # prefer_hard / progression_on_hard_bosses: also hard, when every candidate agrees on some hard bosses
             # (live 2026-11-23: pattern 36 vs its superset 35 gave plain generic checks under prefer_hard)
@@ -470,7 +470,7 @@ def observe(book, on, positions, pool, kinds, limit, seed, slot, dlc_map, checke
             for loc in open_ids[:limit]:
                 hard = tier_mode == "hard_only" or (has_hard and (tier_mode == "prefer_hard" or loc in progset))
                 if hard and n_hard >= n_cons:
-                    # Astra's review: never ask for more distinct hard bosses than every candidate layout has
+                    # never ask for more distinct hard bosses than every candidate layout has
                     # (hard_only with none: no check this run; otherwise fall back to an ordinary count)
                     if tier_mode == "hard_only":
                         continue

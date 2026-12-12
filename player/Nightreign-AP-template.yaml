@@ -81,8 +81,8 @@ Elden Ring Nightreign:
   skill_unlocks: inherit         # inherit ability_locks | off | global | per_nightfarer
   ultimate_unlocks: inherit      # same choices, independently of skills
   passive_unlocks: off           # off | global | per_nightfarer, requires Builder-controlled passives
-  hero_builder: false            # mixed actions and movement require the local development trial
-  hero_builder_access: legacy    # legacy | all_unlocked | nightfarer_unlocks | individual_parts
+  hero_builder: false            # Enable the editor, then apply in the Hold and relaunch with /launch.
+  hero_builder_access: nightfarer_unlocks # nightfarer_unlocks | individual_parts | all_unlocked | legacy
   hero_builder_parts: [passive, skill, ultimate, loadout] # add appearance, movement, stats for the full trial
   allow_locked_hero_abilities: false # allow individually unlocked named abilities before the playable hero
   hero_rebuild_cost: unlimited   # unlimited | token (first changed build free)
@@ -191,7 +191,7 @@ Elden Ring Nightreign:
   deep_of_night_check_types: [depth_wins, wins]  # depth_wins, reach_depth (ap_rating), wins
   deep_of_night_win_checks: 3
   deep_of_night_loss_penalty: vanilla            # ap_rating: vanilla | gentle | none
-  # deep_of_night: only (0.0.116, EXPERIMENTAL, not yet tested in game)
+  # deep_of_night: only (experimental)
   deep_of_night_goal: wins                       # wins | depth | nightlords
   deep_of_night_goal_wins: 5                     # 1-30
   deep_of_night_goal_depth: 3                    # 1-5

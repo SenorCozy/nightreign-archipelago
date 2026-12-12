@@ -4,7 +4,7 @@ Dev AP venv: python -I -B tools/test_launch_template.py <Archipelago-src> [<apwo
 Offline only. INSTALL_DIR, TEMPLATE, %APPDATA% and the Steam registry lookup are all redirected into temp folders;
 me3 is never started (subprocess.Popen is mocked). The real save folders and %LOCALAPPDATA%\\NightreignAP are never
 read or written.
-Live case (0.0.122, smoke-122, Nov 28): this PC had Nightreign saves for two Steam accounts (JP's main and a spare
+Live case (0.0.122, smoke-122, Nov 28): this PC had Nightreign saves for two Steam accounts (the primary and a spare
 test account), save_dir() returned None, so /launch printed the New Game prompt although a template existed.
 """
 import os
@@ -14,7 +14,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, sys.argv.pop(1))
@@ -25,7 +25,7 @@ import Utils
 Utils.user_path.cached_path = Utils.local_path()
 import worlds
 worlds.__path__.insert(0, str(APWORLD.resolve()))
-from worlds.nightreign import client
+from worlds.nightreign import client, hero_package
 
 assert Path(client.__file__).resolve().is_relative_to(APWORLD.resolve()), client.__file__
 MAIN, SPARE = 76561198000000011, 76561199000000022   # fake SteamID64s (temp folder names only)
@@ -70,6 +70,88 @@ class LaunchTemplateBase(unittest.TestCase):
 
 
 class SaveFolderAndMessageTests(LaunchTemplateBase):
+    def test_competing_companion_cannot_take_editor_or_launch_for_wrong_slot(self):
+        page = client.mappage
+        with page._PageServer(("127.0.0.1", 0), page._Handler) as owner:
+            port = owner.server_address[1]
+            with patch.object(page, "PORT", port), patch.object(page, "_server", None):
+                self.assertIsNone(page.start())
+                ctx = SimpleNamespace(slot=1, team=0, server_seed_name="fixture",
+                                      slot_data={"hero_builder": {"base": "Wylder"}})
+                with (patch.object(client, "game_running", return_value=False),
+                      patch.object(client, "find_me3", return_value="mock-me3"),
+                      patch.object(client.subprocess, "Popen") as popen,
+                      self.assertLogs(client.logger, "ERROR") as logs):
+                    self.assertFalse(client.NightreignCommandProcessor._cmd_launch(SimpleNamespace(ctx=ctx)))
+                    self.assertIn(str(port), logs.output[-1])
+                    popen.assert_not_called()
+
+    def test_plain_launch_prepares_selected_template_and_stock_override_preserves_it(self):
+        self.enterContext(patch.object(client.mappage, "start", return_value="fixture"))
+        self.account(MAIN)
+        api = Mock()
+        api.launch_choice.return_value = "hero-trial"
+        ctx = SimpleNamespace(slot=1, team=0, server_seed_name="fixture", hero_builder=api,
+                              slot_data={"hero_builder": {"base": "Wylder"}},
+                              received_names=lambda: {"Revenant"}, overlay_queue=[])
+        with (patch.object(client, "find_me3", return_value="mock-me3"),
+              patch.object(client, "prepare_nrhelper", return_value=None),
+              patch.object(client, "write_boot_params", return_value=None),
+              patch.object(client, "game_running", return_value=False),
+              patch.object(hero_package, "require_game_closed"),
+              patch.object(hero_package, "prepare_trial", side_effect=ValueError("fixture missing input")) as prepare,
+              patch.object(client.subprocess, "Popen") as popen):
+            command = SimpleNamespace(ctx=ctx)
+            with self.assertLogs(client.logger, "ERROR") as logs:
+                self.assertFalse(client.NightreignCommandProcessor._cmd_launch(command, ""))
+            self.assertIn("fixture missing input", logs.output[-1])
+            popen.assert_not_called()
+            self.assertTrue(client.NightreignCommandProcessor._cmd_launch(command, "stock"))
+            self.assertEqual(popen.call_args.kwargs["env"][hero_package.NONCE_ENV], client.STOCK_HERO_NONCE)
+            api.launch_choice.assert_called_once_with()
+            prepare.assert_called_once()
+
+    def test_necromancy_borrower_follows_only_the_applied_template(self):
+        """Duchess and Wylder | Necromancy name their hero ID to the DLL; native Revenant, a template switch
+        or a stock launch never inherits a borrower."""
+        self.enterContext(patch.object(client.mappage, "start", return_value="fixture"))
+        self.account(MAIN)
+        package = self.tmp / "trial"
+        package.mkdir()
+        borrowed = hero_package.TrialTicket("a" * 64, "r1", ("passive",), package, "Duchess", 4)
+        wylder = hero_package.TrialTicket("c" * 64, "r3", ("passive",), package, None, 1)
+        native = hero_package.TrialTicket("d" * 64, "r4", ("passive",), package, "Revenant")
+        switched = hero_package.TrialTicket("b" * 64, "r2", ("passive",), package, "Duchess")
+        api = Mock()
+        api.launch_choice.return_value = "hero-trial"
+        ctx = SimpleNamespace(slot=1, team=0, server_seed_name="fixture", hero_builder=api,
+                              slot_data={"hero_builder": {"base": "Wylder"}},
+                              received_names=lambda: {"Duchess", "Revenant"}, overlay_queue=[])
+        command = SimpleNamespace(ctx=ctx)
+        # A stale value in the companion's own environment must never reach a launch that did not ask for it.
+        self.enterContext(patch.dict(os.environ, {hero_package.NECROMANCY_ENV: "4"}))
+        with (patch.object(client, "find_me3", return_value="mock-me3"),
+              patch.object(client, "prepare_nrhelper", return_value=None),
+              patch.object(client, "write_boot_params", return_value=None),
+              patch.object(client, "game_running", return_value=False),
+              patch.object(hero_package, "require_game_closed"),
+              patch.object(hero_package, "prepare_trial", side_effect=[borrowed, wylder, native, switched]),
+              patch.object(client.subprocess, "Popen") as popen):
+            envs = []
+            for mode in ("", "", "", "", "stock"):
+                self.assertTrue(client.NightreignCommandProcessor._cmd_launch(command, mode))
+                envs.append(popen.call_args.kwargs["env"])
+        self.assertEqual(envs[0][hero_package.NONCE_ENV], "a" * 64)
+        self.assertEqual(envs[0][hero_package.NECROMANCY_ENV], "4")
+        self.assertEqual(envs[1][hero_package.NONCE_ENV], "c" * 64)
+        self.assertEqual(envs[1][hero_package.NECROMANCY_ENV], "1")
+        self.assertEqual(envs[2][hero_package.NONCE_ENV], "d" * 64)
+        self.assertNotIn(hero_package.NECROMANCY_ENV, envs[2])
+        self.assertEqual(envs[3][hero_package.NONCE_ENV], "b" * 64)
+        self.assertNotIn(hero_package.NECROMANCY_ENV, envs[3])
+        self.assertEqual(envs[4][hero_package.NONCE_ENV], client.STOCK_HERO_NONCE)
+        self.assertNotIn(hero_package.NECROMANCY_ENV, envs[4])
+
     def test_save_dir_one_account(self):
         d = self.account(MAIN)
         self.assertEqual(client.save_dir(), d)
@@ -158,7 +240,7 @@ BASE = ROOT / "player" / "template-base" / "base_template.sl2"
 
 class ShippedTemplateTests(LaunchTemplateBase):
     """0.0.123: the shipped base template, bound to the player's SteamID on the first /launch (live PASS Nov 28:
-    the rebound template loaded as "Nightfarer" on JP's main account)."""
+    the rebound template loaded as "Nightfarer" on the primary account)."""
 
     @classmethod
     def setUpClass(cls):
@@ -224,11 +306,11 @@ class ShippedTemplateTests(LaunchTemplateBase):
     def test_existing_template_is_never_replaced(self):
         main = self.account(MAIN)
         self.template.parent.mkdir(parents=True)
-        self.template.write_bytes(b"JP's own template")
+        self.template.write_bytes(b"player template")
         ctx, log = self.launch({"starting_nightfarer": "Recluse"})
-        self.assertEqual(self.template.read_bytes(), b"JP's own template")
+        self.assertEqual(self.template.read_bytes(), b"player template")
         self.assertFalse(client.template_origin_path().exists())
-        self.assertEqual(self.seed(main).read_bytes(), b"JP's own template")
+        self.assertEqual(self.seed(main).read_bytes(), b"player template")
         self.assertNotIn("installed the Archipelago template", log)
 
     def test_starters_with_different_equipment_slots_get_their_full_kit(self):

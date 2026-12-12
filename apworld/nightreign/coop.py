@@ -1,5 +1,4 @@
-"""Shared-slot co-op: pure logic (Claude 2, 2026-11-27; design in staging/coop/DESIGN.md, JP decisions D1-D17 in
-staging/coop/COOP-PLAN.md, Claude 1's review in staging/coop/reports/2026-11-27-2017-review-wiring.md).
+"""Shared-slot co-op rules.
 
 Several players connect their own companion to ONE AP slot (slot data coop_mode = shared_slot, fixed at generation,
 D1). The AP server already shares items and dedupes checks. This module adds, on top of AP DataStorage:
@@ -216,7 +215,7 @@ def run_ids(order) -> List[str]:
 
 
 def party_outcome(run_state: Mapping) -> Optional[dict]:
-    """D31 (JP, 2026-11-28): one outcome per expedition for the whole party ("you can't win or lose separately").
+    """D31: one outcome per expedition for the whole party ("you can't win or lose separately").
     A member's early results screen is only their part. Settled as soon as any member's end is a win, otherwise as a
     loss once every member of the run (m:<pid>, or end:<pid> for one whose m: entry was lost) has ended. Returns
     {"won", "day", "ended_ms", "ends"} with the latest day and end time among the members' ends, or None while the
@@ -411,7 +410,7 @@ PACKAGE_PARTS = ("dll_sha256", "seamless_sha256")  # checked against the co-op p
 
 def build_gate(mine: Mapping, slot_data: Mapping, others: Iterable[Mapping] = (),
                manifest: Optional[Mapping] = None) -> Tuple[str, List[str]]:
-    """D6 (JP, 21:15): BLOCK only on facts about this PC's own install, checked against references that don't depend
+    """D6: BLOCK only on facts about this PC's own install, checked against references that don't depend
     on other players, so only the player who is actually out of date is paused and a connection dip can't do it:
       - APWorld version and game data against what the seed was generated with (slot data);
       - the in-game DLL and Seamless against the manifest shipped inside the same co-op package (coop_package.json).
@@ -891,7 +890,7 @@ class CoopSession:
             self.out.append(set_update(self.k(f"legacy_{self.pid}"), {"o:kills": unexplained}))
 
     def legacy(self, counters: Mapping[str, int]) -> None:
-        """D5: carry solo progress into the pool once, frozen (Claude 1 P0-4)."""
+        """D5: carry solo progress into the pool once, frozen."""
         if self.store.get("legacy_done"):
             return
         entries = legacy_entries(counters)
@@ -922,7 +921,7 @@ class CoopSession:
 # --- Deep of Night party rating (D12, D30) --------------------------------------------------------------------
 
 def best_don_result(run_state: Mapping) -> Optional[dict]:
-    """The party's result for one Deep of Night run (D30, JP: best result): every member's 'don:<pid>' entry (and the
+    """The party's result for one Deep of Night run (best party result): every member's 'don:<pid>' entry (and the
     pre-D30 shared 'don'), best first: a win beats any loss, then the later day (a smaller loss). None if no member
     recorded one. Ties keep the first in key order, so every reader agrees."""
     best, best_key = None, None
@@ -991,7 +990,7 @@ def seed_save_tag(save: str) -> str:
     """This seed's Seamless save extension. Seamless 1.1.3 always reads and writes NR0000.<save_file_extension>,
     whatever me3's savefile says (live 2026-11-29 on both PCs), and its ini allows 1-120 alphanumerics. So each seed
     gets its own extension: 'ap' + 16 hex of the per-seed save name (seed, team and slot). It is never sl2 or co2, so a
-    player's vanilla NR0000.sl2 and the NR0000.co2 of their normal Seamless play are never used (JP, 2026-11-29)."""
+    player's vanilla NR0000.sl2 and the NR0000.co2 of their normal Seamless play are never used."""
     if not save.startswith("NR_AP_"):
         raise ValueError(f"refusing save name {save!r}: only per-seed NR_AP_* saves")
     return "ap" + hashlib.sha256(save.encode("utf-8")).hexdigest()[:16]
@@ -1086,7 +1085,7 @@ def coop_save_written(mtimes: Mapping[str, float], save: str, ext: str, since: f
 # --- fake DataStorage (tests and offline simulation only) -----------------------------------------------------
 
 class FakeDataStorage:
-    """AP 0.6.8 Set semantics for the operations we use, as read from MultiServer.py by Claude 1 (R1 answer):
+    """AP 0.6.8 Set semantics for the operations we use, as read from MultiServer.py:
     start value = stored value or the packet's `default` (0 if absent); original_value = that start value;
     `update` = dict.update or list append-unique; `default` keeps the start value. One packet at a time."""
 

@@ -47,4 +47,4 @@ vanilla and online play.
 ## Status
 
 Alpha. One player per slot, or (EXPERIMENTAL, not yet tested live) a co-op party of 2-3 on one slot with
-Seamless Co-op: see the setup guide. Options marked EXPERIMENTAL are built but not fully verified in-game.
+Seamless Co-op: see the setup guide. Options marked (experimental) are built but not fully verified in-game.

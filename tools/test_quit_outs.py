@@ -1,7 +1,7 @@
 """0.0.123: quit-outs (quit to title or desktop mid-run) in the result history, and Deep of Night ap_rating.
 
 Live 0.0.122 (smoke-122): a quit to the title mid-expedition is not counted by the game (expeditions stayed 0), so
-nothing reached /results. JP (Nov 28): record it as "quit out (Day N, kills)" and count it as a loss at that day for
+nothing reached /results. record it as "quit out (Day N, kills)" and count it as a loss at that day for
 the ap_rating depth model.
 Dev AP venv: python -I -B tools/test_quit_outs.py <Archipelago-src> [<apworld parent dir or .apworld>]
 Offline: fake DLL, temp state folder (NIGHTREIGN_AP_DIR), no game or room.

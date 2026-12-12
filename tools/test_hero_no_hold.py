@@ -78,6 +78,80 @@ class NoBuilderHold(unittest.TestCase):
     def setUp(self):
         self.tmp = self.enterContext(tempfile.TemporaryDirectory())
 
+    def test_fieldguide_uses_borrowed_guide_for_the_confirmed_trial(self):
+        from worlds.nightreign import hero_package
+
+        cfg = rules.slot_config("Wylder", rules.BASE_ROSTER, rules.ALL_PARTS, access="all_unlocked")
+        api = session(self.tmp, cfg, {"Revenant"})
+        api.saved.update(appearance="Revenant", movement="Revenant", skill="Recluse",
+                         ultimate="Guardian", loadout="Raider")
+        h = Harness(self.tmp, {"hero_builder": cfg}, {"Revenant"}, "Revenant", api)
+        nonce = "f" * 64
+        recipe = hero_package._recipe(SEED, 0, 1, cfg, api.saved)
+        ticket = hero_package.TrialTicket(nonce, hero_package._runtime_recipe_hash(recipe),
+                                          ("passive", "skill", "ultimate", "movement"), Path(self.tmp), "Revenant")
+        h.ctx.trial_for_process = lambda _: ticket
+        token = ""
+        async def dll(path):
+            return token if path == "/herotrial" else await h.dll(path)
+        h.ctx.dll = dll
+        # Give every input field a unique value, so copying the wrong donor or
+        # guide slot is visible even if the displayed icons happen to match.
+        edits = {}
+        writes = []
+        async def read(table, row, offsets):
+            return {o: edits.get((table, row, o), row * 1000 + o) for o in offsets}
+        async def write(table, fields):
+            for row, off, kind, value in fields:
+                self.assertEqual(kind, "u32")
+                edits[table, row, off] = value
+            writes.append(table)
+            return True
+        h.ctx._param_words, h.ctx.param_writes = read, write
+        h.sync()
+        self.assertFalse(edits)
+        token = nonce
+        h.sync()
+        expected = {}
+        for offset in (0x1C, 0x20, 0x24, 0x8C, 0xA0):
+            expected["HeroParam", 6, offset] = 7000 + offset
+        for offset in (0x28, 0x2C, 0x30, 0x90, 0xA4):
+            expected["HeroParam", 6, offset] = 2000 + offset
+        for offset in (8, 12, 16):
+            expected["HeroOperationExplanationParam", 601, offset] = 701000 + offset
+            expected["HeroOperationExplanationParam", 602, offset] = 202000 + offset
+        self.assertEqual(edits, expected)
+        self.assertEqual(h.ctx.hero_guide_nonce, nonce)
+        writes.clear()
+        h.sync()
+        self.assertFalse(writes)
+
+    def test_passive_only_sync_reports_current_actor_on_first_sample_and_switch(self):
+        from worlds.nightreign import hero_package
+
+        cfg = rules.slot_config("Wylder", rules.BASE_ROSTER, ["passive"], access="all_unlocked")
+        api = session(self.tmp, cfg)
+        h = Harness(self.tmp, {"hero_builder": cfg}, hero="Revenant", api=api)
+        self.assertEqual(h.sync(), [])
+        self.assertEqual(api.status["passive"], "Empty: Revenant's own passive remains active")
+        self.assertEqual(h.sent.count("/hero"), 1)
+        api.saved["passive"] = "Guardian"
+        nonce = "a" * 64
+        recipe = hero_package._recipe(SEED, 0, 1, cfg, api.saved)
+        ticket = hero_package.TrialTicket(nonce, hero_package._runtime_recipe_hash(recipe),
+                                          ("passive",), Path(self.tmp))
+        h.ctx.trial_for_process = lambda _: ticket
+        h.ctx.hero_guide_nonce = nonce
+        async def dll(path):
+            return nonce if path == "/herotrial" else await h.dll(path)
+        h.ctx.dll = dll
+        self.assertEqual(h.sync(), [])
+        self.assertIn("Choose Wylder", api.status["passive"])
+        self.assertIn("playing Revenant", api.status["passive"])
+        h.hero = "Wylder"
+        self.assertEqual(h.sync(), [])
+        self.assertEqual(api.status["passive"], "This build loaded the selected passive for Wylder.")
+
     # ---- seeds without hero_builder never enter the Builder path ---------------------------------------------
     def test_no_hero_builder_locks_off_makes_no_game_call(self):
         h = Harness(self.tmp, {"ability_locks": "off", "ability_gates": GATES_OFF})
@@ -133,7 +207,7 @@ class NoBuilderHold(unittest.TestCase):
         h = Harness(self.tmp, {"hero_builder": cfg, "ability_locks": "off", "ability_gates": GATES_OFF},
                     received={guard}, api=api)
         self.assertEqual(h.sync(), [OFF])
-        self.assertIn("Guardian selected; a cross-hero action needs a trial launch", api.status["skill"])
+        self.assertIn("Guardian's action will load on the next /launch", api.status["skill"])
         self.assertIn("Wylder's own Character Skill (Claw Shot) is active", api.status["skill"])
 
     def test_unknown_hero_with_locks_off_still_releases(self):

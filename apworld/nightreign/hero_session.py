@@ -16,7 +16,7 @@ class StaleSelection(ValueError):
 
 EDIT_MESSAGES = {
     "hold": "Edit your build in the Roundtable Hold.",
-    "away": "Return to the Roundtable Hold to change this build.",
+    "away": "Draft your next build here. Return to the Roundtable Hold to apply it.",
     "unknown": "Waiting for a loaded character in the Roundtable Hold. Your saved build is read-only.",
 }
 HOLD_MAP = "m10_00_00_00"
@@ -43,12 +43,13 @@ def edit_area(get):
 
 class HeroSession:
     def __init__(self, config, seed, team, slot, directory, *, read_area=None, data_profile="vanilla",
-                 paid_preflight=None):
+                 paid_preflight=None, slot_name=None):
         rules.validate_config(config)
         if not seed or team is None or not slot:
             raise ValueError("Waiting for the AP seed and recipient.")
         self.config = config
         self.recipient = (seed, team, slot)
+        self.slot_name = " ".join((slot_name or "").split())
         identity = json.dumps([seed, team, slot], ensure_ascii=False).encode()
         digest = hashlib.sha256(identity).hexdigest()
         legacy_path = Path(directory) / ("hero_" + digest + ".json")
@@ -70,6 +71,7 @@ class HeroSession:
         self.draft = {}  # Changed slots only. The sync loop reads the committed selection.
         self.own_hero = None  # the Nightfarer being played (sync loop, DLL /hero); None = the seed's base
         self.budget = {}
+        self.browse_index = 0
         initial = rules.blank_selection(version)
         paths = [(self.path, initial)]
         if version == 2:
@@ -132,11 +134,11 @@ class HeroSession:
                 self.revision += 1
 
     @contextmanager
-    def _editing(self, scope, revision):
+    def _editing(self, scope, revision, *, allow_draft_away=False):
         with self._current_location():
             if self.closed or self.scope != scope:
                 raise StaleSelection("The seed or inventory changed. Refresh the builder.")
-            if self.area != "hold":
+            if self.area != "hold" and not (allow_draft_away and self.area == "away"):
                 raise StaleSelection(EDIT_MESSAGES[self.area])
             if str(self.revision) != revision:
                 raise StaleSelection("The location, seed or inventory changed. Refresh the builder.")
@@ -147,10 +149,11 @@ class HeroSession:
         hero = self.own_hero
         return hero if hero in self.config["eligible"] else self.config["base"]
 
-    def _own_to_empty(self, part, donor):
+    def _own_to_empty(self, part, donor, *, editor=False):
         # The pre-filled "Own" entry is the Empty slot under another name, so choosing it never needs an item
         # and applying it unchanged is a no-op. A received component for the same hero stays an explicit choice.
-        if (part in rules.OWN_PARTS and donor is not None and donor == self.own()
+        movement = self.draft.get("movement", self.saved.get("movement")) if editor else self.saved.get("movement")
+        if (part in rules.OWN_PARTS and donor is not None and donor == (movement or self.own())
                 and donor not in rules.available(self.config, self.received)[part]):
             return None
         return donor
@@ -161,9 +164,11 @@ class HeroSession:
         if donor is not None and donor not in rules.available(self.config, self.received)[part]:
             raise ValueError(f"{rules.PART_NAMES[part]} donor is locked or excluded: {donor}")
 
-    def _commit(self, updated):
+    def _commit(self, updated, *, next_launch=None, library=False):
         self.budget = hero_budget.commit(self.path, self.scope, self.config, self.token_count,
-                                         self.saved, updated, self.budget)
+                                         self.saved, updated, self.budget,
+                                         library=library or self.config["version"] >= 3 or "templates" in self.budget,
+                                         next_launch=next_launch)
         for part in updated:
             if updated[part] != self.saved[part]:
                 self.status.pop(part, None)
@@ -182,8 +187,8 @@ class HeroSession:
             return self._snapshot()
 
     def edit_draft(self, scope, revision, part, donor):
-        with self._editing(scope, revision):
-            donor = self._own_to_empty(part, donor)
+        with self._editing(scope, revision, allow_draft_away=True):
+            donor = self._own_to_empty(part, donor, editor=True)
             self._check_donor(part, donor)
             if donor != self.draft.get(part, self.saved[part]):
                 if donor == self.saved[part]:
@@ -193,8 +198,8 @@ class HeroSession:
                 self.revision += 1
             return self._snapshot(editor=True)
 
-    def finish_draft(self, scope, revision, *, apply):
-        with self._editing(scope, revision):
+    def finish_draft(self, scope, revision, *, apply, library=False):
+        with self._editing(scope, revision, allow_draft_away=not apply):
             if not self.draft:
                 return self._snapshot(editor=True)
             if not apply:
@@ -207,16 +212,55 @@ class HeroSession:
                                                     data_profile=self.data_profile):
                 raise ValueError(reason)
             paid = hero_budget.rebuild_cost(self.config, self.saved, updated, self.budget)
-            if paid and self.token_count < self.budget["rebuilds"]:
+            if paid > hero_budget.balance(self.token_count, self.budget):
                 raise ValueError("This rebuild needs one Hero Rebuild Token.")
         # Compiling a native package may take seconds. Gameplay sync and inventory
         # delivery continue. Recheck the exact draft revision and Hold afterwards.
-        if paid and self.paid_preflight is not None:
+        if self.paid_preflight is not None and hero_package.needs_native_build(self.config, updated):
             self.paid_preflight(dict(updated))
         with self._editing(scope, revision):
-            self._commit(updated)
+            self._commit(updated, library=library)
+            self.browse_index = self.budget.get("next_launch", 0)
             self.draft.clear()
             return self._snapshot(editor=True)
+
+    def template_action(self, scope, revision, action, index):
+        with self._editing(scope, revision):
+            if self.draft:
+                raise ValueError("Finish or discard your draft before choosing a template.")
+            saved = hero_budget.templates(self.saved, self.budget)
+            if action == "defaults":
+                self._commit(self.saved, next_launch="stock", library=True)
+            elif not 1 <= index <= len(saved):
+                raise ValueError("Unknown saved template.")
+            elif action == "browse":
+                self.browse_index = index
+                self.revision += 1
+            elif action == "activate":
+                rules.validate_selection(self.config, self.received, saved[index - 1])
+                if reason := hero_package.apply_blocker(self.config, saved[index - 1], self.received,
+                                                        data_profile=self.data_profile):
+                    raise ValueError(reason)
+                self._commit(self.saved, next_launch=index, library=True)
+                self.browse_index = index
+            else:
+                raise ValueError("Unknown template action.")
+            return self._snapshot(editor=True)
+
+    def launch_choice(self):
+        """Resolve a slot's chosen template, including recipes saved before the library existed."""
+        with self.lock:
+            target = self.budget.get("next_launch")
+            if target == "stock":
+                return "stock"
+            recipe = self.saved if target is None else self.budget["templates"][target - 1]
+            rules.validate_selection(self.config, self.received, recipe)
+            if reason := hero_package.apply_blocker(self.config, recipe, self.received,
+                                                    data_profile=self.data_profile):
+                raise ValueError(reason)
+            if recipe != self.saved:
+                self._commit(recipe, next_launch=target, library=True)
+            return "hero-trial" if hero_package.needs_native_build(self.config, recipe) else ""
 
     def applied(self, selected, statuses):
         with self.lock:
@@ -235,24 +279,46 @@ class HeroSession:
 
     def _snapshot(self, *, editor=False):
         with self.lock:
+            area_status = EDIT_MESSAGES[self.area]
+            if self.slot_name:
+                area_status = f"{self.slot_name} | {area_status}"
             lines = [("scope", self.scope), ("revision", str(self.revision)), ("base", self.config["base"]),
-                     ("status", EDIT_MESSAGES[self.area]), ("access", self.area)]
+                     ("status", area_status), ("access", self.area)]
             selected = self.selection()
+            if editor and selected != self.saved:
+                return "disabled\tWaiting for the saved build's Archipelago unlocks.\n"
             choices = rules.available(self.config, self.received)
             editing = {**selected, **self.draft} if editor else selected
-            own = self.own()
+            own = editing.get("movement") or self.own()
             if editor:
+                saved = hero_budget.templates(self.saved, self.budget)
+                lines.append(("target_actor", editing.get("movement") or self.config["base"]))
+                index = self.browse_index or (saved.index(self.saved) + 1 if self.saved in saved else len(saved))
+                target = self.budget.get("next_launch")
+                lines.append(("next_launch", "Stock characters" if target == "stock" else
+                              f"Template {target}" if target else "Saved build" if any(self.saved.values()) else "Stock characters"))
+                lines.append(("templates", str(index), str(len(saved))))
+                if index:
+                    recipe = saved[index - 1]
+                    details = [f"{rules.PART_NAMES[p]}: {recipe[p]}" for p in self.config["parts"] if recipe[p]]
+                    lines.append(("template_summary", ", ".join(details) or "Default parts"))
                 lines.append(("draft", "changed" if self.draft else "clean"))
+                price = hero_budget.rebuild_cost(self.config, self.saved, editing, self.budget)
+                balance = hero_budget.balance(self.token_count, self.budget)
                 if cost := hero_budget.summary(self.config, self.token_count, self.budget):
+                    if self.draft:
+                        cost = f"Rebuild tokens: {balance}. Applying this draft costs {price}."
                     lines.append(("cost", cost))
                 if self.draft:
                     reason = hero_package.apply_blocker(self.config, editing, self.received,
                                                         data_profile=self.data_profile)
                     if reason:
                         lines.append(("blocked", reason))
+                    elif price > balance:
+                        lines.append(("blocked", "This rebuild needs one Hero Rebuild Token."))
             for part in self.config["parts"]:
                 lines.append(("part", part))
-                default = ("Native passive remains active; passive switching requires a trial launch"
+                default = ("A changed passive takes effect on your next /launch."
                            if part == "passive" else "Waiting for game sync")
                 if part in rules.EXTRA_PARTS:
                     native = {"appearance": "appearance", "movement": "movement and dodge",
@@ -265,7 +331,8 @@ class HeroSession:
                 if editor and part in self.draft:
                     current = selected[part]
                     if part in rules.OWN_PARTS:
-                        default_name = f"{own}'s own ({rules.ability_label(part, own)})"
+                        applied_actor = selected.get("movement") or self.own()
+                        default_name = f"{applied_actor}'s own ({rules.ability_label(part, applied_actor)})"
                     else:
                         default_name = "Base"
                     active = rules.ability_label(part, current) if current else default_name

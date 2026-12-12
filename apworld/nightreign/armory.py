@@ -136,7 +136,7 @@ def desired_rows(rows: List[int], loadout: Dict[str, int], main_hand: bool,
 def goods_hint(written, loadouts: Dict[int, Dict[str, int]], hero_names: Dict[int, str]) -> Optional[str]:
     """Live 2026-11-27 (0.0.117, Executor): a talisman picked in the Hold reached the expedition, Spark Aromatic did
     not. The game packs CharaInitParam goods (item_XX / itemNum_XX) when the Roundtable Hold loads
-    (Reset_forEnterLobby, Astra 24), while equipment is read again at departure. So goods written while the Hold is
+    (Reset_forEnterLobby, ), while equipment is read again at departure. So goods written while the Hold is
     already loaded wait for the next Hold load. `written` = the (row, field) pairs just written. Returns the
     player hint when a goods slot changed and some loadout still holds goods, else None."""
     if not any(field.startswith("item") for _row, field in written):
@@ -391,7 +391,7 @@ class Armory:
         free = next((k for k in order if k not in lo), None)
         if self._full(lo, kind) or free is None:
             # swap for the first entry of the same kind (user request 2026-11-22: "swap it out"); also when the
-            # Armory budget still has room but every equipment slot of this kind is taken (Astra's review)
+            # Armory budget still has room but every equipment slot of this kind is taken
             same = next((k for k in order if k in lo), None)
             if same is None and self.per_category() and self.caps().get(kind, 0) <= 0:
                 return False, f"Armory: {who} can't take any {KIND_WORD.get(kind, kind)} ({self.count_text(lo, kind)})."

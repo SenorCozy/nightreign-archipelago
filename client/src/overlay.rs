@@ -497,7 +497,7 @@ impl ImguiRenderLoop for Overlay {
                     && ui.is_mouse_clicked(imgui::MouseButton::Right) {
                     OPTIONS_OPEN.fetch_xor(true, Ordering::SeqCst); // right-click either window: options
                 }
-                // 0.0.122 (JP): the progress line stays pinned at the top; only the messages below it scroll.
+                // the progress line stays pinned at the top; only the messages below it scroll.
                 if show_progress {
                     let _wrap = ui.push_text_wrap_pos();
                     ui.text_colored([0.84, 0.81, 0.72, 1.0], &st.progress);
@@ -1134,7 +1134,7 @@ mod tests {
 
     #[test]
     fn decodes_query_text() {
-        assert_eq!(pct_decode("Bob%20sent%20Murk%20Cache%20to%20JP%20%28Golden%20Seed%3F%29"), "Bob sent Murk Cache to JP (Golden Seed?)");
+        assert_eq!(pct_decode("Bob%20sent%20Murk%20Cache%20to%20Alex%20%28Golden%20Seed%3F%29"), "Bob sent Murk Cache to Alex (Golden Seed?)");
         assert_eq!(pct_decode("a+b%26c"), "a b&c");
         assert_eq!(pct_decode("100%"), "100%");
         assert_eq!(pct_decode("%E2%80%94dash"), "\u{2014}dash");

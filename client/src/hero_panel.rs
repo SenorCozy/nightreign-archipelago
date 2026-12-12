@@ -51,6 +51,7 @@ struct Loadout {
     base: String,
     status: String,
     editable: bool,
+    expedition_draft: bool,
     draft: Option<bool>,
     cost: Option<String>,
     blocked: Option<String>,
@@ -85,13 +86,14 @@ fn parse_snapshot(body: &str) -> Result<Snapshot, String> {
             _ => Err(invalid()),
         }
     };
-    let editable = if fields.iter().any(|line| line[0] == "access") {
+    let (editable, expedition_draft) = if fields.iter().any(|line| line[0] == "access") {
         match single("access")?.as_str() {
-            "hold" => true,
-            "away" | "unknown" => false,
+            "hold" => (true, false),
+            "draft" => (false, true),
+            "away" | "unknown" => (false, false),
             _ => return Err(invalid()),
         }
-    } else { false };
+    } else { (false, false) };
     let optional = |key: &str| fields.iter().any(|line| line[0] == key).then(|| single(key)).transpose();
     let draft = match optional("draft")?.as_deref() {
         None => None,
@@ -109,7 +111,7 @@ fn parse_snapshot(body: &str) -> Result<Snapshot, String> {
     }
     let mut loadout = Loadout {
         scope: single("scope")?, revision: single("revision")?, base: single("base")?,
-        status: single("status")?, editable, draft,
+        status: single("status")?, editable, expedition_draft, draft,
         cost: optional("cost")?, blocked: optional("blocked")?, slots: Vec::new(),
         templates, next_launch: optional("next_launch")?, template_summary: optional("template_summary")?,
         target_actor: optional("target_actor")?,
@@ -193,8 +195,8 @@ fn exchange(addr: SocketAddr, post: Option<Edit>) -> Result<Snapshot, String> {
     stream.set_read_timeout(Some(read_timeout)).map_err(unavailable)?;
     stream.set_write_timeout(Some(TIMEOUT)).map_err(unavailable)?;
     let request = match post {
-        Some(Edit { action, body }) => format!("POST /hero-builder/{action} HTTP/1.0\r\nHost: {addr}\r\nX-NR-Hero-Builder: 4\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
-        None => format!("GET /hero-builder/state HTTP/1.0\r\nHost: {addr}\r\nX-NR-Hero-Builder: 4\r\nConnection: close\r\n\r\n"),
+        Some(Edit { action, body }) => format!("POST /hero-builder/{action} HTTP/1.0\r\nHost: {addr}\r\nX-NR-Hero-Builder: 4\r\nX-NR-Expedition-Draft: 1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()),
+        None => format!("GET /hero-builder/state HTTP/1.0\r\nHost: {addr}\r\nX-NR-Hero-Builder: 4\r\nX-NR-Expedition-Draft: 1\r\nConnection: close\r\n\r\n"),
     };
     stream.write_all(request.as_bytes()).map_err(unavailable)?;
     let mut bytes = Vec::new();
@@ -290,14 +292,16 @@ impl Panel {
                 if data.draft.is_none() {
                     ui.text_wrapped("Update the Archipelago companion to edit this build.");
                 }
-                let editable = data.editable && data.draft.is_some() && self.request.is_none() && self.error.is_none();
+                let ready = data.draft.is_some() && self.request.is_none() && self.error.is_none();
+                let editable = data.editable && ready;
+                let can_draft = (data.editable || data.expedition_draft) && ready;
                 {
                     let _disabled = ui.begin_disabled(self.request.is_some());
                     refresh = ui.button("Refresh unlocks");
                 }
                 if let Some((index, count)) = data.templates {
                     if let Some(target) = &data.next_launch { ui.text(format!("Next launch: {target}")); }
-                    ui.text_wrapped("Close the game and enter /launch in the companion to load your choice.");
+                    ui.text_wrapped("To load your chosen template, quit Nightreign to desktop and enter /launch in the connected client.");
                     let _disabled = ui.begin_disabled(!editable || data.draft == Some(true));
                     if ui.button("Return to defaults") {
                         change = Some(Edit { action: "defaults", body: revision_body(data) });
@@ -314,10 +318,10 @@ impl Panel {
                 }
                 if data.draft == Some(true) {
                     if let Some(reason) = &data.blocked { ui.text_wrapped(reason); }
-                    else { ui.text_wrapped("After applying, use /launch hero-trial for changes that require a trial."); }
-                    let _disabled = ui.begin_disabled(!editable);
+                    else if data.expedition_draft { ui.text_wrapped("Return to the Hold to apply this draft."); }
+                    let _disabled = ui.begin_disabled(!can_draft);
                     {
-                        let _blocked = ui.begin_disabled(data.blocked.is_some());
+                        let _blocked = ui.begin_disabled(!editable || data.blocked.is_some());
                         if ui.button("Apply Build") {
                             change = Some(Edit { action: "apply", body: revision_body(data) });
                         }
@@ -338,7 +342,7 @@ impl Panel {
                     ui.set_next_item_width(-1.0);
                     if let Some(_combo) = ui.begin_combo("##choice", preview) {
                         // Allow inspection of newly received items during an expedition.
-                        let _read_only = ui.begin_disabled(!editable);
+                        let _read_only = ui.begin_disabled(!can_draft);
                         if ui.selectable_config(empty).selected(chosen.is_none()).build() && chosen.is_some() {
                             change = Some(edit_donor(data, slot, ""));
                         }
@@ -396,10 +400,11 @@ mod tests {
 
     #[test]
     fn only_confirmed_hold_enables_edits() {
-        for (access, expected) in [("access\thold\n", true), ("access\taway\n", false),
-                                    ("access\tunknown\n", false), ("", false)] {
+        for (access, expected, draft) in [("access\thold\n", true, false), ("access\taway\n", false, false),
+                ("access\tdraft\n", false, true), ("access\tunknown\n", false, false), ("", false, false)] {
             let Snapshot::Ready(view) = parse_snapshot(&format!("{STATE}{access}")).unwrap() else { panic!() };
             assert_eq!(view.editable, expected);
+            assert_eq!(view.expedition_draft, draft);
             assert_eq!(view.slots[1].selected.as_deref(), Some("Guardian"));
         }
         assert!(parse_snapshot(&format!("{STATE}access\thold\naccess\taway\n")).is_err());
