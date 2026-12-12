@@ -1,8 +1,21 @@
 # Choosing your options
 
-There are a lot of options, but you only need the first five groups to make a seed. Everything after that is fine left alone.
+In Archipelago Launcher, open **Options Creator** and choose **Elden Ring Nightreign**. Choose your settings before the host generates the room. In a multiworld, each player can send the host their own options file.
 
-In Archipelago Launcher, open **Options Creator** and choose **Elden Ring Nightreign**. Every option has help text that says what it does and when it's used. Options are locked in when the seed is generated, so changing them later means making a new seed.
+## Ways to play
+
+**For a first campaign**, try [Short-First-Seed.yaml](https://github.com/SenorCozy/nightreign-archipelago/releases/download/v0.0.143/Short-First-Seed.yaml). Heolstor is your goal, with about 80 places to find items along the way. To design your own campaign, start with what you want to spend your expeditions doing.
+
+| If you want to… | Try these settings |
+|---|---|
+| Hunt a few bosses of your choice | Set **Goal** to **Defeat a number of bosses** and pick a **Goal Boss Count**. Each different Nightlord or Everdark Sovereign counts once. Lower **Check Budget** for a smaller item hunt between fights. |
+| Play the full campaign | Keep the default goal of all seven base Nightlords followed by Heolstor. Leave **Check Budget** at 0 to keep all enabled checks. For an Everdark campaign, choose **All Everdark Sovereigns, then Heolstor**. |
+| Explore between boss fights | Enable checks for activities you enjoy, such as church flasks, map events or Remembrances. Add field boss milestones to earn items for your running total. Use the map settings under **Difficulty and routing** to choose how much guidance you get. |
+| Build a loadout over several runs | Enable **Armory** and pick unlocked gear with `/armory` before an expedition. **Themed Armory Bundles** lets one check unlock a kit. Leave **Armory Check Expansion** at 0 to add gear without adding locations. |
+| Play a custom Nightfarer | Enable **Hero Builder** and choose which parts can be mixed. For example, give Wylder Duchess's Restage while keeping his own movement and starting weapon. Save the template in the Hold, quit to desktop, then use `/launch` in the client. For custom relic effects, enable **Relic Mode**. Both builders are experimental. |
+| Climb Deep of Night | Choose **Expeditions and Deep of Night** to unlock it during a regular campaign. For a dedicated climb, choose **Deep of Night only**, then set a win count or target depth. The dedicated mode is experimental. |
+
+**Playing with friends:** In an Archipelago multiworld, you can each play your own game and find items for one another. To play Nightreign expeditions together in a single Archipelago slot, use experimental shared-slot co-op. Each PC needs Seamless Co-op. The [setup guide](player/PLAY.md) covers the requirements.
 
 ## A good first seed
 

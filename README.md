@@ -2,7 +2,7 @@
 
 Play **Elden Ring Nightreign** as part of an [Archipelago](https://archipelago.gg) randomizer. Expeditions, Nightfarers and gear become items you have to find. Beating bosses, visiting churches and finishing map events can send an item to you or another player in your room.
 
-**[Download the latest version](https://github.com/SenorCozy/nightreign-archipelago/releases)** | [Setup guide](player/PLAY.md) | [Choosing options](ALPHA-OPTIONS.md) | [Features](player/FEATURES.md)
+**[Download the latest version](https://github.com/SenorCozy/nightreign-archipelago/releases)** | [Setup guide](player/PLAY.md) | [Ways to play and recommended options](ALPHA-OPTIONS.md#ways-to-play) | [Feature list](player/FEATURES.md)
 
 This is an alpha for Windows. Solo play is the main mode. Co-op and Hero Builder are experimental.
 
