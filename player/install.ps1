@@ -106,7 +106,7 @@ if ($me3) {
 }
 
 # 5. me3's installer turns on its crash reporting (crash_reporting = true in me3.toml), which sends crash reports to
-#    an online error-reporting service. Turn it off (JP, 2026-11-29). Only an existing "crash_reporting = true" line
+#    an online error-reporting service. Turn it off. Only an existing "crash_reporting = true" line
 #    changes; nothing else in the file, and no file is created. A backup is kept. -KeepMe3CrashReporting skips this.
 if (-not $KeepMe3CrashReporting) {
     $tomls = @((Join-Path $env:LOCALAPPDATA "Programs\garyttierney\me3\config\me3.toml"),
